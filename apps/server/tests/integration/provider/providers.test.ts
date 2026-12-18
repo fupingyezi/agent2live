@@ -677,3 +677,33 @@ describe('provider connections', () => {
     }
   })
 })
+
+it('records cached input units for succeeded provider invocations', async () => {
+  const ctx = await createTestApp()
+  try {
+    const connection = ctx.services.providerConnections.create(
+      {
+        label: 'Mock Chat',
+        kind: 'chat',
+        adapter: 'mock',
+        enabled: true,
+        capabilities: CHAT_CAPABILITIES
+      },
+      { requestId: 'req_provider_cache', traceId: 'trc_provider_cache' }
+    )
+    const invocations = ctx.services.providerInvocations
+    const id = invocations.start({
+      connectionId: connection.id,
+      purpose: 'prompt.suggestion',
+      requestHash: 'b'.repeat(64),
+      model: 'mock-chat'
+    })
+    invocations.succeed(id, { latencyMs: 7, inputUnits: 9, cachedInputUnits: 6, outputUnits: 2 })
+    const row = ctx.db
+      .prepare('select input_units, output_units, cached_input_units from provider_invocations where id = ?')
+      .get(id)
+    expect(row).toEqual({ input_units: 9, output_units: 2, cached_input_units: 6 })
+  } finally {
+    await ctx.close()
+  }
+})

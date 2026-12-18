@@ -5,6 +5,10 @@ import {
   type CreateGenerationInput,
   type PromptSpecV2
 } from '@agent2live/contracts'
+import {
+  CHAT_DEFAULT_VISION_MAX_IMAGES,
+  PROVIDER_DEFAULT_MAX_PROMPT_CHARS
+} from '@agent2live/contracts/capabilities'
 import type { AgentDomainRegistration } from '../../../platform/agent/contracts'
 import type { ToolHandle } from '@agent2live/agent-runtime'
 import {
@@ -133,8 +137,8 @@ export function createArtworkHostDomain(input: ArtworkHostDomainDeps): AgentDoma
           base,
           submission,
           brief,
-          maxImages: 6,
-          maxPromptChars: 20_000,
+          maxImages: CHAT_DEFAULT_VISION_MAX_IMAGES,
+          maxPromptChars: PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
           mockProtocol: context.mockProtocol ?? false,
           baseDraftId: draft.id,
           baseDraftRevision: draft.revision,

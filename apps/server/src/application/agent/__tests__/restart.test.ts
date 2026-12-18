@@ -391,7 +391,7 @@ describe('workflow budget restart recovery', () => {
     })
     await emitter.emit({
       kind: 'usage',
-      usage: { inputTokens: 4, outputTokens: 2, costUsd: null }
+      usage: { inputTokens: 4, outputTokens: 2 }
     })
 
     let providerCalls = 0
@@ -622,7 +622,7 @@ describe('waiting_user restart recovery', () => {
           lastHash: null,
           projection: null,
           baseHashes: {},
-          budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0 },
           snapshotRefHash: null
         },
         eventHash: hashCanonical({ marker: 'empty-ask' })

@@ -246,9 +246,8 @@ function fakeInvocations(): { service: ProviderInvocationService; log: Invocatio
 function fakeConnections(input: {
   selections: Array<{ connectionId: string; options: { requireVision?: boolean } | undefined }>
   capabilities?: {
-    supportsStructuredOutputs?: boolean
-    supportsPromptCache?: boolean
     maxOutputTokens?: number
+    contextWindowTokens?: number
   }
 }): ProviderConnectionService {
   return {
@@ -317,18 +316,16 @@ describe('createServerProviderGateway', () => {
       connections: fakeConnections({
         selections: [],
         capabilities: {
-          supportsStructuredOutputs: true,
-          supportsPromptCache: true,
-          maxOutputTokens: 16_000
+          maxOutputTokens: 16_000,
+          contextWindowTokens: 1_000_000
         }
       }),
       invocations: service,
       clock: { now: () => 7000 }
     })
     await expect(gateway.capabilities?.({ connectionId: 'conn_1', modelId: 'm' })).resolves.toEqual({
-      structuredOutputs: true,
-      promptCache: true,
-      maxOutputTokens: 16_000
+      maxOutputTokens: 16_000,
+      contextWindowTokens: 1_000_000
     })
   })
 
@@ -344,7 +341,7 @@ describe('createServerProviderGateway', () => {
           text: 'done',
           model: 'm',
           providerRequestId: 'req_1',
-          usage: { inputTokens: 5, outputTokens: 2 },
+          usage: { inputTokens: 5, outputTokens: 2, cachedInputTokens: 3 },
           toolCalls: [{ id: 'c2', name: 'test.tool', argumentsJson: '{"b":2}' }]
         }
       }
@@ -385,13 +382,13 @@ describe('createServerProviderGateway', () => {
     expect(result).toEqual({
       text: 'done',
       toolCalls: [{ id: 'c2', name: 'test.tool', argumentsJson: '{"b":2}' }],
-      usage: { inputTokens: 5, outputTokens: 2, costUsd: null },
+      usage: { inputTokens: 5, outputTokens: 2, cachedInputTokens: 3 },
       providerRequestId: 'req_1'
     })
     expect(log.starts).toHaveLength(1)
     expect(log.starts[0]?.purpose).toBe('prompt.suggestion')
     expect(log.starts[0]?.requestHash).toMatch(/^[0-9a-f]{64}$/)
-    expect(log.successes).toEqual([{ latencyMs: 0, inputUnits: 5, outputUnits: 2 }])
+    expect(log.successes).toEqual([{ latencyMs: 0, inputUnits: 5, outputUnits: 2, cachedInputUnits: 3 }])
     expect(log.failures).toHaveLength(0)
   })
 
@@ -508,10 +505,10 @@ describe('createServerProviderGateway', () => {
     expect(result).toEqual({
       text: 'hello',
       toolCalls: [],
-      usage: { inputTokens: 4, outputTokens: 1, costUsd: null },
+      usage: { inputTokens: 4, outputTokens: 1 },
       providerRequestId: 'req_stream'
     })
-    expect(log.successes).toEqual([{ latencyMs: 0, inputUnits: 4, outputUnits: 1 }])
+    expect(log.successes).toEqual([{ latencyMs: 0, inputUnits: 4, outputUnits: 1, cachedInputUnits: null }])
   })
 
   it('falls back to a single full-text onDelta call for non-streaming providers', async () => {

@@ -51,7 +51,6 @@ function limitsFor(
   if (!definition) return null
   const limits: ObservabilityLimits = { maxWallTimeMs: definition.limits.maxWallTimeMs }
   if (definition.limits.tokenBudget !== undefined) limits.tokenBudget = definition.limits.tokenBudget
-  if (definition.limits.maxBudgetUsd !== undefined) limits.maxBudgetUsd = definition.limits.maxBudgetUsd
   return limits
 }
 

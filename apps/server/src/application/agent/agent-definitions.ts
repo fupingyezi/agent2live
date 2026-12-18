@@ -63,6 +63,7 @@ export const agentDebugChatDefinition: SingleAgentDefinition = {
   },
   limits: {
     maxWallTimeMs: 120_000,
+    // 调试会话跨消息复用，保留显式上限兜底。
     contextBudgetTokens: 32_000
   }
 }
@@ -124,6 +125,7 @@ export const agentSessionCompactionDefinition: SingleAgentDefinition = {
   projection: compactionProjection,
   limits: {
     maxWallTimeMs: 120_000,
+    // 四段输入各截到 64k 字符，保留显式上限兜底避免总输入逼近模型窗口。
     contextBudgetTokens: 96_000
   }
 }

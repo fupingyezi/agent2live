@@ -212,7 +212,7 @@ async function startApp(): Promise<TestRuntime> {
         return {
           text: '{"ok":true}',
           toolCalls: [],
-          usage: { inputTokens: 3, outputTokens: 2, costUsd: null },
+          usage: { inputTokens: 3, outputTokens: 2 },
           providerRequestId: null
         }
       }

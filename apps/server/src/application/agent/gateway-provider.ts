@@ -8,7 +8,13 @@ import {
   type ProviderChatInput,
   type ProviderChatResult
 } from '@agent2live/agent-runtime'
-import { ProviderError, type ChatMessage, type ChatResult, type ChatToolSpec } from '@agent2live/providers'
+import {
+  ProviderError,
+  type ChatMessage,
+  type ChatResult,
+  type ChatToolSpec,
+  type ChatUsage
+} from '@agent2live/providers'
 import { AppError } from '../../platform/errors'
 import type { AssetService } from '../../platform/services/assets'
 import type { ProviderConnectionService } from '../../domains/provider'
@@ -73,26 +79,21 @@ function toChatMessage(message: ProviderChatInput['messages'][number]): ChatMess
   }
 }
 
-/** 去掉未声明的布尔项，保持运行时能力对象不携带 undefined 字段。 */
-function contextManagementOf(
-  value: ProviderCapabilitiesChat['supportsContextManagement']
-): AgentProviderCapabilities['contextManagement'] {
-  if (value === undefined) return undefined
-  const result: NonNullable<AgentProviderCapabilities['contextManagement']> = {}
-  if (value.toolResultClearing !== undefined) result.toolResultClearing = value.toolResultClearing
-  if (value.cacheFriendly !== undefined) result.cacheFriendly = value.cacheFriendly
-  return Object.keys(result).length > 0 ? result : undefined
-}
-
 /** 把持久化的 chat 能力投影为 Agent 运行时消费的能力字段。 */
 function chatCapabilitiesOf(chat: ProviderCapabilitiesChat | undefined): AgentProviderCapabilities {
-  const contextManagement = contextManagementOf(chat?.supportsContextManagement)
   return {
-    structuredOutputs: chat?.supportsStructuredOutputs === true,
-    promptCache: chat?.supportsPromptCache === true,
     ...(chat?.maxOutputTokens === undefined ? {} : { maxOutputTokens: chat.maxOutputTokens }),
-    ...(chat?.contextWindowTokens === undefined ? {} : { contextWindowTokens: chat.contextWindowTokens }),
-    ...(contextManagement === undefined ? {} : { contextManagement })
+    ...(chat?.contextWindowTokens === undefined ? {} : { contextWindowTokens: chat.contextWindowTokens })
+  }
+}
+
+/** 把 Provider 通道的 usage 归一到 Agent 运行时口径，保留缓存命中子集。 */
+function agentUsageOf(usage: ChatUsage | null | undefined): ProviderChatResult['usage'] {
+  if (!usage) return null
+  return {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    ...(usage.cachedInputTokens === undefined ? {} : { cachedInputTokens: usage.cachedInputTokens })
   }
 }
 
@@ -147,8 +148,7 @@ export function createServerProviderGateway(input: {
             messages: serializableMessages(request.messages),
             tools: request.tools,
             maxTokens: request.maxTokens,
-            responseFormat: request.responseFormat,
-            promptCacheKey: request.promptCacheKey ?? null
+            responseFormat: request.responseFormat
           }),
           model: request.modelId
         })
@@ -157,7 +157,6 @@ export function createServerProviderGateway(input: {
           messages,
           maxTokens: request.maxTokens,
           ...(request.responseFormat ? { responseFormat: request.responseFormat } : {}),
-          ...(request.promptCacheKey === undefined ? {} : { promptCacheKey: request.promptCacheKey }),
           ...(tools.length > 0 ? { tools } : {})
         }
         const providerContext = {
@@ -195,18 +194,13 @@ export function createServerProviderGateway(input: {
         input.invocations.succeed(invocationId, {
           latencyMs: input.clock.now() - startedAt,
           inputUnits: result.usage?.inputTokens ?? null,
-          outputUnits: result.usage?.outputTokens ?? null
+          outputUnits: result.usage?.outputTokens ?? null,
+          cachedInputUnits: result.usage?.cachedInputTokens ?? null
         })
         return {
           text: result.text,
           toolCalls: result.toolCalls ?? [],
-          usage: result.usage
-            ? {
-                inputTokens: result.usage.inputTokens,
-                outputTokens: result.usage.outputTokens,
-                costUsd: null
-              }
-            : null,
+          usage: agentUsageOf(result.usage),
           providerRequestId: result.providerRequestId,
           ...(result.finishReason === undefined ? {} : { finishReason: result.finishReason })
         }

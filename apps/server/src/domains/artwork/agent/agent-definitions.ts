@@ -227,14 +227,12 @@ const reverseDefinition: SingleAgentDefinition = {
   systemPolicy: REVERSE_SYSTEM_PROMPT,
   allowedTools: [],
   outputSchema: promptReverseOutputSchema,
-  outputRepairAttempts: 1,
   outputGuard: reverseGuard,
   proposalSchema: 'prompt-reverse-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: createPromptReverseProjection(ARTWORK_PROMPT_REVERSE_ID, ARTWORK_AGENT_DEFINITION_VERSION),
   limits: {
-    maxWallTimeMs: 240_000,
-    contextBudgetTokens: 64_000
+    maxWallTimeMs: 240_000
   }
 }
 
@@ -245,7 +243,6 @@ const suggestionDefinition: SingleAgentDefinition = {
   systemPolicy: 'Edit structured prompt data and return strict JSON through the supplied output contract.',
   allowedTools: [],
   outputSchema: promptSuggestionOutputSchema,
-  outputRepairAttempts: 1,
   outputGuard: suggestionGuard,
   proposalSchema: 'prompt-suggestion-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
@@ -265,8 +262,7 @@ const suggestionDefinition: SingleAgentDefinition = {
     }
   },
   limits: {
-    maxWallTimeMs: 120_000,
-    contextBudgetTokens: 48_000
+    maxWallTimeMs: 120_000
   }
 }
 
@@ -278,7 +274,6 @@ const syncDefinition: SingleAgentDefinition = {
     'Synchronize structured prompt representations and return strict JSON through the supplied output contract.',
   allowedTools: [],
   outputSchema: promptSyncOutputSchema,
-  outputRepairAttempts: 1,
   outputGuard: syncGuard,
   proposalSchema: 'prompt-sync-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
@@ -306,8 +301,7 @@ const syncDefinition: SingleAgentDefinition = {
     }
   },
   limits: {
-    maxWallTimeMs: 150_000,
-    contextBudgetTokens: 48_000
+    maxWallTimeMs: 150_000
   }
 }
 

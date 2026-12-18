@@ -5,7 +5,7 @@ import {
   type ProviderModelProfile,
   type ProviderPresetId
 } from '@agent2live/contracts/provider-catalog'
-import { SEEDREAM_CAPABILITIES, type ProviderCapabilities } from '@agent2live/contracts/capabilities'
+import { SEEDREAM_CAPABILITIES, TEXT_CHAT_CAPABILITIES } from '@agent2live/contracts/capabilities'
 import type { ProviderConnectionDto } from '@studio/api'
 
 export { FIXED_PROVIDER_PRESETS, fixedPresetForBaseUrl, getFixedProviderPreset }
@@ -27,13 +27,6 @@ export interface ProviderConnectionFormValues {
 
 export function selectedModelId(values: ProviderConnectionFormValues): string {
   return values.defaultModelId.trim() || values.customModelId.trim()
-}
-
-function textChatCapabilities(): ProviderCapabilities {
-  return {
-    schemaVersion: 'provider-capabilities/1',
-    chat: { maxImages: 0, maxPromptChars: 20_000, supportsVision: false }
-  }
 }
 
 export function presetModelsFor(presetId: ProviderPresetId): ProviderModelProfile[] {
@@ -134,7 +127,7 @@ export function customModelProfile(values: ProviderConnectionFormValues): Provid
     name: null,
     kind: values.kind,
     adapter: values.adapter,
-    capabilities: values.kind === 'image' ? SEEDREAM_CAPABILITIES : textChatCapabilities()
+    capabilities: values.kind === 'image' ? SEEDREAM_CAPABILITIES : TEXT_CHAT_CAPABILITIES
   }
 }
 

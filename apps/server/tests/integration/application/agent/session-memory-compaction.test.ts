@@ -126,7 +126,7 @@ function createRuntime(options: RuntimeOptions = {}) {
               nextStep: '按当前请求继续处理。'
             }),
             toolCalls: [],
-            usage: { inputTokens: 20, outputTokens: 10, costUsd: null },
+            usage: { inputTokens: 20, outputTokens: 10 },
             providerRequestId: null
           }
         }
@@ -136,7 +136,7 @@ function createRuntime(options: RuntimeOptions = {}) {
         return {
           text: JSON.stringify({ ok: true, note }),
           toolCalls: [],
-          usage: { inputTokens: 10, outputTokens: 5, costUsd: null },
+          usage: { inputTokens: 10, outputTokens: 5 },
           providerRequestId: null
         }
       }

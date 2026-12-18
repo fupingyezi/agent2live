@@ -1,5 +1,5 @@
 import { sanitizeAgentContent, type AgentRunStreamItem } from '@renderer/shared'
-import { normalizeRunEvents, type RunEvent } from './run-events'
+import { normalizeRunEvents, type RunEvent, type RunNotice } from './run-events'
 import type { RunPhase, ToolCategory } from './run-types'
 import { toolCopy, toolResultSummary, type ToolCopy } from './tool-copy'
 
@@ -61,8 +61,54 @@ function makeNode(input: Pick<RunNode, 'key' | 'kind' | 'phase' | 'title' | 'sta
   }
 }
 
+function usageDetailOf(event: Extract<RunEvent, { type: 'usage' }>): string {
+  const input = event.inputTokens ?? 0
+  const output = event.outputTokens ?? 0
+  const cachedPart =
+    event.cachedInputTokens !== null && event.cachedInputTokens > 0
+      ? `（缓存 ${formatTokens(event.cachedInputTokens)}）`
+      : ''
+  return `${formatTokens(input)} 输入${cachedPart} / ${formatTokens(output)} 输出`
+}
+
+function formatTokens(value: number): string {
+  return value < 1000 ? `${String(value)} tokens` : `${(value / 1000).toFixed(1)}k tokens`
+}
+
+function childrenDetailOf(
+  children: number,
+  summary: Extract<RunEvent, { type: 'pipeline-stage' }>['childrenSummary']
+): string | null {
+  if (summary === null) return children > 0 ? `${String(children)} 个子任务` : null
+  const total = summary.completed + summary.failed + summary.cancelled + summary.unknownOutcome
+  if (total === 0) return null
+  const parts: string[] = []
+  if (summary.completed > 0) parts.push(`${String(summary.completed)} 完成`)
+  if (summary.failed > 0) parts.push(`${String(summary.failed)} 失败`)
+  if (summary.cancelled > 0) parts.push(`${String(summary.cancelled)} 取消`)
+  if (summary.unknownOutcome > 0) parts.push(`${String(summary.unknownOutcome)} 未知`)
+  return `${String(total)} 个子任务（${parts.join(' / ')}）`
+}
+
 function stepKey(step: number | null): string {
   return step === null ? `assistant:event:${String(Date.now())}` : `assistant:${String(step)}`
+}
+
+function budgetNoticeDetail(
+  notice: Extract<RunNotice, { kind: 'budget-warning' | 'budget-exhausted' }>
+): string | null {
+  const parts: string[] = []
+  if (notice.scope === 'rollout') parts.push('共享账本')
+  else if (notice.scope === 'run') parts.push('单 run')
+  if (notice.remainingTokens !== undefined && notice.remainingTokens !== null) {
+    parts.push(`剩余 ${String(notice.remainingTokens)} tokens`)
+  }
+  if (notice.ledger !== undefined) {
+    parts.push(
+      `账本 ${String(notice.ledger.usedTokens)}/${notice.ledger.limitTokens === null ? '-' : String(notice.ledger.limitTokens)}`
+    )
+  }
+  return parts.length === 0 ? null : parts.join(' · ')
 }
 
 function noticeCopy(event: Extract<RunEvent, { type: 'notice' }>): {
@@ -74,13 +120,13 @@ function noticeCopy(event: Extract<RunEvent, { type: 'notice' }>): {
     case 'budget-warning':
       return {
         title: event.notice.reason === 'wall_time' ? '接近时间上限' : '接近用量上限',
-        detail: null,
+        detail: budgetNoticeDetail(event.notice),
         phase: 'running'
       }
     case 'budget-exhausted':
       return {
         title: event.notice.reason === 'wall_time' ? '运行时长超限' : '预算耗尽',
-        detail: null,
+        detail: budgetNoticeDetail(event.notice),
         phase: 'failed'
       }
     case 'context-compacted':
@@ -373,7 +419,8 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
               : event.status === 'cancelled'
                 ? 'cancelled'
                 : 'settled'
-        if (event.children > 0) node.detail = `${String(event.children)} 个子任务`
+        const stageDetail = childrenDetailOf(event.children, event.childrenSummary)
+        if (stageDetail !== null) node.detail = stageDetail
         if (node.phase !== 'running') node.endedAt = event.at
         break
       }
@@ -410,7 +457,6 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
       }
       case 'usage': {
         if (event.inputTokens === null && event.outputTokens === null) break
-        const total = (event.inputTokens ?? 0) + (event.outputTokens ?? 0)
         const node = register(
           makeNode({
             key: `usage:${String(order.length)}`,
@@ -420,7 +466,7 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
             startedAt: event.at
           })
         )
-        node.detail = total < 1000 ? `${String(total)} tokens` : `${(total / 1000).toFixed(1)}k tokens`
+        node.detail = usageDetailOf(event)
         node.endedAt = event.at
         break
       }

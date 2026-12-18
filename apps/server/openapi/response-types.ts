@@ -639,7 +639,6 @@ export interface AgentDefinitionDebugDto {
   limits: {
     maxWallTimeMs: number
     tokenBudget?: number
-    maxBudgetUsd?: number
     contextBudgetTokens?: number
     approvalTimeoutMs?: number
   }

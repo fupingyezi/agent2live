@@ -147,3 +147,80 @@ describe('projectRunNodes', () => {
     expect(projectRunNodes(events)).toEqual([])
   })
 })
+
+describe('projectRunNodes budget and stage details', () => {
+  it('shows cached usage and budget ledger details', () => {
+    const nodes = projectRunNodes([
+      durable(
+        'usage',
+        {
+          kind: 'usage',
+          usage: { inputTokens: 1000, outputTokens: 200, cachedInputTokens: 800 },
+          estimatedInputTokens: 900
+        },
+        10
+      ),
+      durable(
+        'budget.warning',
+        {
+          kind: 'budget.warning',
+          reason: 'rollout_budget',
+          remainingWallTimeMs: 600_000,
+          remainingTokens: 41654,
+          scope: 'rollout',
+          ledger: { usedTokens: 458346, limitTokens: 500000 }
+        },
+        20
+      )
+    ])
+    expect(nodes[0]).toMatchObject({
+      kind: 'usage',
+      detail: '1.0k tokens 输入（缓存 800 tokens） / 200 tokens 输出'
+    })
+    expect(nodes[1]).toMatchObject({
+      kind: 'notice',
+      title: '接近用量上限',
+      detail: '共享账本 · 剩余 41654 tokens · 账本 458346/500000'
+    })
+  })
+
+  it('summarizes failed children on completed pipeline stages', () => {
+    const nodes = projectRunNodes([
+      durable(
+        'pipeline.stage.completed',
+        {
+          kind: 'pipeline.stage.completed',
+          stageId: 'verify',
+          status: 'completed',
+          children: [
+            {
+              slotId: 'verify.visual',
+              childRunId: 'run_visual',
+              definitionId: 'test.child',
+              definitionVersion: '1.0.0',
+              status: 'completed',
+              resultHash: null,
+              errorCode: null
+            },
+            {
+              slotId: 'verify.semantic',
+              childRunId: 'run_semantic',
+              definitionId: 'test.child',
+              definitionVersion: '1.0.0',
+              status: 'failed',
+              resultHash: null,
+              errorCode: 'AGENT_BUDGET_WALLTIME'
+            }
+          ],
+          childrenSummary: { completed: 1, failed: 1, cancelled: 0, unknownOutcome: 0 }
+        },
+        30
+      )
+    ])
+    expect(nodes[0]).toMatchObject({
+      key: 'stage:verify',
+      kind: 'stage',
+      detail: '2 个子任务（1 完成 / 1 失败）'
+    })
+  })
+})

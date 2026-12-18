@@ -283,8 +283,8 @@ describe('sweepInterruptedRuns', () => {
 
   it('fails a chain-invalid queued run because it cannot enter unknown_outcome', async () => {
     const events = await buildEvents('arun_queued', [
-      { kind: 'usage', usage: { inputTokens: 1, outputTokens: 1, costUsd: null } },
-      { kind: 'usage', usage: { inputTokens: 2, outputTokens: 2, costUsd: null } }
+      { kind: 'usage', usage: { inputTokens: 1, outputTokens: 1 } },
+      { kind: 'usage', usage: { inputTokens: 2, outputTokens: 2 } }
     ])
     const { store, appended, updates } = fakeStore(
       [runRecord('arun_queued', 'queued')],
@@ -660,8 +660,8 @@ describe('sweepInterruptedRuns with the real store', () => {
     await store.updateRun('arun_wait', { status: 'waiting_user' })
     // 只写第二条事件：seq 从 2 开始，链在首条就不可验证。
     const bootEvents = await buildEvents('arun_wait', [
-      { kind: 'usage', usage: { inputTokens: 1, outputTokens: 1, costUsd: null } },
-      { kind: 'usage', usage: { inputTokens: 2, outputTokens: 2, costUsd: null } }
+      { kind: 'usage', usage: { inputTokens: 1, outputTokens: 1 } },
+      { kind: 'usage', usage: { inputTokens: 2, outputTokens: 2 } }
     ])
     await store.appendDurable(bootEvents[1]!)
 

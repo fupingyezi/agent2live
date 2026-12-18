@@ -468,7 +468,7 @@ describe('createAgentStore', () => {
       seq,
       eventHash: 'e'.repeat(64),
       kind: 'usage' as const,
-      payload: { kind: 'usage', usage: { inputTokens: seq, outputTokens: 0, costUsd: null } },
+      payload: { kind: 'usage', usage: { inputTokens: seq, outputTokens: 0 } },
       emittedAt: 1000 + seq
     })
     // rowid 是会话内唯一可比的到达序：事件交错写入时仍按插入顺序返回。
@@ -707,7 +707,7 @@ describe('createAgentStore', () => {
       seq: 2,
       eventHash: 'c'.repeat(64),
       kind: 'usage',
-      payload: { kind: 'usage', usage: { inputTokens: 1, outputTokens: 1, costUsd: null } },
+      payload: { kind: 'usage', usage: { inputTokens: 1, outputTokens: 1 } },
       emittedAt: 1002
     })
     const replay = await store.readEvents('arun_01A', 1)
@@ -749,7 +749,7 @@ describe('createAgentStore', () => {
       lastHash: null,
       projection: null,
       baseHashes: {},
-      budget: { steps: 1, toolCalls: 2, inputTokens: 3, outputTokens: 4, costUsd: 0.5 },
+      budget: { steps: 1, toolCalls: 2, inputTokens: 3, outputTokens: 4 },
       snapshotRefHash: 'd'.repeat(64)
     }
     await store.appendDurable({
@@ -778,7 +778,7 @@ describe('createAgentStore', () => {
       seq: 1,
       eventHash: 'b'.repeat(64),
       kind: 'usage' as const,
-      payload: { kind: 'usage', usage: { inputTokens: 0, outputTokens: 0, costUsd: null } },
+      payload: { kind: 'usage', usage: { inputTokens: 0, outputTokens: 0 } },
       emittedAt: 1
     }
     await store.appendDurable(event)

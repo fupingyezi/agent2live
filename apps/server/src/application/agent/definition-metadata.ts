@@ -14,9 +14,6 @@ export function createAgentDefinitionDebugMetadata(
         ...(definition.limits.tokenBudget === undefined
           ? {}
           : { tokenBudget: definition.limits.tokenBudget }),
-        ...(definition.limits.maxBudgetUsd === undefined
-          ? {}
-          : { maxBudgetUsd: definition.limits.maxBudgetUsd }),
         ...(definition.limits.contextBudgetTokens === undefined
           ? {}
           : { contextBudgetTokens: definition.limits.contextBudgetTokens }),

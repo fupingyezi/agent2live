@@ -48,7 +48,8 @@ const EXPECTED_MIGRATIONS = [
   '0032_pet_memory',
   '0033_external_tasks',
   '0034_remove_agent_approval_proofs',
-  '0035_agent_tool_diagnostics'
+  '0035_agent_tool_diagnostics',
+  '0036_provider_invocation_cache'
 ] as const
 
 let db: Database.Database | null = null
@@ -184,7 +185,6 @@ describe('Phase 1 migrations', () => {
     })
     database.close()
   })
-
   it('adds skill lifecycle and agent control channels to databases at the previous schema', () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent2live-migration-0026-'))
     const oldMigrations = join(dir, 'migrations')
@@ -211,7 +211,8 @@ describe('Phase 1 migrations', () => {
       '0032_pet_memory',
       '0033_external_tasks',
       '0034_remove_agent_approval_proofs',
-      '0035_agent_tool_diagnostics'
+      '0035_agent_tool_diagnostics',
+      '0036_provider_invocation_cache'
     ])
     expect(database.prepare("select lifecycle from agent_skills where id = 'layer-helper'").get()).toEqual({
       lifecycle: 'active'

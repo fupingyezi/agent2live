@@ -501,8 +501,7 @@ export const live2dPreparationAuditModelDefinition: SingleAgentDefinition = {
     project: ({ snapshot }) => auditProjection(snapshot)
   },
   limits: {
-    maxWallTimeMs: 600_000,
-    contextBudgetTokens: 64_000
+    maxWallTimeMs: 600_000
   }
 }
 
@@ -542,8 +541,7 @@ export const live2dPreparationReadyArtDefinition: SingleAgentDefinition = {
     project: ({ snapshot }) => readyArtProjection(snapshot)
   },
   limits: {
-    maxWallTimeMs: 900_000,
-    approvalTimeoutMs: 600_000
+    maxWallTimeMs: 900_000
   }
 }
 
@@ -565,6 +563,7 @@ export const live2dBoardPromptDefinition: SingleAgentDefinition = {
   },
   limits: {
     maxWallTimeMs: 300_000,
+    // UI 跨反馈复用同一会话 sessionId，历史会逐轮累积，保留显式上限兜底。
     contextBudgetTokens: 64_000,
     maxOutputTokens: 8_192
   }
@@ -586,8 +585,7 @@ export const live2dBoardGenerateDefinition: WorkflowAgentDefinition = {
     project: ({ snapshot }) => boardGenerationProjection(snapshot)
   },
   limits: {
-    maxWallTimeMs: 900_000,
-    approvalTimeoutMs: 600_000
+    maxWallTimeMs: 900_000
   },
   toolWorkflow: [
     {

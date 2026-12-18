@@ -453,8 +453,7 @@ export const live2dRigAnalyzeDefinition: ChildAgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_ANALYZE_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
   limits: {
-    maxWallTimeMs: 180_000,
-    contextBudgetTokens: 64_000
+    maxWallTimeMs: 180_000
   }
 }
 
@@ -469,8 +468,7 @@ export const live2dRigEditDefinition: ChildAgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_EDIT_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
   limits: {
-    maxWallTimeMs: 300_000,
-    contextBudgetTokens: 80_000
+    maxWallTimeMs: 300_000
   }
 }
 
@@ -485,8 +483,7 @@ export const live2dRigVerifyDefinition: ChildAgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_VERIFY_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
   limits: {
-    maxWallTimeMs: 180_000,
-    contextBudgetTokens: 64_000
+    maxWallTimeMs: 180_000
   }
 }
 

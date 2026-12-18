@@ -8,7 +8,7 @@ import {
   type Live2DDocumentDto
 } from '@agent2live/contracts'
 import {
-  AGENT_TOOL_OUTPUT_LIMIT,
+  AGENT_TOOL_CONTRACT_OUTPUT_LIMIT,
   defineTool,
   type ToolHandle,
   type ToolScope
@@ -41,7 +41,7 @@ export type PreparationCropId = (typeof PREPARATION_CROP_IDS)[number]
 
 const READ_TIMEOUT_MS = 120_000
 
-const READ_MAX_OUTPUT_BYTES = AGENT_TOOL_OUTPUT_LIMIT
+const READ_MAX_OUTPUT_BYTES = AGENT_TOOL_CONTRACT_OUTPUT_LIMIT
 
 const GENERATE_TIMEOUT_MS = 300_000
 

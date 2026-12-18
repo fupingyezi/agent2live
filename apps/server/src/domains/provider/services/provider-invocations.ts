@@ -28,13 +28,25 @@ export class ProviderInvocationService {
 
   succeed(
     id: string,
-    usage: { latencyMs: number; inputUnits?: number | null; outputUnits?: number | null }
+    usage: {
+      latencyMs: number
+      inputUnits?: number | null
+      outputUnits?: number | null
+      cachedInputUnits?: number | null
+    }
   ): void {
     this.db
       .prepare(
-        `update provider_invocations set status = 'succeeded', latency_ms = ?, input_units = ?, output_units = ?, finished_at = ? where id = ?`
+        `update provider_invocations set status = 'succeeded', latency_ms = ?, input_units = ?, output_units = ?, cached_input_units = ?, finished_at = ? where id = ?`
       )
-      .run(usage.latencyMs, usage.inputUnits ?? null, usage.outputUnits ?? null, this.clock.now(), id)
+      .run(
+        usage.latencyMs,
+        usage.inputUnits ?? null,
+        usage.outputUnits ?? null,
+        usage.cachedInputUnits ?? null,
+        this.clock.now(),
+        id
+      )
   }
 
   fail(

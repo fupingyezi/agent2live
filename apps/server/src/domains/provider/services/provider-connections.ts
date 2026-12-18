@@ -55,10 +55,31 @@ function emptyConfig(): ProviderConfig {
   return { schemaVersion: 'provider-config/1', models: [], modelsRefreshedAt: null }
 }
 
+/** 旧配置可能带有已删除的能力开关；读取时剥离，避免 strict schema 拒绝历史连接。 */
+function withoutLegacyCapabilityKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutLegacyCapabilityKeys)
+  if (value === null || typeof value !== 'object') return value
+  const record = value as Record<string, unknown>
+  const result: Record<string, unknown> = {}
+  for (const [key, entry] of Object.entries(record)) {
+    if (
+      key === 'supportsStructuredOutputs' ||
+      key === 'supportsPromptCache' ||
+      key === 'supportsContextManagement'
+    ) {
+      continue
+    }
+    result[key] = withoutLegacyCapabilityKeys(entry)
+  }
+  return result
+}
+
 function legacyConfig(row: ProviderConnectionRow): ProviderConfig {
   const modelId = row.model ?? (row.adapter === 'mock' ? `mock-${row.kind}` : null)
   if (!modelId) return emptyConfig()
-  const capabilities = providerCapabilitiesSchema.parse(JSON.parse(row.capabilities_json))
+  const capabilities = providerCapabilitiesSchema.parse(
+    withoutLegacyCapabilityKeys(JSON.parse(row.capabilities_json))
+  )
   return {
     schemaVersion: 'provider-config/1',
     models: [{ id: modelId, name: null, kind: row.kind, adapter: row.adapter, capabilities }],
@@ -68,7 +89,7 @@ function legacyConfig(row: ProviderConnectionRow): ProviderConfig {
 
 function parseConfig(row: ProviderConnectionRow): ProviderConfig {
   try {
-    const parsed = providerConfigSchema.safeParse(JSON.parse(row.config_json))
+    const parsed = providerConfigSchema.safeParse(withoutLegacyCapabilityKeys(JSON.parse(row.config_json)))
     // 显式空数组表示“已刷新且目录为空”；只有不可解析的旧 config 才回退到单模型。
     if (parsed.success) return parsed.data
   } catch {

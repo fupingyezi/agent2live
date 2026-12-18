@@ -28,7 +28,6 @@ describe('database bootstrap', () => {
       db.close()
     }
   })
-
   it('rejects a changed migration checksum', () => {
     const { db } = tempDb()
     const dir = mkdtempSync(join(tmpdir(), 'agent2live-migrations-'))
@@ -63,6 +62,7 @@ describe('database bootstrap', () => {
       migrate(db, migrations)
       expect(columnNames(db, 'generation_jobs')).toContain('stage_before')
       expect(columnNames(db, 'provider_invocations')).toContain('error_detail_json')
+      expect(columnNames(db, 'provider_invocations')).toContain('cached_input_units')
     } finally {
       db.close()
     }

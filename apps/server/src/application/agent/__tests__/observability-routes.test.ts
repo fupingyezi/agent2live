@@ -278,7 +278,6 @@ describe('agent audit run monitor', () => {
       stepsUsed: 0,
       toolCallsUsed: 1,
       tokenBudget: 10_000,
-      maxBudgetUsd: null,
       maxWallTimeMs: 60_000
     })
     expect(monitor.body.recent.map((entry) => entry.eventType)).toEqual([

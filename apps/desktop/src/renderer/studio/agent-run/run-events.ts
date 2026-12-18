@@ -1,8 +1,25 @@
 import type { AgentRunStreamItem } from '@studio/api'
 
+export interface RunBudgetLedger {
+  usedTokens: number
+  limitTokens: number | null
+}
+
 export type RunNotice =
-  | { kind: 'budget-warning'; reason: string | null }
-  | { kind: 'budget-exhausted'; reason: string | null }
+  | {
+      kind: 'budget-warning'
+      reason: string | null
+      remainingTokens?: number | null
+      scope?: 'run' | 'rollout'
+      ledger?: RunBudgetLedger
+    }
+  | {
+      kind: 'budget-exhausted'
+      reason: string | null
+      remainingTokens?: number | null
+      scope?: 'run' | 'rollout'
+      ledger?: RunBudgetLedger
+    }
   | { kind: 'context-compacted'; replacedToolResults: number }
   | { kind: 'context-summarized'; replacedMessages: number }
   | { kind: 'context-truncated' }
@@ -40,21 +57,104 @@ export type RunEvent =
       stageId: string
       status: 'running' | 'completed' | 'failed' | 'cancelled'
       children: number
+      childrenSummary: {
+        completed: number
+        failed: number
+        cancelled: number
+        unknownOutcome: number
+      } | null
     })
   | (RunEventBase & { type: 'external-summary'; summary: Record<string, unknown> | null })
   | (RunEventBase & { type: 'notice'; notice: RunNotice })
-  | (RunEventBase & { type: 'usage'; inputTokens: number | null; outputTokens: number | null })
+  | (RunEventBase & {
+      type: 'usage'
+      inputTokens: number | null
+      outputTokens: number | null
+      cachedInputTokens: number | null
+      estimatedInputTokens: number | null
+    })
   | (RunEventBase & { type: 'error'; code: string })
 
 /** 预算事件归一为提醒、耗尽或历史收尾三种 notice。 */
+function budgetLedgerOf(value: unknown): RunBudgetLedger | undefined {
+  if (!isRecord(value)) return undefined
+  const usedTokens = value['usedTokens']
+  const limitTokens = value['limitTokens']
+  if (typeof usedTokens !== 'number' || !Number.isFinite(usedTokens)) return undefined
+  if (limitTokens !== null && (typeof limitTokens !== 'number' || !Number.isFinite(limitTokens))) {
+    return undefined
+  }
+  return { usedTokens, limitTokens }
+}
+
+function childrenSummaryOf(value: unknown): {
+  completed: number
+  failed: number
+  cancelled: number
+  unknownOutcome: number
+} | null {
+  if (!isRecord(value)) return null
+  const count = (key: string): number | null => {
+    const entry = value[key]
+    return typeof entry === 'number' && Number.isSafeInteger(entry) && entry >= 0 ? entry : null
+  }
+  const completed = count('completed')
+  const failed = count('failed')
+  const cancelled = count('cancelled')
+  const unknownOutcome = count('unknownOutcome')
+  if (completed === null || failed === null || cancelled === null || unknownOutcome === null) {
+    return null
+  }
+  return { completed, failed, cancelled, unknownOutcome }
+}
+
 function budgetEventNoticeOf(
   kind: 'budget.warning' | 'budget.exhausted',
   payload: Record<string, unknown> | null
 ): RunNotice {
-  if (kind === 'budget.warning') {
-    return { kind: 'budget-warning', reason: textOf(payload?.['reason']) }
+  const scopeValue = payload?.['scope']
+  const scope: 'run' | 'rollout' | undefined =
+    scopeValue === 'run' || scopeValue === 'rollout' ? scopeValue : undefined
+  const ledger = budgetLedgerOf(payload?.['ledger'])
+  const remainingTokens = numberOrNull(payload?.['remainingTokens'])
+  const detail = {
+    reason: textOf(payload?.['reason']),
+    ...(remainingTokens === null ? {} : { remainingTokens }),
+    ...(scope === undefined ? {} : { scope }),
+    ...(ledger === undefined ? {} : { ledger })
   }
-  return { kind: 'budget-exhausted', reason: textOf(payload?.['reason']) }
+  return kind === 'budget.warning'
+    ? { kind: 'budget-warning', ...detail }
+    : { kind: 'budget-exhausted', ...detail }
+}
+
+function pipelineStageEventOf(
+  kind: 'pipeline.stage.started' | 'pipeline.stage.completed',
+  payload: Record<string, unknown> | null,
+  at: number
+): RunEvent | null {
+  const stageId = textOf(payload?.['stageId'])
+  if (stageId === null) return null
+  if (kind === 'pipeline.stage.started') {
+    return {
+      type: 'pipeline-stage',
+      stageId,
+      status: 'running',
+      children: 0,
+      childrenSummary: null,
+      at
+    }
+  }
+  const status = payload?.['status']
+  if (status !== 'completed' && status !== 'failed' && status !== 'cancelled') return null
+  return {
+    type: 'pipeline-stage',
+    stageId,
+    status,
+    children: Array.isArray(payload?.['children']) ? payload['children'].length : 0,
+    childrenSummary: childrenSummaryOf(payload?.['childrenSummary']),
+    at
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -209,25 +309,10 @@ export function normalizeRunEvents(items: readonly AgentRunStreamItem[]): RunEve
           at
         })
         break
-      case 'pipeline.stage.started': {
-        const stageId = textOf(payload?.['stageId'])
-        if (stageId !== null) {
-          events.push({ type: 'pipeline-stage', stageId, status: 'running', children: 0, at })
-        }
-        break
-      }
+      case 'pipeline.stage.started':
       case 'pipeline.stage.completed': {
-        const stageId = textOf(payload?.['stageId'])
-        const status = payload?.['status']
-        if (stageId !== null && (status === 'completed' || status === 'failed' || status === 'cancelled')) {
-          events.push({
-            type: 'pipeline-stage',
-            stageId,
-            status,
-            children: Array.isArray(payload?.['children']) ? payload['children'].length : 0,
-            at
-          })
-        }
+        const stageEvent = pipelineStageEventOf(item.event.kind, payload, at)
+        if (stageEvent !== null) events.push(stageEvent)
         break
       }
       case 'child.result':
@@ -252,6 +337,8 @@ export function normalizeRunEvents(items: readonly AgentRunStreamItem[]): RunEve
           type: 'usage',
           inputTokens: numberOrNull(usage['inputTokens']),
           outputTokens: numberOrNull(usage['outputTokens']),
+          cachedInputTokens: numberOrNull(usage['cachedInputTokens']),
+          estimatedInputTokens: numberOrNull(payload?.['estimatedInputTokens']),
           at
         })
         break
