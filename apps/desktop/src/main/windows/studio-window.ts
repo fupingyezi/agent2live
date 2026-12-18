@@ -14,8 +14,8 @@ function loadStudioRenderer(win: BrowserWindow): void {
 export function createStudioWindow(): BrowserWindow {
   if (studio && !studio.isDestroyed()) return studio
   studio = new BrowserWindow({
-    width: 1180,
-    height: 780,
+    width: 1480,
+    height: 950,
     minWidth: 900,
     minHeight: 620,
     show: false,
