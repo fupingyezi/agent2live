@@ -67,26 +67,59 @@ export function createRuntimeMediaTracker(
   }
 }
 
+const TOOL_RESULT_READ_TOOL_NAME = 'agent.tool_result.read'
+
+/** 按 75/25 比例切出头尾窗口，头尾不重叠且保持字符边界。 */
+function splitTruncationWindow(points: readonly string[], count: number): { head: string; tail: string } {
+  const headCount = Math.min(points.length, Math.floor((count * 3) / 4))
+  const tailCount = Math.min(points.length - headCount, count - headCount)
+  return {
+    head: points.slice(0, headCount).join(''),
+    tail: tailCount > 0 ? points.slice(points.length - tailCount).join('') : ''
+  }
+}
+
+function truncationPlaceholder(full: string, callId: string, limit: number): string {
+  const bytes = Buffer.byteLength(full, 'utf8')
+  const points = Array.from(full)
+  const build = (count: number): string => {
+    const { head, tail } = splitTruncationWindow(points, count)
+    return JSON.stringify({
+      truncated: true,
+      callId,
+      readWith: TOOL_RESULT_READ_TOOL_NAME,
+      bytes,
+      head,
+      tail
+    })
+  }
+  // JSON 转义会放大窗口字节，按码点二分找到信封不超过上限的最长窗口。
+  let low = 0
+  let high = points.length
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (Buffer.byteLength(build(middle), 'utf8') <= limit) low = middle
+    else high = middle - 1
+  }
+  return build(low)
+}
+
 /**
- * 模型可见的工具结果受可见字节上限约束；持久 tool.result 仍是完整结果，
- * 超限时只返回带 readWith/callId 的合法 JSON 占位，模型可按需读回全文。
+ * 模型可见的工具结果受全局可见字节上限约束；持久 tool.result 仍是完整结果，
+ * 超限时返回头尾窗口的结构化 JSON 占位，模型可按需读回全文。
  */
-function toolResultMessage(input: LoopInput, call: ProviderToolCall, result: unknown): AgentMessage {
+function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessage {
   const full = JSON.stringify(result)
-  const limit = input.definition.limits.toolResultModelVisibleBytes ?? AGENT_TOOL_OUTPUT_LIMIT
-  if (Buffer.byteLength(full, 'utf8') <= limit) {
+  if (
+    call.name === TOOL_RESULT_READ_TOOL_NAME ||
+    Buffer.byteLength(full, 'utf8') <= AGENT_TOOL_OUTPUT_LIMIT
+  ) {
     return { role: 'tool', toolCallId: call.id, text: full }
   }
   return {
     role: 'tool',
     toolCallId: call.id,
-    text: JSON.stringify({
-      truncated: true,
-      callId: call.id,
-      readWith: 'agent.tool_result.read',
-      bytes: Buffer.byteLength(full, 'utf8'),
-      preview: full.slice(0, Math.max(0, limit - 512))
-    })
+    text: truncationPlaceholder(full, call.id, AGENT_TOOL_OUTPUT_LIMIT)
   }
 }
 
@@ -536,7 +569,7 @@ function pushToolResultMessage(
   toolResultSeqs?: Map<string, number>
 ): void {
   if (!history) return
-  const message = toolResultMessage(input, call, result)
+  const message = toolResultMessage(call, result)
   history.push(message)
   const seq = toolResultSeqs?.get(call.id)
   if (seq !== undefined) input.historyOrigins?.set(message, seq)

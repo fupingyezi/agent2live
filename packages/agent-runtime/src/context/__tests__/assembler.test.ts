@@ -337,3 +337,37 @@ describe('projection cache', () => {
     expect(calls).toBe(3)
   })
 })
+
+describe('assembleContext media estimation', () => {
+  it('estimates media tokens from resolved image dimensions', async () => {
+    const result = await assembleContext({
+      systemPolicy: 'sys',
+      projection,
+      snapshot,
+      steers: [],
+      injected: [],
+      history: [],
+      budgetTokens: 16_000,
+      media: {
+        async resolve(assetId) {
+          return {
+            assetId,
+            mimeType: 'image/png' as const,
+            data: Buffer.from(assetId),
+            hash: hashCanonical(assetId),
+            width: 2000,
+            height: 2000
+          }
+        }
+      }
+    })
+    expect(result.truncations).toEqual([
+      expect.objectContaining({
+        sectionId: 'materials',
+        reason: 'sampled_media_dropped',
+        dropped: 8
+      })
+    ])
+    expect(result.messages[1]!.images).toHaveLength(2)
+  })
+})

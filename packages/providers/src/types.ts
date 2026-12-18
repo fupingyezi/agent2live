@@ -31,22 +31,17 @@ export interface ChatRequest {
   model?: string
   temperature?: number
   maxTokens?: number
-  responseFormat?: 'json' | ChatJsonSchemaFormat
-  promptCacheKey?: string
+  responseFormat?: 'json'
   tools?: ChatToolSpec[]
   toolChoice?: 'auto' | 'none'
 }
 
 export interface ChatUsage {
+  /** 本次请求 prompt 的总 token（包含命中缓存的部分）。 */
   inputTokens: number | null
   outputTokens: number | null
-}
-
-export interface ChatJsonSchemaFormat {
-  type: 'json_schema'
-  name: string
-  strict: true
-  schema: Record<string, unknown>
+  /** inputTokens 中由前缀缓存命中的部分；provider 未上报时为 null 或省略。 */
+  cachedInputTokens?: number | null
 }
 
 export type ChatFinishReason = 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other'

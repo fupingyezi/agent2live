@@ -18,10 +18,24 @@ export interface PipelineStageCompletedChild {
   errorCode: string | null
 }
 
-/** 预算耗尽的触发维度：墙钟、单 run token、USD 成本与共享账本。 */
-export const AGENT_BUDGET_REASONS = ['wall_time', 'tokens', 'usd', 'rollout_budget'] as const
+/** 预算耗尽的触发维度：墙钟、单 run token 与共享账本。 */
+export const AGENT_BUDGET_REASONS = ['wall_time', 'tokens', 'rollout_budget'] as const
 
 export type AgentBudgetReason = (typeof AGENT_BUDGET_REASONS)[number]
+
+/** 共享账本在事件里的只读快照：已用与 token 限额，供告警/耗尽事件溯源。 */
+export interface BudgetLedgerSnapshot {
+  usedTokens: number
+  limitTokens: number | null
+}
+
+/** 阶段子 run 终态聚合，派生自 children，用于观测与 UI 判断部分失败。 */
+export interface PipelineChildrenSummary {
+  completed: number
+  failed: number
+  cancelled: number
+  unknownOutcome: number
+}
 
 /** 步骤边界的累计消耗：检查点携带它，恢复从最近一条继续而不是重新计数。 */
 export interface CheckpointBudget {
@@ -29,7 +43,8 @@ export interface CheckpointBudget {
   toolCalls: number
   inputTokens: number
   outputTokens: number
-  costUsd: number
+  /** 累计缓存命中输入 token；旧记录缺省按 0。 */
+  cachedInputTokens?: number
   /** 连续自动压缩失败次数；达到上限后停止再次压缩。 */
   consecutiveCompactionFailures?: number
 }
@@ -77,7 +92,6 @@ export type AgentChunkBody =
         modelId: string
         maxTokens: number
         responseFormat: ProviderResponseFormat | null
-        promptCacheKey?: string
         systemHash: string
         systemPolicyVersion?: string
         contextHash: string
@@ -126,15 +140,25 @@ export type AgentChunkBody =
       stageId: string
       status: 'completed' | 'failed' | 'cancelled'
       children: PipelineStageCompletedChild[]
+      /** 子结果聚合；旧事件缺失时读取端按 children 推导。 */
+      childrenSummary?: PipelineChildrenSummary
     }
-  | { kind: 'usage'; usage: AgentUsage }
+  | { kind: 'usage'; usage: AgentUsage; estimatedInputTokens?: number }
   | {
       kind: 'budget.warning'
       reason: AgentBudgetReason
       remainingWallTimeMs: number
       remainingTokens: number | null
+      scope?: 'run' | 'rollout'
+      ledger?: BudgetLedgerSnapshot
     }
-  | { kind: 'budget.exhausted'; reason: AgentBudgetReason; usage: CheckpointBudget }
+  | {
+      kind: 'budget.exhausted'
+      reason: AgentBudgetReason
+      usage: CheckpointBudget
+      scope?: 'run' | 'rollout'
+      ledger?: BudgetLedgerSnapshot
+    }
   | { kind: 'context.truncated'; sections: ContextTruncation[] }
   | {
       kind: 'context.compacted'
@@ -160,6 +184,8 @@ export type AgentChunkBody =
       messageSummaries: Array<{ role: 'user' | 'assistant' | 'tool'; summary: string }>
       /** 被替换消息的持久 seq、角色与内容 hash，按历史顺序排列。 */
       replaced: Array<{ seq: number; role: 'user' | 'assistant' | 'tool'; hash: string }>
+      /** 本次摘要调用的 provider usage；旧事件缺失兼容。 */
+      usage?: AgentUsage
     }
   | {
       kind: 'skill.loaded'

@@ -1,9 +1,5 @@
 import { hashCanonical, type AgentChildResultOutput, type AgentProposalOutput } from '@agent2live/contracts'
-import {
-  DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
-  FALLBACK_MAX_OUTPUT_TOKENS,
-  resolveMessageBudget
-} from '../budget/resolve'
+import { effectiveMaxOutputTokens, resolveMessageBudget } from '../budget/resolve'
 import {
   AgentRuntimeError,
   serializableMessages,
@@ -36,7 +32,7 @@ import {
   parseFinalOutput,
   repairMessage
 } from './output-validator'
-import { budgetReminderSection, type BudgetStatus } from './step-budget'
+import { budgetErrorCode, budgetReminderSection, type BudgetStatus } from './step-budget'
 import {
   createRuntimeMediaTracker,
   executeSlot,
@@ -49,6 +45,9 @@ import {
   type RuntimeMediaTracker
 } from './tool-batch'
 import { cancelled, checkpointBody, messageBudgetOf, type LoopInput, type LoopOutcome } from './types'
+
+/** 输出被截断后的自动续写次数上限。 */
+const DEFAULT_OUTPUT_CONTINUATIONS = 3
 
 /**
  * 快照输入的步骤只对冻结的 run 快照求值一次：工具调用请求、输入 hash 与重放都只消费
@@ -154,32 +153,30 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
   return finalizeWorkflow(input, lastOutput)
 }
 
-/** 预算耗尽/墙钟越界的统一失败收敛：先落 budget.exhausted，再落 error 并返回 failed。 */
+/** 预算耗尽/墙钟越界的统一失败收敛：先落带账本快照的 budget.exhausted，再落 error。 */
 async function failBudgetExhausted(
   input: LoopInput,
   status: Extract<BudgetStatus, { stage: 'exhausted' }>
 ): Promise<LoopOutcome> {
-  const code = budgetErrorCodeFor(status)
-  await input.emitter.emit({ kind: 'budget.exhausted', reason: status.reason, usage: status.usage })
+  const code = budgetErrorCode(status.reason)
+  await input.emitter.emit({
+    kind: 'budget.exhausted',
+    reason: status.reason,
+    usage: status.usage,
+    scope: status.scope,
+    ledger: status.ledger
+  })
   await input.emitter.emit({ kind: 'error', code, retryable: false })
   return { status: 'failed', code }
 }
 
-/** 预算耗尽原因到稳定错误码的映射；未知原因保持通用预算错误。 */
-function budgetErrorCodeFor(status: Extract<BudgetStatus, { stage: 'exhausted' }>): string {
-  if (status.reason === 'wall_time') return 'AGENT_BUDGET_WALLTIME'
-  if (status.reason === 'rollout_budget') return 'AGENT_BUDGET_ROLLOUT_BUDGET'
-  if (status.reason === 'usd') return 'AGENT_BUDGET_USD'
-  if (status.reason === 'tokens') return 'AGENT_BUDGET_TOKENS'
-  return 'AGENT_BUDGET_EXHAUSTED'
-}
+/** 预算耗尽/墙钟越界的统一失败收敛：先落 budget.exhausted，再落 error 并返回 failed。 */
 
 /** 一次 model run 解析出的稳定资源：输出契约、Provider 能力与单次请求的 token 上限。 */
 interface LoopResources {
   outputContract: CompiledOutputContract
   capabilities: AgentProviderCapabilities | null
   messageBudgetTokens: number
-  structuredOutputs: boolean
   maxTokens: number
 }
 
@@ -220,7 +217,6 @@ interface TurnRequest {
     modelId: string
     maxTokens: number
     responseFormat: NonNullable<ProviderChatInput['responseFormat']>
-    promptCacheKey?: string
     systemHash: string
     systemPolicyVersion?: string
     contextHash: string
@@ -230,26 +226,10 @@ interface TurnRequest {
   toolSchemaHash: string
   toolSpecs: ProviderToolSpec[]
   responseFormat: NonNullable<ProviderChatInput['responseFormat']>
-  promptCacheKey: string | undefined
   ordered: ReturnType<typeof chronologicalMessages>
   userMessage: AgentMessage | null
   retainedText: string | undefined
   emittedUserSeq: number
-}
-
-/** 定义声明期望上限，Provider 能力声明实际上限，两者取小避免请求被上游拒绝。 */
-function maxTokensFor(
-  definition: NonPipelineAgentDefinition,
-  capabilities: AgentProviderCapabilities | null
-): number {
-  const requested =
-    definition.limits.maxOutputTokens ??
-    (capabilities?.maxOutputTokens === undefined
-      ? FALLBACK_MAX_OUTPUT_TOKENS
-      : Math.min(capabilities.maxOutputTokens, DEFAULT_MODEL_MAX_OUTPUT_TOKENS))
-  return capabilities?.maxOutputTokens === undefined
-    ? requested
-    : Math.min(requested, capabilities.maxOutputTokens)
 }
 
 /** 能力协商与上下文预算只解析一次，后续步骤共享同一份契约和预算口径。 */
@@ -273,8 +253,7 @@ async function resolveLoopResources(
     outputContract,
     capabilities,
     messageBudgetTokens,
-    structuredOutputs: capabilities?.structuredOutputs === true,
-    maxTokens: maxTokensFor(input.definition, capabilities)
+    maxTokens: effectiveMaxOutputTokens(input.definition.limits, capabilities)
   }
 }
 
@@ -285,10 +264,7 @@ function createLoopContextManager(
   resources: LoopResources,
   state: Pick<ModelLoopState, 'history' | 'toolResultSeqs' | 'assistantSeqs' | 'historyOrigins'>
 ): ContextManager {
-  const strategy = resolveCompactionStrategy(
-    input.definition.limits.compactionStrategy,
-    resources.capabilities
-  )
+  const strategy = resolveCompactionStrategy(input.definition.limits.compactionStrategy)
   return createContextManager({
     definition: input.definition,
     capabilities: resources.capabilities,
@@ -311,13 +287,7 @@ function createLoopContextManager(
       provider,
       runId: input.runId,
       definitionId: input.definition.id,
-      capabilities: resources.capabilities,
-      ...(input.definition.limits.maxApiRetries === undefined
-        ? {}
-        : { maxRetries: input.definition.limits.maxApiRetries }),
-      ...(input.definition.limits.apiRetryBaseMs === undefined
-        ? {}
-        : { baseMs: input.definition.limits.apiRetryBaseMs })
+      capabilities: resources.capabilities
     }
   })
 }
@@ -346,7 +316,7 @@ function createModelLoopState(
     resources,
     history,
     toolResultSeqs,
-    runtimeMedia: createRuntimeMediaTracker(undefined, input.definition.limits.runtimeMediaMaxSteps),
+    runtimeMedia: createRuntimeMediaTracker(),
     assistantSeqs,
     historyOrigins,
     warningAnnounced: false,
@@ -376,7 +346,9 @@ async function prepareStep(
       kind: 'budget.warning',
       reason: budgetStatus.reason,
       remainingWallTimeMs: budgetStatus.remainingWallTimeMs,
-      remainingTokens: budgetStatus.remainingTokens
+      remainingTokens: budgetStatus.remainingTokens,
+      scope: budgetStatus.scope,
+      ledger: budgetStatus.ledger
     })
   }
   // 预算提醒只随步注入模型上下文，不改变工具可见性或检查点计数。
@@ -414,31 +386,9 @@ async function prepareStep(
   }
 }
 
-/** 有工具时强制 json_object：strict JSON Schema 约束最终 JSON 会让模型跳过工具调用。 */
-function responseFormatOf(
-  toolSpecs: readonly ProviderToolSpec[],
-  structuredOutputs: boolean,
-  outputContract: CompiledOutputContract
-): NonNullable<ProviderChatInput['responseFormat']> {
-  if (toolSpecs.length > 0) return 'json'
-  if (!structuredOutputs) return 'json'
-  return {
-    type: 'json_schema',
-    name: 'agent_output',
-    strict: true,
-    schema: outputContract.jsonSchema
-  }
-}
-
-/** 缓存键只覆盖稳定前缀（system、输出契约、工具 schema），不把每步变化的上下文塞进去。 */
-function promptCacheKeyOf(
-  capabilities: AgentProviderCapabilities | null,
-  systemHash: string,
-  outputContractHash: string,
-  toolSchemaHash: string
-): string | undefined {
-  if (capabilities?.promptCache !== true) return undefined
-  return hashCanonical({ systemHash, outputContractHash, toolSchemaHash })
+/** 统一使用 json 对象模式，输出契约由 system 文本约束。 */
+function responseFormatOf(): NonNullable<ProviderChatInput['responseFormat']> {
+  return 'json'
 }
 
 /** 当前步装配消息以 contextOnly user 事件落链，保证请求 hash 可重放且不把投影塞进长期历史。 */
@@ -482,17 +432,7 @@ async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<Tu
     .map(toolSpecOf)
   const toolSchemaHash = hashCanonical(toolSpecs)
   const systemHash = hashCanonical(input.definition.systemPolicy)
-  const responseFormat = responseFormatOf(
-    toolSpecs,
-    state.resources.structuredOutputs,
-    state.resources.outputContract
-  )
-  const promptCacheKey = promptCacheKeyOf(
-    state.resources.capabilities,
-    systemHash,
-    state.resources.outputContract.schemaHash,
-    toolSchemaHash
-  )
+  const responseFormat = responseFormatOf()
   const ordered = chronologicalMessages(step.assembled.messages)
   // requestHash 覆盖请求参数与序列化后的非 system 对话，恢复按同一口径复算校验。
   const request = {
@@ -500,7 +440,6 @@ async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<Tu
     modelId: state.provider.modelId,
     maxTokens: state.resources.maxTokens,
     responseFormat,
-    ...(promptCacheKey === undefined ? {} : { promptCacheKey }),
     systemHash,
     ...(input.definition.systemPolicyVersion === undefined
       ? {}
@@ -522,7 +461,6 @@ async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<Tu
     toolSchemaHash,
     toolSpecs,
     responseFormat,
-    promptCacheKey,
     ordered,
     userMessage: ordered.user,
     retainedText,
@@ -545,8 +483,7 @@ function requestTurnChat(
     messages: [...turn.ordered.system, ...turn.ordered.conversation],
     tools: turn.toolSpecs,
     maxTokens: state.resources.maxTokens,
-    responseFormat: turn.responseFormat,
-    ...(turn.promptCacheKey === undefined ? {} : { promptCacheKey: turn.promptCacheKey })
+    responseFormat: turn.responseFormat
   })
 }
 
@@ -590,7 +527,8 @@ async function recordUsage(
   state.contextManager.observeUsage(response.usage, assembled.estimatedTokens)
   await input.emitter.emit({
     kind: 'usage',
-    usage: response.usage ?? { inputTokens: null, outputTokens: null, costUsd: null }
+    usage: response.usage ?? { inputTokens: null, outputTokens: null },
+    estimatedInputTokens: assembled.estimatedTokens
   })
   // 这次响应可能刚好把账本或预算推过上限：在当前记账边界中止，不再发起下一次请求。
   const afterUsage = input.budget.status()
@@ -606,7 +544,7 @@ async function continueAfterLength(
   response: ProviderChatResult
 ): Promise<LoopOutcome | null> {
   const input = state.input
-  if (state.outputContinuations >= (input.definition.limits.maxOutputContinuations ?? 3)) {
+  if (state.outputContinuations >= DEFAULT_OUTPUT_CONTINUATIONS) {
     await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
     return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
   }

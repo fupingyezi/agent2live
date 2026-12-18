@@ -14,11 +14,10 @@ export interface ExternalAgentStartInput {
   signal: AbortSignal
 }
 
-/** 外部运行器的终态回执；成本与耗时由运行器自行计量，缺失成本时记 null。 */
+/** 外部运行器的终态回执；耗时由运行器自行计量。 */
 export interface ExternalAgentTerminal {
   status: ExternalRunStatus
   output: unknown
-  costUsd: number | null
   durationMs: number
 }
 

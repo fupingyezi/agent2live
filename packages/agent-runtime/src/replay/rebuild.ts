@@ -20,7 +20,6 @@ interface ReplayRequest {
   modelId: string
   maxTokens: number
   responseFormat: ProviderResponseFormat | null
-  promptCacheKey?: string
   systemHash: string
   systemPolicyVersion?: string
   contextHash: string
@@ -250,29 +249,13 @@ function readRequest(value: unknown, seq: number): ReplayRequest {
   if (responseFormat === 'json' || responseFormat === null) {
     parsedResponseFormat = responseFormat
   } else {
-    const structured = recordOf(responseFormat)
-    if (
-      !structured ||
-      structured.type !== 'json_schema' ||
-      typeof structured.name !== 'string' ||
-      structured.strict !== true ||
-      !recordOf(structured.schema)
-    ) {
-      fail('REQUEST_INVALID', seq, { field: 'responseFormat' })
-    }
-    parsedResponseFormat = {
-      type: 'json_schema',
-      name: structured.name,
-      strict: true,
-      schema: structured.schema as Record<string, unknown>
-    }
+    fail('REQUEST_INVALID', seq, { field: 'responseFormat' })
   }
   return {
     connectionId: stringOf(body, 'connectionId', seq),
     modelId: stringOf(body, 'modelId', seq),
     maxTokens,
     responseFormat: parsedResponseFormat,
-    ...(body.promptCacheKey === undefined ? {} : { promptCacheKey: stringOf(body, 'promptCacheKey', seq) }),
     systemHash: stringOf(body, 'systemHash', seq),
     ...(body.systemPolicyVersion === undefined
       ? {}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ArtifactStore } from '../../contracts'
 import { createArtifactReadTool } from '../artifact'
-import { AGENT_TOOL_OUTPUT_LIMIT, toolInternalsOf } from '../definition'
+import { AGENT_TOOL_CONTRACT_OUTPUT_LIMIT as LIMIT, toolInternalsOf } from '../definition'
 
 const ARTIFACT_ID = 'a'.repeat(64)
 
@@ -40,7 +40,7 @@ describe('artifact.read', () => {
       sideEffect: 'read',
       approval: 'never',
       timeoutMs: 5000,
-      maxOutputBytes: AGENT_TOOL_OUTPUT_LIMIT,
+      maxOutputBytes: LIMIT,
       concurrency: 'safe'
     })
     expect(internals.spec.scope).toBeUndefined()
@@ -118,11 +118,7 @@ describe('artifact.read', () => {
 
   it('rejects artifacts above the byte limit', async () => {
     const internals = internalsOf(
-      storeOf(
-        new Map([
-          [ARTIFACT_ID, { mediaType: 'text/plain', bytes: new Uint8Array(AGENT_TOOL_OUTPUT_LIMIT + 1) }]
-        ])
-      )
+      storeOf(new Map([[ARTIFACT_ID, { mediaType: 'text/plain', bytes: new Uint8Array(LIMIT + 1) }]]))
     )
 
     await expect(internals.execute({ artifactId: ARTIFACT_ID }, context)).rejects.toMatchObject({

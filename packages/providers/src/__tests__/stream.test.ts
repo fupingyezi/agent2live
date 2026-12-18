@@ -512,3 +512,23 @@ describe('OpenAIChatProvider content filter streaming', () => {
     ).rejects.toMatchObject({ code: 'PROVIDER_CONTENT_FILTERED', retryable: false })
   })
 })
+
+describe('openai-compatible cached usage streaming', () => {
+  it('parses cached input tokens from the final streaming usage frame', async () => {
+    const { baseUrl } = await startSseServer({
+      frames: [
+        sseFrame({ choices: [{ index: 0, delta: { content: 'ok' } }] }),
+        sseFrame({
+          choices: [],
+          usage: { prompt_tokens: 100, completion_tokens: 20, prompt_cache_hit_tokens: 80 }
+        }),
+        sseFrame('[DONE]')
+      ]
+    })
+    const provider = providerAt(baseUrl)
+    const { result } = await collect(
+      streamOf(provider)({ messages: [{ role: 'user', content: 'hi' }] }, { requestId: 'r-cache' })
+    )
+    expect(result.usage).toEqual({ inputTokens: 100, outputTokens: 20, cachedInputTokens: 80 })
+  })
+})

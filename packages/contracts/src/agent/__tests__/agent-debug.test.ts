@@ -21,7 +21,6 @@ const item: AgentDefinitionDebugDto = {
   limits: {
     maxWallTimeMs: 30_000,
     tokenBudget: 100_000,
-    maxBudgetUsd: 2,
     contextBudgetTokens: 16_000
   },
   internal: false

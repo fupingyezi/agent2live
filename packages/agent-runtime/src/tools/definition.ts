@@ -21,8 +21,11 @@ export type ToolApproval = 'never' | 'policy' | 'always'
  */
 export const AGENT_TOOL_RESULT_MESSAGE_LIMIT = 200_000
 
-/** 单个工具输出的上限；为 JSON 信封与转义开销预留余量，保证单条结果必落在消息预算内。 */
-export const AGENT_TOOL_OUTPUT_LIMIT = AGENT_TOOL_RESULT_MESSAGE_LIMIT - 1024
+/** 模型可见的单条工具结果上限；超出时返回头尾预览占位，完整结果留待按需回读。 */
+export const AGENT_TOOL_OUTPUT_LIMIT = 40_000
+
+/** 工具契约的序列化输出上限；为信封与转义开销预留余量，保证单条结果不突破消息预算。 */
+export const AGENT_TOOL_CONTRACT_OUTPUT_LIMIT = AGENT_TOOL_RESULT_MESSAGE_LIMIT - 1024
 
 /** 工具产物里可以被模型直接看到的图；assetId 必须已能在媒体解析器里取到字节。 */
 export interface ToolMediaOutput {

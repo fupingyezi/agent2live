@@ -32,14 +32,17 @@ function sourceHashOf(message: AgentMessage): string {
   return hashCanonical(serializableMessages([message]))
 }
 
-function summaryGateway(responseText: string): { gateway: AgentProviderGateway; calls: unknown[] } {
+function summaryGateway(
+  responseText: string,
+  usage: { inputTokens: number; outputTokens: number } | null = null
+): { gateway: AgentProviderGateway; calls: unknown[] } {
   const calls: unknown[] = []
   return {
     calls,
     gateway: {
       async chat(input) {
         calls.push(input)
-        return { text: responseText, toolCalls: [], usage: null, providerRequestId: null }
+        return { text: responseText, toolCalls: [], usage, providerRequestId: null }
       }
     }
   }
@@ -49,8 +52,14 @@ function compactionInput(overrides: Partial<CompactionRunInput> = {}): {
   input: CompactionRunInput
   bodies: Array<{ seq: number; body: AgentChunkBody }>
 } {
-  const user: AgentMessage = { role: 'user', text: 'find the bug' }
-  const assistant: AgentMessage = { role: 'assistant', text: 'looking at the layers' }
+  const user: AgentMessage = {
+    role: 'user',
+    text: 'find the bug in the layer pipeline and explain the root cause in detail for the report'
+  }
+  const assistant: AgentMessage = {
+    role: 'assistant',
+    text: 'looking at the layers and comparing the contour evidence with the selection mask for every target layer'
+  }
   const tool: AgentMessage = { role: 'tool', toolCallId: 'call_1', text: 'layer result' }
   const latest: AgentMessage = { role: 'assistant', text: 'latest answer' }
   const history = [user, assistant, tool, latest]
@@ -63,12 +72,13 @@ function compactionInput(overrides: Partial<CompactionRunInput> = {}): {
   const budget = createRunBudget({ maxWallTimeMs: 60_000 }, { now: () => 1000 })
   const { gateway } = summaryGateway(
     JSON.stringify({
-      summary: '用户要求定位图层问题',
+      summary: '定位图层问题',
       messages: [
         { role: 'user', summary: '定位图层问题' },
-        { role: 'assistant', summary: '开始检查图层' }
+        { role: 'assistant', summary: '检查图层' }
       ]
-    })
+    }),
+    { inputTokens: 42, outputTokens: 5 }
   )
   return {
     bodies,
@@ -110,9 +120,9 @@ describe('summary compaction strategy', () => {
     const summaryMessage = input.history[0]!
     expect(summaryMessage.role).toBe('user')
     expect(summaryMessage.text).toBe(
-      contextSummaryMessageText('用户要求定位图层问题', [
+      contextSummaryMessageText('定位图层问题', [
         { role: 'user', summary: '定位图层问题' },
-        { role: 'assistant', summary: '开始检查图层' }
+        { role: 'assistant', summary: '检查图层' }
       ])
     )
     expect(input.history.slice(1).map((message) => message.text)).toEqual(['layer result', 'latest answer'])
@@ -122,17 +132,28 @@ describe('summary compaction strategy', () => {
       kind: 'context.summarized',
       fromSeq: 1,
       toSeq: 2,
-      summary: '用户要求定位图层问题',
+      summary: '定位图层问题',
       messageSummaries: [
         { role: 'user', summary: '定位图层问题' },
-        { role: 'assistant', summary: '开始检查图层' }
+        { role: 'assistant', summary: '检查图层' }
       ],
+      usage: { inputTokens: 42, outputTokens: 5 },
       replaced: [
-        { seq: 1, role: 'user', hash: sourceHashOf({ role: 'user', text: 'find the bug' }) },
+        {
+          seq: 1,
+          role: 'user',
+          hash: sourceHashOf({
+            role: 'user',
+            text: 'find the bug in the layer pipeline and explain the root cause in detail for the report'
+          })
+        },
         {
           seq: 2,
           role: 'assistant',
-          hash: sourceHashOf({ role: 'assistant', text: 'looking at the layers' })
+          hash: sourceHashOf({
+            role: 'assistant',
+            text: 'looking at the layers and comparing the contour evidence with the selection mask for every target layer'
+          })
         }
       ]
     })
@@ -216,5 +237,54 @@ describe('context.summarized replay', () => {
       })
     ]
     expect(() => rebuildHistory(events, [])).toThrow(AgentRuntimeError)
+  })
+})
+
+describe('summary compaction invariants', () => {
+  it('rejects a summary that is not smaller than the replaced segment', async () => {
+    const user: AgentMessage = { role: 'user', text: 'hi' }
+    const assistant: AgentMessage = { role: 'assistant', text: 'ok' }
+    const latest: AgentMessage = { role: 'assistant', text: 'latest' }
+    const origins = new WeakMap<AgentMessage, number>([
+      [user, 1],
+      [assistant, 2],
+      [latest, 3]
+    ])
+    const { emitter, bodies } = fakeEmitter()
+    const { gateway } = summaryGateway(
+      JSON.stringify({
+        summary: '这是一段比原始消息更长的摘要文本，用来验证摘要不变量不会被静默接受',
+        messages: [
+          { role: 'user', summary: '一段很长的用户消息摘要' },
+          { role: 'assistant', summary: '一段很长的助手消息摘要' }
+        ]
+      })
+    )
+    const input: CompactionRunInput = {
+      history: [user, assistant, latest],
+      toolResultSeqs: new Map(),
+      assistantSeqs: new Map([[2, assistant]]),
+      messageBudgetTokens: 1,
+      fromIndex: 0,
+      reason: 'overflow',
+      emitter,
+      budget: createRunBudget({ maxWallTimeMs: 60_000 }, { now: () => 1000 }),
+      signal: new AbortController().signal,
+      historyOrigins: origins,
+      summary: {
+        gateway,
+        provider: { connectionId: 'conn_1', modelId: 'm' },
+        runId: 'arun_1',
+        definitionId: 'test.loop',
+        capabilities: null,
+        stepIndex: 2
+      }
+    }
+    await expect(createCompactionStrategy('summary').compact(input, 'summary')).rejects.toMatchObject({
+      code: 'CONTEXT_BUDGET_EXCEEDED',
+      details: { reason: 'summary_not_smaller' }
+    })
+    expect(input.history).toEqual([user, assistant, latest])
+    expect(bodies.some((entry) => entry.body.kind === 'context.summarized')).toBe(false)
   })
 })

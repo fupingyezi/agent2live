@@ -294,7 +294,7 @@ function entryOf(
 }
 
 function emptyBudget(): CheckpointBudget {
-  return { steps: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 }
+  return { steps: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, cachedInputTokens: 0 }
 }
 
 function budgetFromRecord(value: unknown): CheckpointBudget | null {
@@ -304,17 +304,17 @@ function budgetFromRecord(value: unknown): CheckpointBudget | null {
   const toolCalls = numberAt(record, 'toolCalls')
   const inputTokens = numberAt(record, 'inputTokens')
   const outputTokens = numberAt(record, 'outputTokens')
-  const costUsd = numberAt(record, 'costUsd')
-  if (
-    steps === null ||
-    toolCalls === null ||
-    inputTokens === null ||
-    outputTokens === null ||
-    costUsd === null
-  ) {
+  const cachedInputTokens = numberAt(record, 'cachedInputTokens')
+  if (steps === null || toolCalls === null || inputTokens === null || outputTokens === null) {
     return null
   }
-  return { steps, toolCalls, inputTokens, outputTokens, costUsd }
+  return {
+    steps,
+    toolCalls,
+    inputTokens,
+    outputTokens,
+    cachedInputTokens: cachedInputTokens ?? 0
+  }
 }
 
 function addUsage(usage: CheckpointBudget, record: Record<string, unknown> | null): CheckpointBudget {
@@ -323,7 +323,7 @@ function addUsage(usage: CheckpointBudget, record: Record<string, unknown> | nul
     ...usage,
     inputTokens: usage.inputTokens + nonNegative(numberAt(record, 'inputTokens')),
     outputTokens: usage.outputTokens + nonNegative(numberAt(record, 'outputTokens')),
-    costUsd: usage.costUsd + nonNegative(numberAt(record, 'costUsd'))
+    cachedInputTokens: (usage.cachedInputTokens ?? 0) + nonNegative(numberAt(record, 'cachedInputTokens'))
   }
 }
 
@@ -350,10 +350,9 @@ function budgetSnapshotOf(
     toolCallsUsed: usage.toolCalls,
     inputTokens: usage.inputTokens,
     outputTokens: usage.outputTokens,
-    costUsd: usage.costUsd,
+    cachedInputTokens: usage.cachedInputTokens ?? 0,
     elapsedMs: Math.max(0, atMs - input.run.createdAt),
     tokenBudget: input.limits?.tokenBudget ?? null,
-    maxBudgetUsd: input.limits?.maxBudgetUsd ?? null,
     maxWallTimeMs: input.limits?.maxWallTimeMs ?? null
   }
 }
@@ -553,7 +552,47 @@ function usageSummary(payload: Record<string, unknown> | null): string {
   const usage = recordOf(payload?.usage)
   const input = numberAt(usage, 'inputTokens')
   const output = numberAt(usage, 'outputTokens')
-  return `用量: 输入 ${input ?? '-'} / 输出 ${output ?? '-'} token`
+  const cached = numberAt(usage, 'cachedInputTokens')
+  const cachedPart = cached === null || cached === 0 ? '' : `（缓存命中 ${cached}）`
+  const estimated = numberAt(payload, 'estimatedInputTokens')
+  const estimatedPart = estimated === null ? '' : ` / 估算输入 ${estimated}`
+  return `用量: 输入 ${input ?? '-'}${cachedPart} / 输出 ${output ?? '-'} token${estimatedPart}`
+}
+
+function budgetEventSummary(event: PersistedAgentEvent, payload: Record<string, unknown> | null): string {
+  const action = event.kind === 'budget.warning' ? '预算告警' : '预算耗尽'
+  const reason = stringField(payload, 'reason') ?? 'unknown'
+  const remaining = numberAt(payload, 'remainingTokens')
+  const remainingPart = remaining === null ? '' : `，剩余 token ${remaining}`
+  const ledger = recordOf(payload?.ledger)
+  const used = numberAt(ledger, 'usedTokens')
+  const limit = numberAt(ledger, 'limitTokens')
+  if (used === null) return `${action}: ${reason}${remainingPart}`
+  return `${action}: ${reason}${remainingPart}，账本 ${used}/${limit ?? '-'}`
+}
+
+function childrenSummaryText(payload: Record<string, unknown> | null): string {
+  const summary = recordOf(payload?.childrenSummary)
+  if (summary) {
+    const completed = numberAt(summary, 'completed') ?? 0
+    const failed = numberAt(summary, 'failed') ?? 0
+    const cancelled = numberAt(summary, 'cancelled') ?? 0
+    const unknownOutcome = numberAt(summary, 'unknownOutcome') ?? 0
+    return `子任务 ${completed} 完成 / ${failed} 失败 / ${cancelled} 取消 / ${unknownOutcome} 未知`
+  }
+  const children = Array.isArray(payload?.children) ? payload.children : []
+  let completed = 0
+  let failed = 0
+  let cancelled = 0
+  let unknownOutcome = 0
+  for (const child of children) {
+    const status = stringField(recordOf(child), 'status')
+    if (status === 'completed') completed += 1
+    else if (status === 'failed') failed += 1
+    else if (status === 'cancelled') cancelled += 1
+    else unknownOutcome += 1
+  }
+  return `子任务 ${completed} 完成 / ${failed} 失败 / ${cancelled} 取消 / ${unknownOutcome} 未知`
 }
 
 function skillSummary(payload: Record<string, unknown> | null): string {
@@ -589,17 +628,19 @@ function summaryForOther(event: PersistedAgentEvent): string {
     case 'usage':
       return usageSummary(payload)
     case 'budget.warning':
-      return `预算告警: ${stringField(payload, 'reason') ?? 'unknown'}`
     case 'budget.exhausted':
-      return `预算耗尽: ${stringField(payload, 'reason') ?? 'unknown'}`
+      return budgetEventSummary(event, payload)
     case 'context.truncated':
       return `上下文截断 (${Array.isArray(payload?.sections) ? payload.sections.length : 0} 段)`
     case 'context.compacted':
       return `工具结果折叠 (${numberAt(payload, 'replacedToolResults') ?? 0} 条)`
     case 'context.assistant_compacted':
       return `助手消息折叠 (${Array.isArray(payload?.replacedAssistantSeqs) ? payload.replacedAssistantSeqs.length : 0} 条)`
-    case 'context.summarized':
-      return '上下文摘要压缩'
+    case 'context.summarized': {
+      const usage = recordOf(payload?.usage)
+      const input = numberAt(usage, 'inputTokens')
+      return input === null ? '上下文摘要压缩' : `上下文摘要压缩 (输入 ${input} token)`
+    }
     case 'session.compacted':
       return '会话压缩'
     case 'skill.loaded':
@@ -607,7 +648,7 @@ function summaryForOther(event: PersistedAgentEvent): string {
     case 'api.retry':
       return `Provider 重试: ${stringField(payload, 'code') ?? ''} 第 ${numberAt(payload, 'attempt') ?? 0} 次，等待 ${numberAt(payload, 'delayMs') ?? 0}ms`
     case 'pipeline.stage.completed':
-      return `阶段完成: ${stringField(payload, 'stageId') ?? ''} (${stringField(payload, 'status') ?? ''})`
+      return `阶段完成: ${stringField(payload, 'stageId') ?? ''} (${stringField(payload, 'status') ?? ''}) ${childrenSummaryText(payload)}`
     case 'proposal':
       return `生成提案 ${stringField(payload, 'proposalSchema') ?? ''}`
     case 'child.result':

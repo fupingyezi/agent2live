@@ -1,5 +1,5 @@
-import { createRolloutBudget, type RolloutBudget } from '../budget/rollout-budget'
-import type { AgentDefinition, AgentRunRecord, AgentRunStore } from '../contracts'
+import { billableTokensOf, createRolloutBudget, type RolloutBudget } from '../budget/rollout-budget'
+import type { AgentDefinition, AgentRunRecord, AgentRunStore, AgentUsage } from '../contracts'
 import type { HarnessState } from './harness-state'
 import { eventRecord } from './event-payload'
 
@@ -11,27 +11,20 @@ export interface RolloutBudgetDeps {
   }
 }
 
-function chargePersistedUsage(
-  payload: Record<string, unknown>,
-  totals: { usd: number; tokens: number }
-): void {
+/** 从持久 usage 事件按计费口径（未命中缓存的输入 + 输出）累加。 */
+function chargePersistedUsage(payload: Record<string, unknown>, totals: { tokens: number }): void {
   const usage = payload.usage
   if (typeof usage !== 'object' || usage === null || Array.isArray(usage)) return
   const source = usage as Record<string, unknown>
-  if (typeof source.costUsd === 'number' && Number.isFinite(source.costUsd)) totals.usd += source.costUsd
-  if (typeof source.inputTokens === 'number' && Number.isFinite(source.inputTokens)) {
-    totals.tokens += source.inputTokens
-  }
-  if (typeof source.outputTokens === 'number' && Number.isFinite(source.outputTokens)) {
-    totals.tokens += source.outputTokens
-  }
+  totals.tokens += billableTokensOf({
+    inputTokens: typeof source.inputTokens === 'number' ? source.inputTokens : null,
+    outputTokens: typeof source.outputTokens === 'number' ? source.outputTokens : null,
+    cachedInputTokens: typeof source.cachedInputTokens === 'number' ? source.cachedInputTokens : null
+  } satisfies AgentUsage)
 }
 
-async function subtreeUsageOf(
-  deps: RolloutBudgetDeps,
-  rootRunId: string
-): Promise<{ usd: number; tokens: number }> {
-  const totals = { usd: 0, tokens: 0 }
+async function subtreeUsageOf(deps: RolloutBudgetDeps, rootRunId: string): Promise<{ tokens: number }> {
+  const totals = { tokens: 0 }
   const pending = [rootRunId]
   const seen = new Set<string>()
   while (pending.length > 0) {
@@ -47,18 +40,15 @@ async function subtreeUsageOf(
   return totals
 }
 
-/** 提取 pipeline 声明的共享预算限额；没有 token 或 USD 上限时返回 null。 */
-function rolloutBudgetLimitsOf(definition: AgentDefinition): { tokens?: number; usd?: number } | null {
-  const { tokenBudget, maxBudgetUsd } = definition.limits
-  if (tokenBudget === undefined && maxBudgetUsd === undefined) return null
-  return {
-    ...(tokenBudget === undefined ? {} : { tokens: tokenBudget }),
-    ...(maxBudgetUsd === undefined ? {} : { usd: maxBudgetUsd })
-  }
+/** 提取 pipeline 声明的共享 token 限额；未设置 tokenBudget 时返回 null。 */
+function rolloutBudgetLimitsOf(definition: AgentDefinition): { tokens?: number } | null {
+  const { tokenBudget } = definition.limits
+  if (tokenBudget === undefined) return null
+  return { tokens: tokenBudget }
 }
 
 /**
- * 共享 rollout 预算：pipeline 按自身 tokenBudget / maxBudgetUsd 建立账本，子 run 沿父链继承。
+ * 共享 rollout 预算：pipeline 按自身 tokenBudget 建立账本，子 run 沿父链继承。
  * 启动/恢复时从父 run 和全部子 run 的持久 usage 回填，避免重启重置工作流上限。
  */
 export async function rolloutBudgetFor(

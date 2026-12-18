@@ -70,7 +70,7 @@ describe('chunk emitter', () => {
     const { emitter, durable, live } = harness()
     await emitter.emit({ kind: 'message.delta', text: '你好' })
     await emitter.emit({ kind: 'status', phase: 'thinking' })
-    await emitter.emit({ kind: 'usage', usage: { inputTokens: 10, outputTokens: 5, costUsd: null } })
+    await emitter.emit({ kind: 'usage', usage: { inputTokens: 10, outputTokens: 5 } })
     expect(live).toHaveLength(2)
     expect(durable.map((event) => event.seq)).toEqual([1])
     expect(durable[0]!.eventId).toBe('aevt_1')

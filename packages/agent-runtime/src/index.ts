@@ -16,6 +16,7 @@ export * from './events/emitter'
 
 /** 工具规格、注册句柄与宿主 hook 契约；registry 仅供 Harness 内部使用。 */
 export {
+  AGENT_TOOL_CONTRACT_OUTPUT_LIMIT,
   AGENT_TOOL_OUTPUT_LIMIT,
   AGENT_TOOL_RESULT_MESSAGE_LIMIT,
   defineTool,

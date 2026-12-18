@@ -11,7 +11,7 @@ import type { ChunkEmitter } from '../events/emitter'
 import { compileOutputContract } from '../output/contract'
 import { compactAssistantHistory, compactHistory } from '../persistence/compaction'
 import { budgetErrorCode, type RunBudget } from '../loop/step-budget'
-import { autoCompactThresholdTokens, estimateHistoryTokens } from './tokens'
+import { autoCompactThresholdTokens, estimateHistoryTokens, estimateTokens } from './tokens'
 import {
   RUN_CONTEXT_SUMMARY_SYSTEM_POLICY,
   SUMMARY_MAX_TOKENS,
@@ -21,9 +21,9 @@ import {
   summaryMessageHash
 } from './summary'
 
-export type CompactionStrategyName = 'clear' | 'summary' | 'provider-native'
+export type CompactionStrategyName = 'clear' | 'summary'
 
-export type CompactionStage = 'tool' | 'assistant' | 'summary' | 'provider'
+export type CompactionStage = 'tool' | 'assistant' | 'summary'
 
 export type CompactionReason = 'threshold' | 'overflow'
 
@@ -154,6 +154,16 @@ async function summarizeSegment(
   })
   input.budget.chargeUsage(result.usage)
   summaryBudgetGuard(input)
+  const summaryText = contextSummaryMessageText(result.value.summary, result.value.messages)
+  const beforeTokens = estimateHistoryTokens(segment.map((entry) => entry.message))
+  const afterTokens = estimateTokens(summaryText)
+  if (afterTokens >= beforeTokens) {
+    throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED', {
+      reason: 'summary_not_smaller',
+      before: beforeTokens,
+      after: afterTokens
+    })
+  }
 
   const replaced = segment.map((entry) => ({
     seq: entry.seq,
@@ -170,7 +180,8 @@ async function summarizeSegment(
     sourceHash: hashCanonical(replaced),
     summary: result.value.summary,
     messageSummaries: result.value.messages,
-    replaced
+    replaced,
+    ...(result.usage === null ? {} : { usage: result.usage })
   })
   const eventSeq = input.emitter.state().lastSeq
   const firstIndex = segment[0]!.index
@@ -181,7 +192,7 @@ async function summarizeSegment(
   }
   const summaryMessage: AgentMessage = {
     role: 'user',
-    text: contextSummaryMessageText(result.value.summary, result.value.messages)
+    text: summaryText
   }
   input.history.splice(firstIndex, lastIndex - firstIndex + 1, summaryMessage)
   input.historyOrigins.set(summaryMessage, eventSeq)
@@ -254,28 +265,11 @@ const summaryStrategy: CompactionStrategy = {
   }
 }
 
-const providerNativeStrategy: CompactionStrategy = {
-  name: 'provider-native',
-  stages: ['provider'],
-  async compact() {
-    return false
-  }
-}
-
 export function createCompactionStrategy(name: CompactionStrategyName): CompactionStrategy {
-  if (name === 'summary') return summaryStrategy
-  if (name === 'provider-native') return providerNativeStrategy
-  return clearStrategy
+  return name === 'summary' ? summaryStrategy : clearStrategy
 }
 
-/** 能力不足时自动退回确定性折叠，保证任何 Provider 都有可用压缩策略。 */
-export function resolveCompactionStrategy(
-  name: CompactionStrategyName | undefined,
-  capabilities: AgentProviderCapabilities | null
-): CompactionStrategy {
-  if (name === 'summary') return summaryStrategy
-  if (name === 'provider-native' && capabilities?.contextManagement?.toolResultClearing === true) {
-    return providerNativeStrategy
-  }
-  return clearStrategy
+/** 未显式指定时统一使用确定性折叠；摘要压缩只在显式声明 summary 时启用。 */
+export function resolveCompactionStrategy(name: CompactionStrategyName | undefined): CompactionStrategy {
+  return name === 'summary' ? summaryStrategy : clearStrategy
 }

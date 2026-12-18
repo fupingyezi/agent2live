@@ -135,8 +135,8 @@ async function requestSessionSummary(
       transcript: projection.checkedMessages
     },
     maxTokens: SESSION_COMPACT_MAX_TOKENS,
-    maxRetries: definition.limits.maxApiRetries ?? DEFAULT_MAX_API_RETRIES,
-    baseMs: definition.limits.apiRetryBaseMs ?? DEFAULT_API_RETRY_BASE_MS,
+    maxRetries: DEFAULT_MAX_API_RETRIES,
+    baseMs: DEFAULT_API_RETRY_BASE_MS,
     repairPrompt:
       'The previous JSON did not satisfy the session summary schema. Return exactly one valid JSON object and no other text.'
   })

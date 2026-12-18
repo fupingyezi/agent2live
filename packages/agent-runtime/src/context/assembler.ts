@@ -9,13 +9,14 @@ import {
   type MediaResolver
 } from '../contracts'
 import type { CompiledOutputContract } from '../output/contract'
-import { estimateHistoryTokens, estimateTokens, MEDIA_TOKEN_ESTIMATE } from './tokens'
+import { estimateHistoryTokens, estimateTokens, mediaTokenEstimate } from './tokens'
 
 export {
   DEFAULT_CONTEXT_BUDGET_TOKENS,
   MEDIA_TOKEN_ESTIMATE,
   estimateHistoryTokens,
-  estimateTokens
+  estimateTokens,
+  mediaTokenEstimate
 } from './tokens'
 
 const utf8Encoder = new TextEncoder()
@@ -92,6 +93,50 @@ function sectionBytes(section: ContextSection, mediaCount: number): number {
   return utf8Encoder.encode(JSON.stringify({ ...section, media })).byteLength
 }
 
+interface ResolvedMediaEntry {
+  reference: NonNullable<ContextSection['media']>[number]
+  image: AgentImagePart | null
+  tokens: number
+}
+
+/** 先解析全部媒体并用真实尺寸估算 token；运行中产出的图解析失败按单张丢弃。 */
+async function resolveSectionMedia(
+  input: AssembleInput,
+  section: ContextSection,
+  onTokens: (tokens: number) => void
+): Promise<{ entries: ResolvedMediaEntry[]; truncations: ContextTruncation[] }> {
+  const references = section.media ?? []
+  const isRuntimeMedia = input.runtimeMedia?.id === section.id
+  const entries: ResolvedMediaEntry[] = []
+  let failed = 0
+  for (const reference of references) {
+    try {
+      const image = await input.media.resolve(reference.assetId)
+      const tokens = mediaTokenEstimate(image.width, image.height)
+      entries.push({ reference, image, tokens })
+      onTokens(tokens)
+    } catch (error) {
+      // 运行中产出的图可能已被清理：丢这一张，不让整步装配失败；投影等稳定输入仍然按错误处理。
+      if (!isRuntimeMedia) throw error
+      entries.push({ reference, image: null, tokens: 0 })
+      failed += 1
+    }
+  }
+  const truncations =
+    failed === 0
+      ? []
+      : [
+          {
+            sectionId: section.id,
+            reason: 'sampled_media_dropped' as const,
+            dropped: failed,
+            beforeBytes: sectionBytes(section, references.length),
+            afterBytes: sectionBytes(section, references.length - failed)
+          }
+        ]
+  return { entries, truncations }
+}
+
 export async function assembleContext(input: AssembleInput): Promise<AssembledContext> {
   const projected = input.projection
     ? (input.projectionCache?.sections(input.projection, input.snapshot, input.steers, input.injected) ??
@@ -121,19 +166,29 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   const userTokens = estimateTokens(userText)
   const historyTokens = estimateHistoryTokens(input.history)
   const mediaSections = sections.filter((section) => (section.media?.length ?? 0) > 0)
-  let mediaCount = mediaSections.reduce((sum, section) => sum + (section.media?.length ?? 0), 0)
+  const resolvedMedia = new Map<string, ResolvedMediaEntry[]>()
+  const runtimeTruncations: ContextTruncation[] = []
+  let mediaTokens = 0
+  for (const section of mediaSections) {
+    const entries = await resolveSectionMedia(input, section, (tokens) => {
+      mediaTokens += tokens
+    })
+    resolvedMedia.set(section.id, entries.entries)
+    runtimeTruncations.push(...entries.truncations)
+  }
 
-  const total = (): number => systemTokens + userTokens + historyTokens + mediaCount * MEDIA_TOKEN_ESTIMATE
-
+  const total = (): number => systemTokens + userTokens + historyTokens + mediaTokens
   const truncations: ContextTruncation[] = []
   const kept = new Map<string, number>()
   for (const section of mediaSections) kept.set(section.id, section.media?.length ?? 0)
   for (const section of [...mediaSections].reverse()) {
+    const entries = resolvedMedia.get(section.id) ?? []
     const current = kept.get(section.id) ?? 0
     let dropped = 0
-    while (total() > input.budgetTokens && current - dropped > 0) {
+    while (total() > input.budgetTokens && dropped < current) {
+      const entry = entries[current - dropped - 1]
+      if (entry !== undefined) mediaTokens -= entry.tokens
       dropped += 1
-      mediaCount -= 1
     }
     if (dropped > 0) {
       kept.set(section.id, current - dropped)
@@ -146,6 +201,7 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
       })
     }
   }
+  truncations.push(...runtimeTruncations)
   if (total() > input.budgetTokens) {
     throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED', {
       required: total(),
@@ -157,26 +213,11 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   const resolvedImages = new Map<string, AgentImagePart>()
   for (const section of mediaSections) {
     const keep = kept.get(section.id) ?? 0
-    const isRuntimeMedia = input.runtimeMedia?.id === section.id
-    for (const reference of (section.media ?? []).slice(0, keep)) {
-      let image: AgentImagePart
-      try {
-        image = await input.media.resolve(reference.assetId)
-      } catch (error) {
-        // 运行中产出的图可能已被清理：丢这一张，不让整步装配失败；投影等稳定输入仍然按错误处理。
-        if (!isRuntimeMedia) throw error
-        mediaCount -= 1
-        truncations.push({
-          sectionId: section.id,
-          reason: 'sampled_media_dropped',
-          dropped: 1,
-          beforeBytes: sectionBytes(section, keep),
-          afterBytes: sectionBytes(section, Math.max(0, keep - 1))
-        })
-        continue
-      }
-      images.push(image)
-      resolvedImages.set(`${reference.assetId}:${reference.mimeType}`, image)
+    const entries = resolvedMedia.get(section.id) ?? []
+    for (const entry of entries.slice(0, keep)) {
+      if (entry.image === null) continue
+      images.push(entry.image)
+      resolvedImages.set(`${entry.reference.assetId}:${entry.reference.mimeType}`, entry.image)
     }
   }
 

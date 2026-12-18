@@ -11,7 +11,7 @@ import { providerBaseUrlSchema } from '../provider-shared'
 
 const CHAT = {
   schemaVersion: 'provider-capabilities/1' as const,
-  chat: { maxImages: 8, maxPromptChars: 20_000, supportsVision: true }
+  chat: { maxImages: 6, maxPromptChars: 20_000, supportsVision: true }
 }
 const IMAGE = {
   schemaVersion: 'provider-capabilities/1' as const,
@@ -51,12 +51,12 @@ describe('provider catalog', () => {
     const deepseek = FIXED_PROVIDER_PRESETS.find((preset) => preset.id === 'deepseek-chat')!
     for (const model of deepseek.presetModels) {
       expect(model.capabilities.chat).toMatchObject({
-        // 只支持 json_object，缓存是自动前缀缓存，不接受 prompt_cache_key。
-        supportsStructuredOutputs: false,
-        supportsPromptCache: false,
         // 当前官方 max_tokens 上限；Agent 的请求预算由定义或运行时默认值另行收敛。
-        maxOutputTokens: 393_216
+        maxOutputTokens: 393_216,
+        contextWindowTokens: 1_000_000
       })
+      expect(model.capabilities.chat).not.toHaveProperty('supportsStructuredOutputs')
+      expect(model.capabilities.chat).not.toHaveProperty('supportsPromptCache')
     }
   })
 

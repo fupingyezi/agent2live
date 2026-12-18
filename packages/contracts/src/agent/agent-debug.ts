@@ -8,7 +8,6 @@ const agentLimitsSchema = z
   .object({
     maxWallTimeMs: z.number().int().positive(),
     tokenBudget: z.number().int().positive().optional(),
-    maxBudgetUsd: z.number().positive().optional(),
     contextBudgetTokens: z.number().int().positive().optional(),
     approvalTimeoutMs: z.number().int().positive().optional()
   })

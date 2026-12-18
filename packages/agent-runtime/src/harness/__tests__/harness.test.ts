@@ -361,7 +361,7 @@ function deps(overrides: Partial<HarnessDeps> = {}): HarnessDeps {
         return {
           text: '{"ok":true}',
           toolCalls: [],
-          usage: { inputTokens: 1, outputTokens: 1, costUsd: null },
+          usage: { inputTokens: 1, outputTokens: 1 },
           providerRequestId: null
         }
       }
@@ -3242,7 +3242,7 @@ describe('checkpoint budget and watermark recovery', () => {
         lastHash: null,
         projection: null,
         baseHashes: {},
-        budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0 },
         snapshotRefHash: null,
         ...overrides
       }
@@ -3389,7 +3389,7 @@ describe('resume compaction continuity', () => {
           lastHash: null,
           projection: null,
           baseHashes: {},
-          budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+          budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0 },
           snapshotRefHash: null
         }
       },

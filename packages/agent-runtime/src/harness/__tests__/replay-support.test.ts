@@ -39,7 +39,6 @@ describe('recoverLastCheckpoint', () => {
       toolCalls: 0,
       inputTokens: 0,
       outputTokens: 0,
-      costUsd: 0,
       consecutiveCompactionFailures: 2
     }
     const events = [checkpointOf(1, { stepIndex: 1, lastSeq: 0, budget })]
@@ -55,5 +54,5 @@ describe('recoverLastCheckpoint', () => {
 })
 
 function budgetOf(steps: number): Record<string, number> {
-  return { steps, toolCalls: 0, inputTokens: 10, outputTokens: 5, costUsd: 0.25 }
+  return { steps, toolCalls: 0, inputTokens: 10, outputTokens: 5 }
 }

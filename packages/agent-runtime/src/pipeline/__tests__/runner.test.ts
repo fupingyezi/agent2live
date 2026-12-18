@@ -6,6 +6,7 @@ import type { PersistedAgentEvent, PipelineAgentDefinition, PipelineChildResult 
 import { createChunkEmitter } from '../../events/emitter'
 import type { IdGenerator } from '../../contracts'
 import { runPipeline } from '../runner'
+import { createRolloutBudget } from '../../budget/rollout-budget'
 import type { PipelineChildRunInput, PipelineChildRuntime } from '../types'
 
 const outputSchema = z.object({ answer: z.string(), extra: z.string().optional() }).strict()
@@ -223,6 +224,7 @@ describe('runPipeline child result statuses', () => {
     expect(completedStage?.payload).toMatchObject({
       stageId: 'analyze',
       status: 'completed',
+      childrenSummary: { completed: 1, failed: 1, cancelled: 0, unknownOutcome: 0 },
       children: [
         { slotId: 'analyze.ok', status: 'completed', resultHash: hashCanonical({ ok: true }) },
         { slotId: 'analyze.bad', status: 'failed', resultHash: null, errorCode: 'CHILD_FAILED' }
@@ -261,6 +263,29 @@ describe('runPipeline failure convergence', () => {
     expect(outcome).toEqual({ status: 'failed', code: 'SYS_INTERNAL' })
     expect(events.some((event) => event.kind === 'error')).toBe(true)
     expect(events.some((event) => event.kind === 'proposal')).toBe(false)
+  })
+})
+
+describe('runPipeline budget exhaustion', () => {
+  it('emits a rollout ledger snapshot when the shared budget is already exhausted', async () => {
+    const events: PersistedAgentEvent[] = []
+    const outcome = await runPipeline({
+      run: runOf(),
+      definition: definitionOf(async () => ({ answer: 'never' })),
+      snapshot: {},
+      emitter: emitterOf(events),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      rolloutBudget: createRolloutBudget({ tokens: 500_000 }, { tokens: 500_000 }),
+      childRuntime: runtimeOf((input) => childResultOf(input, 'completed', {}))
+    })
+    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_ROLLOUT_BUDGET' })
+    expect(events.find((event) => event.kind === 'budget.exhausted')?.payload).toMatchObject({
+      reason: 'rollout_budget',
+      scope: 'rollout',
+      ledger: { usedTokens: 500_000, limitTokens: 500_000 }
+    })
   })
 })
 

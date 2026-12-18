@@ -546,7 +546,7 @@ export async function startLoop(
           steers: input.steers,
           injected: input.injected,
           history: input.history,
-          budgetTokens: messageBudgetTokens,
+          budgetTokens: input.budgetTokens,
           media: deps.media,
           projectionCache,
           ...(input.budgetReminder ? { extraSections: [input.budgetReminder] } : {}),

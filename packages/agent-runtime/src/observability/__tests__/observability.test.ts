@@ -82,7 +82,7 @@ function inputOf(overrides: Partial<ObservabilityInput> = {}): ObservabilityInpu
     events: [],
     invocations: [],
     approvals: [],
-    limits: { maxWallTimeMs: 60_000, tokenBudget: 10_000, maxBudgetUsd: 1 },
+    limits: { maxWallTimeMs: 60_000, tokenBudget: 10_000 },
     sideEffectOf: () => 'read',
     ...overrides
   }
@@ -152,7 +152,7 @@ function lifecycleEvents(): PersistedAgentEvent[] {
         lastHash: null,
         projection: null,
         baseHashes: {},
-        budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 },
+        budget: { steps: 1, toolCalls: 0, inputTokens: 0, outputTokens: 0 },
         snapshotRefHash: null
       },
       at: 1100
@@ -173,7 +173,7 @@ function lifecycleEvents(): PersistedAgentEvent[] {
       },
       at: 1150
     },
-    { kind: 'usage', payload: { usage: { inputTokens: 100, outputTokens: 20, costUsd: 0.01 } }, at: 1160 },
+    { kind: 'usage', payload: { usage: { inputTokens: 100, outputTokens: 20 } }, at: 1160 },
     {
       kind: 'tool.call.requested',
       payload: {
@@ -226,10 +226,8 @@ describe('projectRun tool lifecycle', () => {
       toolCallsUsed: 1,
       inputTokens: 100,
       outputTokens: 20,
-      costUsd: 0.01,
       elapsedMs: 200,
       tokenBudget: 10_000,
-      maxBudgetUsd: 1,
       maxWallTimeMs: 60_000
     })
     expect(projection.actionLog[2]!.decision).toEqual({
@@ -416,13 +414,13 @@ describe('projectRun budget and integrity', () => {
         kind: 'checkpoint',
         payload: {
           stepIndex: 2,
-          budget: { steps: 2, toolCalls: 1, inputTokens: 50, outputTokens: 10, costUsd: 0.02 }
+          budget: { steps: 2, toolCalls: 1, inputTokens: 50, outputTokens: 10 }
         },
         at: 1100
       },
       {
         kind: 'usage',
-        payload: { usage: { inputTokens: 5, outputTokens: null, costUsd: null } },
+        payload: { usage: { inputTokens: 5, outputTokens: null } },
         at: 1150
       },
       {
@@ -434,7 +432,7 @@ describe('projectRun budget and integrity', () => {
         kind: 'budget.exhausted',
         payload: {
           reason: 'tokens',
-          usage: { steps: 3, toolCalls: 2, inputTokens: 9000, outputTokens: 1000, costUsd: 0.5 }
+          usage: { steps: 3, toolCalls: 2, inputTokens: 9000, outputTokens: 1000 }
         },
         at: 1300
       },
@@ -446,15 +444,13 @@ describe('projectRun budget and integrity', () => {
       stepsUsed: 2,
       toolCallsUsed: 2,
       inputTokens: 55,
-      outputTokens: 10,
-      costUsd: 0.02
+      outputTokens: 10
     })
     expect(projection.finalBudget).toMatchObject({
       stepsUsed: 3,
       toolCallsUsed: 2,
       inputTokens: 9000,
       outputTokens: 1000,
-      costUsd: 0.5,
       tokenBudget: 10_000
     })
     expect(detectAnomalies(projection)).toContainEqual({
@@ -468,8 +464,8 @@ describe('projectRun budget and integrity', () => {
 
   it('reports a broken event hash chain without failing the projection', () => {
     const events = makeEvents(RUN_ID, [
-      { kind: 'usage', payload: { usage: { inputTokens: 1, outputTokens: 1, costUsd: 0 } }, at: 1100 },
-      { kind: 'usage', payload: { usage: { inputTokens: 1, outputTokens: 1, costUsd: 0 } }, at: 1200 }
+      { kind: 'usage', payload: { usage: { inputTokens: 1, outputTokens: 1 } }, at: 1100 },
+      { kind: 'usage', payload: { usage: { inputTokens: 1, outputTokens: 1 } }, at: 1200 }
     ])
     events[1] = { ...events[1]!, eventHash: 'f'.repeat(64) }
     const projection = projectRun(inputOf({ events }))
@@ -526,7 +522,7 @@ describe('detectAnomalies', () => {
 
   it('flags budget usage above 80 percent without exhaustion', () => {
     const events = makeEvents(RUN_ID, [
-      { kind: 'usage', payload: { usage: { inputTokens: 7000, outputTokens: 1500, costUsd: 0.1 } }, at: 1100 }
+      { kind: 'usage', payload: { usage: { inputTokens: 7000, outputTokens: 1500 } }, at: 1100 }
     ])
     const projection = projectRun(inputOf({ events }))
     expect(detectAnomalies(projection)).toContainEqual({
@@ -559,7 +555,7 @@ describe('session report aggregation', () => {
         events: makeEvents('arun_b', [
           {
             kind: 'usage',
-            payload: { usage: { inputTokens: 9000, outputTokens: 100, costUsd: 0.1 } },
+            payload: { usage: { inputTokens: 9000, outputTokens: 100 } },
             at: 1100
           },
           { kind: 'error', payload: { code: 'SYS_FAIL', retryable: false }, at: 1200 }
@@ -583,10 +579,8 @@ describe('session report aggregation', () => {
       toolCallsUsed: 1,
       inputTokens: 9000,
       outputTokens: 100,
-      costUsd: 0.1,
       elapsedMs: 3000,
       tokenBudget: null,
-      maxBudgetUsd: null,
       maxWallTimeMs: null
     })
     expect(report.anomalies).toHaveLength(2)

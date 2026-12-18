@@ -22,7 +22,6 @@ export interface ProviderChatInput {
   tools: ProviderToolSpec[]
   maxTokens: number
   responseFormat: ProviderResponseFormat | null
-  promptCacheKey?: string
   signal: AbortSignal
   /** 流式期间逐段回调展示文本；无流式能力时只在完成后回调一次完整文本。 */
   onDelta?: (text: string) => void
@@ -39,15 +38,8 @@ export interface ProviderChatResult {
 }
 
 export interface AgentProviderCapabilities {
-  structuredOutputs: boolean
-  promptCache: boolean
   maxOutputTokens?: number
   contextWindowTokens?: number
-  /** Provider 服务端上下文管理能力；工具结果清理与缓存友好清理各自声明。 */
-  contextManagement?: {
-    toolResultClearing?: boolean
-    cacheFriendly?: boolean
-  }
 }
 
 export interface AgentProviderGateway {

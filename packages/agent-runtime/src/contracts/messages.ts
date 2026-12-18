@@ -28,17 +28,12 @@ export interface AgentMessage {
 export interface AgentUsage {
   inputTokens: number | null
   outputTokens: number | null
-  costUsd: number | null
+  /** inputTokens 中由前缀缓存命中的部分；provider 未上报时省略或为 null。 */
+  cachedInputTokens?: number | null
 }
 
-export interface ProviderResponseSchemaFormat {
-  type: 'json_schema'
-  name: string
-  strict: true
-  schema: Record<string, unknown>
-}
+export type ProviderResponseFormat = 'json'
 
-export type ProviderResponseFormat = 'json' | ProviderResponseSchemaFormat
 export type ProviderFinishReason = 'stop' | 'length' | 'tool_calls' | 'content_filter' | 'other'
 
 /** 剥掉图片字节，只保留资产引用，供请求 hash 与事件持久化使用。 */

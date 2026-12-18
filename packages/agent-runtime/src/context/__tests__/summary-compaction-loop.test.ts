@@ -189,7 +189,15 @@ describe('run loop summary compaction', () => {
   })
 })
 
-function managerInput(gateway: AgentProviderGateway) {
+function managerInput(
+  gateway: AgentProviderGateway,
+  assemble: NonNullable<Parameters<typeof createContextManager>[0]['assemble']> = async () => ({
+    messages: [],
+    contextHash: 'ctx',
+    estimatedTokens: 1,
+    truncations: []
+  })
+) {
   const { emitter } = fakeEmitter()
   const assistant: AgentMessage = { role: 'assistant', text: 'old answer' }
   const tool: AgentMessage = { role: 'tool', toolCallId: 'c1', text: 'old tool result' }
@@ -213,7 +221,7 @@ function managerInput(gateway: AgentProviderGateway) {
     capabilities: null,
     messageBudgetTokens: 10,
     snapshot: {},
-    assemble: async () => ({ messages: [], contextHash: 'ctx', estimatedTokens: 1, truncations: [] }),
+    assemble,
     emitter,
     budget,
     strategy: createCompactionStrategy('summary'),
@@ -260,7 +268,24 @@ describe('summary compaction circuit breaker', () => {
     }
     const manager = managerInput(ok)
     expect(manager.calibrationRatio()).toBe(1)
-    manager.observeUsage({ inputTokens: 200, outputTokens: 10, costUsd: null }, 100)
+    manager.observeUsage({ inputTokens: 200, outputTokens: 10 }, 100)
     expect(manager.calibrationRatio()).toBe(2)
+  })
+
+  it('passes the calibrated budget to context assembly', async () => {
+    const budgetTokens: number[] = []
+    const ok: AgentProviderGateway = {
+      async chat() {
+        return summaryResponse()
+      }
+    }
+    const manager = managerInput(ok, async (request) => {
+      budgetTokens.push(request.budgetTokens)
+      return { messages: [], contextHash: 'ctx', estimatedTokens: 1, truncations: [] }
+    })
+    manager.observeUsage({ inputTokens: 200, outputTokens: 10 }, 100)
+    expect(manager.calibrationRatio()).toBe(2)
+    await manager.assembleStep({ steers: [], injected: [] })
+    expect(budgetTokens).toEqual([5])
   })
 })

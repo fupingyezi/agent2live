@@ -1558,17 +1558,6 @@ export const ERROR_REGISTRY = {
     '运行 token 预算耗尽',
     '累计 token 用量达到定义或共享账本的 token 预算上限'
   ),
-  AGENT_BUDGET_USD: def(
-    'AGENT_BUDGET_USD',
-    409,
-    'conflict',
-    false,
-    'warning',
-    'errors.agentBudgetUsd',
-    'none',
-    '运行成本超限',
-    '累计美元成本达到定义的 maxBudgetUsd 上限'
-  ),
   AGENT_BUDGET_ROLLOUT_BUDGET: def(
     'AGENT_BUDGET_ROLLOUT_BUDGET',
     409,

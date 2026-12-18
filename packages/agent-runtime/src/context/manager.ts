@@ -30,6 +30,8 @@ export interface ContextAssembleRequest {
   runtimeMedia?: ContextSection
   /** 预算提醒；随步重算，不进入投影与检查点。 */
   budgetReminder?: ContextSection
+  /** 本次装配生效的输入 token 预算（已按校准比例换算）。 */
+  budgetTokens: number
   outputContract?: CompiledOutputContract
 }
 
@@ -94,7 +96,6 @@ interface ManagerRuntime {
   readonly options: ContextManagerOptions
   readonly calibrator: TokenCalibrator
   readonly maxFailures: number
-  readonly structuredOutputs: boolean
 }
 
 function fatalCompactionCode(error: unknown): string | null {
@@ -151,16 +152,15 @@ function runStage(runtime: ManagerRuntime, stage: CompactionStage, reason: 'thre
 }
 
 function assembleParamsOf(runtime: ManagerRuntime, input: ContextStepInput): ContextAssembleRequest {
-  const { options, structuredOutputs } = runtime
+  const { options, calibrator } = runtime
   return {
     definition: options.definition,
     snapshot: options.snapshot,
     steers: input.steers,
     injected: input.injected,
     history: historyForNextStep(options.history),
-    ...(structuredOutputs || options.outputContract === undefined
-      ? {}
-      : { outputContract: options.outputContract }),
+    budgetTokens: calibrator.effectiveBudget(options.messageBudgetTokens),
+    ...(options.outputContract === undefined ? {} : { outputContract: options.outputContract }),
     ...(input.runtimeMedia === undefined ? {} : { runtimeMedia: input.runtimeMedia }),
     ...(input.budgetReminder === undefined ? {} : { budgetReminder: input.budgetReminder }),
     ...(options.skillSections === undefined ? {} : { skillSections: options.skillSections })
@@ -255,8 +255,7 @@ export function createContextManager(options: ContextManagerOptions): ContextMan
   const runtime: ManagerRuntime = {
     options,
     calibrator: options.calibrator ?? createTokenCalibrator(),
-    maxFailures: options.maxCompactionFailures ?? DEFAULT_MAX_COMPACTION_FAILURES,
-    structuredOutputs: options.capabilities?.structuredOutputs === true
+    maxFailures: options.maxCompactionFailures ?? DEFAULT_MAX_COMPACTION_FAILURES
   }
   return {
     messageBudgetTokens: options.messageBudgetTokens,

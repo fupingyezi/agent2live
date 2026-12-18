@@ -41,7 +41,7 @@ export interface ResolvedTokenBudget {
   sources: Array<'definition' | 'rollout_budget'>
 }
 
-function effectiveMaxOutputTokens(
+export function effectiveMaxOutputTokens(
   limits: Pick<AgentDefinitionLimits, 'maxOutputTokens'>,
   capabilities: BudgetCapabilities | null
 ): number {

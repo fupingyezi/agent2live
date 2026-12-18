@@ -89,7 +89,7 @@ describe('OpenAIChatProvider', () => {
     expect(body.response_format).toEqual({ type: 'json_object' })
   })
 
-  it('sends a strict JSON schema, cache key and finish reason', async () => {
+  it('sends json_object format, omits cache keys and preserves finish reason', async () => {
     server = await startTestServer((_request, response) => {
       sendJson(response, 200, {
         choices: [{ message: { content: '{"answer":1}' }, finish_reason: 'length' }]
@@ -98,27 +98,14 @@ describe('OpenAIChatProvider', () => {
     const result = await provider(`${server.url}/v1`).generate(
       {
         messages: [{ role: 'user', content: 'return answer' }],
-        promptCacheKey: 'agent-prefix',
-        responseFormat: {
-          type: 'json_schema',
-          name: 'agent_output',
-          strict: true,
-          schema: { type: 'object', properties: { answer: { type: 'number' } }, required: ['answer'] }
-        }
+        responseFormat: 'json'
       },
       { requestId: 'req-structured' }
     )
 
     const body = JSON.parse(server.requests[0]!.body.toString('utf8'))
-    expect(body.prompt_cache_key).toBe('agent-prefix')
-    expect(body.response_format).toEqual({
-      type: 'json_schema',
-      json_schema: {
-        name: 'agent_output',
-        strict: true,
-        schema: { type: 'object', properties: { answer: { type: 'number' } }, required: ['answer'] }
-      }
-    })
+    expect(body.prompt_cache_key).toBeUndefined()
+    expect(body.response_format).toEqual({ type: 'json_object' })
     expect(result.finishReason).toBe('length')
   })
 
@@ -365,5 +352,42 @@ describe('OpenAIChatProvider content filter', () => {
         { requestId: 'req-filter-alias' }
       )
     ).rejects.toMatchObject({ code: 'PROVIDER_CONTENT_FILTERED' })
+  })
+})
+
+describe('OpenAIChatProvider cached usage parsing', () => {
+  it('reads cached input tokens from DeepSeek and OpenAI compatible usage shapes', async () => {
+    const responses = [
+      { prompt_tokens: 100, completion_tokens: 20, prompt_cache_hit_tokens: 80 },
+      { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 60 } },
+      { input_tokens_details: { cached_tokens: 40 }, prompt_tokens: 100, completion_tokens: 20 },
+      { prompt_tokens: 100, completion_tokens: 20, cached_tokens: 20 },
+      { prompt_tokens: 100, completion_tokens: 20, prompt_cache_hit_tokens: 120 },
+      { prompt_tokens: 100, completion_tokens: 20 }
+    ]
+    let index = 0
+    server = await startTestServer((_request, response) => {
+      sendJson(response, 200, {
+        choices: [{ message: { content: 'ok' } }],
+        usage: responses[index]!
+      })
+    })
+    const results = []
+    for (let run = 0; run < responses.length; run += 1) {
+      index = run
+      results.push(
+        await provider(`${server.url}/v1`).generate(
+          { messages: [{ role: 'user', content: 'hi' }] },
+          { requestId: `req-usage-${run}` }
+        )
+      )
+    }
+    expect(results[0]!.usage).toEqual({ inputTokens: 100, outputTokens: 20, cachedInputTokens: 80 })
+    expect(results[1]!.usage).toEqual({ inputTokens: 100, outputTokens: 20, cachedInputTokens: 60 })
+    expect(results[2]!.usage).toEqual({ inputTokens: 100, outputTokens: 20, cachedInputTokens: 40 })
+    expect(results[3]!.usage).toEqual({ inputTokens: 100, outputTokens: 20, cachedInputTokens: 20 })
+    expect(results[4]!.usage).toEqual({ inputTokens: 100, outputTokens: 20 })
+    expect(results[4]!.usage?.cachedInputTokens).toBeUndefined()
+    expect(results[5]!.usage).toEqual({ inputTokens: 100, outputTokens: 20 })
   })
 })

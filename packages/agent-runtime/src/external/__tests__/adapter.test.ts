@@ -14,7 +14,7 @@ function fakeAdapter(id: string): ExternalAgentAdapter {
       return { externalRunId: `xrun_${id}` }
     },
     async awaitTerminal() {
-      return { status: 'completed', output: { ok: true }, costUsd: null, durationMs: 1 }
+      return { status: 'completed', output: { ok: true }, durationMs: 1 }
     },
     async interrupt() {}
   }
@@ -61,7 +61,6 @@ describe('ExternalRunSummary', () => {
       externalRunId: 'xrun_1',
       status: 'completed',
       outputHash: 'a'.repeat(64),
-      costUsd: 0.25,
       durationMs: 120
     }
     expect(externalRunSummarySchema.safeParse(summary).success).toBe(true)

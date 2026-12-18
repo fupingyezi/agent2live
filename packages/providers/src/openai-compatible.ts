@@ -177,21 +177,7 @@ function requestBody(
     messages: request.messages.map((message) => toOpenAIMessage(message, names.wire)),
     ...(request.temperature === undefined ? {} : { temperature: request.temperature }),
     ...(request.maxTokens === undefined ? {} : { max_tokens: request.maxTokens }),
-    ...(request.promptCacheKey === undefined ? {} : { prompt_cache_key: request.promptCacheKey }),
-    ...(request.responseFormat === 'json'
-      ? { response_format: { type: 'json_object' } }
-      : request.responseFormat === undefined
-        ? {}
-        : {
-            response_format: {
-              type: 'json_schema',
-              json_schema: {
-                name: request.responseFormat.name,
-                strict: request.responseFormat.strict,
-                schema: request.responseFormat.schema
-              }
-            }
-          }),
+    ...(request.responseFormat === 'json' ? { response_format: { type: 'json_object' } } : {}),
     ...(names.tools.length > 0 ? { tools: names.tools, tool_choice: request.toolChoice ?? 'auto' } : {}),
     ...(stream ? { stream: true } : {}),
     // 多数兼容实现只在显式请求时于终帧返回 usage；不支持该字段的实现由 400 回退兜底。
@@ -309,12 +295,42 @@ function completedToolCalls(
     .filter((call) => call.name.length > 0)
 }
 
-function usageOf(value: unknown): ChatUsage | null {
+function nonNegativeInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+function cachedTokensOf(usage: Record<string, unknown>, inputTokens: number | null): number | null {
+  if (inputTokens === null) return null
+  const promptDetails = recordOf(usage.prompt_tokens_details)
+  const inputDetails = recordOf(usage.input_tokens_details)
+  const candidates = [
+    usage.prompt_cache_hit_tokens,
+    promptDetails?.cached_tokens,
+    inputDetails?.cached_tokens,
+    usage.cached_tokens
+  ]
+  const raw = candidates.find((value) => value !== undefined && value !== null)
+  const cached = nonNegativeInteger(raw)
+  if (cached === null || cached > inputTokens) return null
+  return cached
+}
+
+function chatUsageOf(value: unknown): ChatUsage | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
-  const usage = value as { prompt_tokens?: unknown; completion_tokens?: unknown }
+  const usage = value as Record<string, unknown>
+  const inputTokens = nonNegativeInteger(usage.prompt_tokens)
+  const outputTokens = nonNegativeInteger(usage.completion_tokens)
+  const cachedInputTokens = cachedTokensOf(usage, inputTokens)
   return {
-    inputTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
-    outputTokens: typeof usage.completion_tokens === 'number' ? usage.completion_tokens : null
+    inputTokens,
+    outputTokens,
+    ...(cachedInputTokens === null ? {} : { cachedInputTokens })
   }
 }
 
@@ -386,18 +402,12 @@ export class OpenAIChatProvider implements ChatProvider {
       throw noTextError(finishReason, typeof reasoning === 'string' && reasoning.length > 0)
     }
 
-    const usage = json.usage as { prompt_tokens?: unknown; completion_tokens?: unknown } | undefined
     return {
       text: text ?? '',
       model: typeof json.model === 'string' ? json.model : (request.model ?? this.config.model),
       providerRequestId: headers.get('x-request-id'),
       finishReason,
-      usage: usage
-        ? {
-            inputTokens: typeof usage.prompt_tokens === 'number' ? usage.prompt_tokens : null,
-            outputTokens: typeof usage.completion_tokens === 'number' ? usage.completion_tokens : null
-          }
-        : null,
+      usage: chatUsageOf(json.usage),
       ...(toolCalls.length > 0 ? { toolCalls } : {})
     }
   }
@@ -459,7 +469,7 @@ export class OpenAIChatProvider implements ChatProvider {
         })
       }
       if (typeof payload.model === 'string') model = payload.model
-      const frameUsage = usageOf(payload.usage)
+      const frameUsage = chatUsageOf(payload.usage)
       if (frameUsage) usage = frameUsage
       const choices = payload.choices
       const choice = Array.isArray(choices)

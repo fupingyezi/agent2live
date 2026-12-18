@@ -47,7 +47,13 @@ async function nextChatAttempt(
   if (beforeDelay.stage === 'exhausted' || beforeDelay.remainingWallTimeMs <= 0) {
     const reason = beforeDelay.reason ?? 'wall_time'
     const code = budgetErrorCode(reason)
-    await input.emitter.emit({ kind: 'budget.exhausted', reason, usage: beforeDelay.usage })
+    await input.emitter.emit({
+      kind: 'budget.exhausted',
+      reason,
+      usage: beforeDelay.usage,
+      scope: beforeDelay.scope,
+      ledger: beforeDelay.ledger
+    })
     await input.emitter.emit({ kind: 'error', code, retryable: false })
     return { kind: 'done', result: { status: 'failed', code } }
   }
@@ -71,7 +77,13 @@ async function nextChatAttempt(
   const afterDelay = input.budget.status()
   if (afterDelay.stage === 'exhausted') {
     const code = budgetErrorCode(afterDelay.reason)
-    await input.emitter.emit({ kind: 'budget.exhausted', reason: afterDelay.reason, usage: afterDelay.usage })
+    await input.emitter.emit({
+      kind: 'budget.exhausted',
+      reason: afterDelay.reason,
+      usage: afterDelay.usage,
+      scope: afterDelay.scope,
+      ledger: afterDelay.ledger
+    })
     await input.emitter.emit({ kind: 'error', code, retryable: false })
     return { kind: 'done', result: { status: 'failed', code } }
   }
@@ -86,8 +98,8 @@ export async function requestChatWithRetry(
   input: LoopInput,
   request: Omit<ProviderChatInput, 'signal' | 'onDelta' | 'onReasoningDelta'>
 ): Promise<ChatAttemptResult> {
-  const maxRetries = input.definition.limits.maxApiRetries ?? DEFAULT_MAX_API_RETRIES
-  const baseMs = input.definition.limits.apiRetryBaseMs ?? DEFAULT_API_RETRY_BASE_MS
+  const maxRetries = DEFAULT_MAX_API_RETRIES
+  const baseMs = DEFAULT_API_RETRY_BASE_MS
   let attempt = 0
   const chatInput: ProviderChatInput = {
     ...request,

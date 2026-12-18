@@ -16,18 +16,20 @@ function recordOf(value: unknown): Record<string, unknown> | null {
 
 async function emitBudgetFailure(
   emitter: ChunkEmitter,
-  reason: AgentBudgetReason,
-  usage: {
-    steps: number
-    toolCalls: number
-    inputTokens: number
-    outputTokens: number
-    costUsd: number
-    consecutiveCompactionFailures?: number
-  }
+  status: Pick<
+    ReturnType<ReturnType<typeof createRunBudget>['status']>,
+    'reason' | 'usage' | 'scope' | 'ledger'
+  >,
+  reason: AgentBudgetReason = status.reason ?? 'wall_time'
 ): Promise<PipelineRunResult> {
   const code = budgetErrorCode(reason)
-  await emitter.emit({ kind: 'budget.exhausted', reason, usage })
+  await emitter.emit({
+    kind: 'budget.exhausted',
+    reason,
+    usage: status.usage,
+    scope: status.scope,
+    ledger: status.ledger
+  })
   await emitter.emit({ kind: 'error', code, retryable: false })
   return { status: 'failed', code }
 }
@@ -105,7 +107,7 @@ async function failureOutcome(input: {
 }): Promise<PipelineRunResult> {
   const { run, emitter, budget, deadlineExceeded, error } = input
   if (deadlineExceeded && !run.signal.aborted) {
-    return emitBudgetFailure(emitter, 'wall_time', budget.snapshot())
+    return emitBudgetFailure(emitter, budget.status(), 'wall_time')
   }
   if (run.signal.aborted) return { status: 'cancelled' }
   if (error instanceof AgentRuntimeError) {
@@ -150,7 +152,7 @@ export async function runPipeline(input: PipelineRunInput): Promise<PipelineRunR
   })
   const initialStatus = budget.status()
   if (initialStatus.stage === 'exhausted') {
-    return emitBudgetFailure(emitter, initialStatus.reason ?? 'wall_time', initialStatus.usage)
+    return emitBudgetFailure(emitter, initialStatus)
   }
   const deadline = startDeadline(initialStatus.remainingWallTimeMs)
   const combined = combineSignals([input.signal, deadline.controller.signal])
@@ -170,7 +172,7 @@ export async function runPipeline(input: PipelineRunInput): Promise<PipelineRunR
     if (combined.signal.aborted) throw new AgentRuntimeError('AGENT_RUN_CANCELLED')
     const finalBudget = budget.status()
     if (finalBudget.stage === 'exhausted') {
-      return emitBudgetFailure(emitter, finalBudget.reason ?? 'wall_time', finalBudget.usage)
+      return emitBudgetFailure(emitter, finalBudget)
     }
     return await finalizeOutput(input, contextRuntime, raw)
   } catch (error) {

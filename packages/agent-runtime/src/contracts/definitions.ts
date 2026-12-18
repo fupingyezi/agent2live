@@ -13,7 +13,7 @@ export type ToolWorkflowStep =
   | { toolId: string; inputFromSnapshot: (snapshot: unknown) => unknown }
 
 /**
- * 运行边界：墙钟硬上限之外，token 与 USD 预算到达上限时在记账边界中止 run。
+ * 运行边界：墙钟硬上限之外，token 预算到达上限时在记账边界中止 run。
  * 步数与工具调用只记账，不再作为终止条件。
  */
 export interface AgentDefinitionLimits {
@@ -21,24 +21,12 @@ export interface AgentDefinitionLimits {
   maxWallTimeMs: number
   /** 单 run 的累计 token 预算；与共享账本上限取最小，未配置时不判定。 */
   tokenBudget?: number
-  /** 单 run 的累计 USD 预算；未配置时不判定。 */
-  maxBudgetUsd?: number
   /** 单次请求可用的输入上下文上限；受模型窗口天花板约束。 */
   contextBudgetTokens?: number
   maxOutputTokens?: number
-  /** Provider 因输出上限截断时，允许追加的续写轮数；默认 3。 */
-  maxOutputContinuations?: number
-  /** Provider 可重试失败（429/5xx/超时）的额外尝试次数；默认 2，不含首次请求；0 表示关闭重试。 */
-  maxApiRetries?: number
-  /** 退避基数，第 n 次等待为 base * 2^(n-1)；默认 500ms。 */
-  apiRetryBaseMs?: number
-  /** 运行时媒体跨步保留数；默认 2，上限 10。 */
-  runtimeMediaMaxSteps?: number
-  /** 单条工具结果对模型可见的字节上限；完整结果仍持久化供读取。 */
-  toolResultModelVisibleBytes?: number
   approvalTimeoutMs?: number
   /** 上下文压缩策略；默认确定性折叠，选择 summary 时用模型摘要替换最老消息段。 */
-  compactionStrategy?: 'clear' | 'summary' | 'provider-native'
+  compactionStrategy?: 'clear' | 'summary'
 }
 
 /** 模型执行的三种角色共享的身份、提示词、输出契约与上下文投影。 */

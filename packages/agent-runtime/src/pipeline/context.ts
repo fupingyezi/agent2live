@@ -5,6 +5,7 @@ import {
   type PipelineAgentDefinition,
   type PipelineAgentRequest,
   type PipelineChildResult,
+  type PipelineChildrenSummary,
   type PipelineContext,
   type PipelineStageCompletedChild
 } from '../contracts'
@@ -109,6 +110,48 @@ function completedChildrenOf(
   })
 }
 
+function childrenSummaryOf(children: readonly PipelineStageCompletedChild[]): PipelineChildrenSummary {
+  const summary: PipelineChildrenSummary = { completed: 0, failed: 0, cancelled: 0, unknownOutcome: 0 }
+  for (const child of children) {
+    if (child.status === 'completed') summary.completed += 1
+    else if (child.status === 'failed') summary.failed += 1
+    else if (child.status === 'cancelled') summary.cancelled += 1
+    else summary.unknownOutcome += 1
+  }
+  return summary
+}
+
+function sameSummary(left: PipelineChildrenSummary, right: PipelineChildrenSummary): boolean {
+  return (
+    left.completed === right.completed &&
+    left.failed === right.failed &&
+    left.cancelled === right.cancelled &&
+    left.unknownOutcome === right.unknownOutcome
+  )
+}
+
+function completedSummaryOf(
+  payload: Record<string, unknown>,
+  children: readonly PipelineStageCompletedChild[],
+  stageId: string
+): PipelineChildrenSummary {
+  const raw = payload['childrenSummary']
+  if (raw === undefined) return childrenSummaryOf(children)
+  const record = recordOf(raw)
+  const count = (key: string): number | null => {
+    const value = record?.[key]
+    return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null
+  }
+  const completed = count('completed')
+  const failed = count('failed')
+  const cancelled = count('cancelled')
+  const unknownOutcome = count('unknownOutcome')
+  if (completed === null || failed === null || cancelled === null || unknownOutcome === null) {
+    replayMismatch('STAGE_EVENT_INVALID', { stageId })
+  }
+  return { completed, failed, cancelled, unknownOutcome }
+}
+
 function applyStageRecord(journal: Map<string, StageJournalEntry>, record: StageRecord): void {
   const entry = journal.get(record.stageId) ?? { started: false, completed: null }
   if (record.kind === 'pipeline.stage.started') {
@@ -118,11 +161,13 @@ function applyStageRecord(journal: Map<string, StageJournalEntry>, record: Stage
     return
   }
   if (entry.completed !== null) replayMismatch('STAGE_COMPLETED_DUPLICATE', { stageId: record.stageId })
+  const children = completedChildrenOf(record.payload, record.stageId)
   entry.completed = {
     kind: 'pipeline.stage.completed',
     stageId: record.stageId,
     status: record.payload['status'] as 'completed' | 'failed' | 'cancelled',
-    children: completedChildrenOf(record.payload, record.stageId)
+    children,
+    childrenSummary: completedSummaryOf(record.payload, children, record.stageId)
   }
   journal.set(record.stageId, entry)
 }
@@ -373,8 +418,14 @@ class PipelineExecutionContext implements PipelineContext {
     result: T
   ): Promise<T> {
     const children = summariesOf(stageState)
+    const childrenSummary = childrenSummaryOf(children)
     if (entry.completed !== null) {
-      if (entry.completed.status !== 'completed' || !sameChildren(entry.completed.children, children)) {
+      if (
+        entry.completed.status !== 'completed' ||
+        !sameChildren(entry.completed.children, children) ||
+        (entry.completed.childrenSummary !== undefined &&
+          !sameSummary(entry.completed.childrenSummary, childrenSummary))
+      ) {
         stageState.disposeSignal()
         replayMismatch('STAGE_RESULT_MISMATCH', { stageId: stageState.stageId })
       }
@@ -385,7 +436,8 @@ class PipelineExecutionContext implements PipelineContext {
       kind: 'pipeline.stage.completed',
       stageId: stageState.stageId,
       status: 'completed',
-      children
+      children,
+      childrenSummary
     })
     stageState.disposeSignal()
     return result
@@ -403,12 +455,14 @@ class PipelineExecutionContext implements PipelineContext {
       replayMismatch('STAGE_RESULT_MISMATCH', { stageId: stageState.stageId })
     }
     const status = this.signal.aborted ? 'cancelled' : 'failed'
+    const children = summariesOf(stageState)
     try {
       await this.emitter.emit({
         kind: 'pipeline.stage.completed',
         stageId: stageState.stageId,
         status,
-        children: summariesOf(stageState)
+        children,
+        childrenSummary: childrenSummaryOf(children)
       })
     } catch {
       // 阶段失败事件写入失败不覆盖原始错误，run 仍按原始失败收敛。

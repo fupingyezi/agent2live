@@ -2,6 +2,31 @@ import type { ImageCapabilityProfile, ProviderCapabilities } from '../prompt/pro
 
 export type { ProviderCapabilities } from '../prompt/prompt'
 
+/** 所有 chat / 图像模型的提示词字符上限与视觉模型参考图上限的单一来源。 */
+export const PROVIDER_DEFAULT_MAX_PROMPT_CHARS = 20_000
+
+export const CHAT_DEFAULT_VISION_MAX_IMAGES = 6
+
+/** 纯文本 chat 能力（无视觉输入）。 */
+export const TEXT_CHAT_CAPABILITIES: ProviderCapabilities = {
+  schemaVersion: 'provider-capabilities/1',
+  chat: {
+    maxImages: 0,
+    maxPromptChars: PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
+    supportsVision: false
+  }
+}
+
+/** 视觉 chat 能力默认值；预设与模型发现共用这一份。 */
+export const VISION_CHAT_CAPABILITIES: ProviderCapabilities = {
+  schemaVersion: 'provider-capabilities/1',
+  chat: {
+    maxImages: CHAT_DEFAULT_VISION_MAX_IMAGES,
+    maxPromptChars: PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
+    supportsVision: true
+  }
+}
+
 /** Seedream 官方推荐尺寸；取自火山方舟图片生成 API 的“分辨率与宽高映射”。 */
 const SEEDREAM_5_1K_SIZES = [
   '1024x1024',
@@ -116,7 +141,7 @@ function seedreamCapabilities(sizes: string[], maxReferenceImages: number): Prov
     schemaVersion: 'provider-capabilities/1',
     image: {
       maxReferenceImages,
-      maxPromptChars: 20_000,
+      maxPromptChars: PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
       supportsNegativePrompt: false,
       supportsWeightSyntax: false,
       supportsSeed: true,
@@ -128,20 +153,32 @@ function seedreamCapabilities(sizes: string[], maxReferenceImages: number): Prov
 
 export const OPENAI_COMPATIBLE_VISION_CAPABILITIES: ProviderCapabilities = {
   schemaVersion: 'provider-capabilities/1',
-  chat: { maxImages: 8, maxPromptChars: 20_000, supportsVision: true }
+  chat: {
+    maxImages: CHAT_DEFAULT_VISION_MAX_IMAGES,
+    maxPromptChars: PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
+    supportsVision: true
+  }
 }
 
 export const MOCK_CHAT_CAPABILITIES: ProviderCapabilities = {
   schemaVersion: 'provider-capabilities/1',
-  chat: { maxImages: 8, maxPromptChars: 20_000, supportsVision: true }
+  chat: {
+    maxImages: CHAT_DEFAULT_VISION_MAX_IMAGES,
+    maxPromptChars: PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
+    supportsVision: true
+  }
 }
 
 export const MOCK_ART_CAPABILITIES: ProviderCapabilities = {
   schemaVersion: 'provider-capabilities/1',
-  chat: { maxImages: 8, maxPromptChars: 20_000, supportsVision: true },
+  chat: {
+    maxImages: CHAT_DEFAULT_VISION_MAX_IMAGES,
+    maxPromptChars: PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
+    supportsVision: true
+  },
   image: {
     maxReferenceImages: 4,
-    maxPromptChars: 20_000,
+    maxPromptChars: PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
     supportsNegativePrompt: true,
     supportsWeightSyntax: true,
     supportsSeed: true,

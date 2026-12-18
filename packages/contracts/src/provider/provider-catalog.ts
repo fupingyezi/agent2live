@@ -4,7 +4,9 @@ import {
   SEEDREAM_4_5_CAPABILITIES,
   SEEDREAM_5_CAPABILITIES,
   SEEDREAM_5_LITE_CAPABILITIES,
-  SEEDREAM_CAPABILITIES
+  SEEDREAM_CAPABILITIES,
+  TEXT_CHAT_CAPABILITIES,
+  VISION_CHAT_CAPABILITIES
 } from './capabilities'
 import { providerCapabilitiesSchema, type ProviderCapabilities } from '../prompt/prompt'
 import { providerBaseUrlSchema, providerSecretRefSchema } from './provider-shared'
@@ -24,19 +26,7 @@ export const CUSTOM_PROVIDER_ID = 'custom' as const
 export type FixedProviderPresetId = z.infer<typeof fixedProviderPresetIdSchema>
 export type ProviderPresetId = z.infer<typeof providerPresetIdSchema>
 
-const TEXT_CHAT_CAPABILITIES: ProviderCapabilities = {
-  schemaVersion: 'provider-capabilities/1',
-  chat: { maxImages: 0, maxPromptChars: 20_000, supportsVision: false }
-}
-
-const VISION_CHAT_CAPABILITIES: ProviderCapabilities = {
-  schemaVersion: 'provider-capabilities/1',
-  chat: { maxImages: 6, maxPromptChars: 20_000, supportsVision: true }
-}
-
 interface ChatCapabilityDefaults {
-  supportsStructuredOutputs?: boolean
-  supportsPromptCache?: boolean
   maxOutputTokens?: number
   contextWindowTokens?: number
 }
@@ -55,11 +45,9 @@ const CONTEXT_WINDOW_1024K = 1_048_576
 
 /**
  * DeepSeek 只接受 json_object，不支持 strict JSON Schema；上下文缓存为自动前缀缓存，
- * 不接受 OpenAI 的 prompt_cache_key。默认值随预设写入，用户勾选错误能力才会发起 400 请求。
+ * 不依赖 prompt_cache_key，但响应 usage 会返回缓存命中统计（prompt_cache_hit_tokens）。
  */
 const DEEPSEEK_CHAT_DEFAULTS: ChatCapabilityDefaults = {
-  supportsStructuredOutputs: false,
-  supportsPromptCache: false,
   // 官方 API 当前允许 max_tokens 1..393216；单次任务实际申请多少由 Agent 定义收敛。
   maxOutputTokens: 393_216,
   contextWindowTokens: CONTEXT_WINDOW_1M

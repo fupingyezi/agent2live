@@ -23,67 +23,32 @@ function invalidWorkflowStep(step: unknown): boolean {
   return hasSnapshotInput && typeof candidate.inputFromSnapshot !== 'function'
 }
 
-/** 重试配置允许 0 次重试；仍要求整数并在上限内。 */
-function invalidApiRetryLimitOf(limits: AgentDefinitionLimits): boolean {
-  const invalidRetries =
-    limits.maxApiRetries !== undefined &&
-    (!Number.isInteger(limits.maxApiRetries) || limits.maxApiRetries < 0 || limits.maxApiRetries > 5)
-  const invalidBase =
-    limits.apiRetryBaseMs !== undefined &&
-    (!Number.isInteger(limits.apiRetryBaseMs) || limits.apiRetryBaseMs <= 0)
-  return invalidRetries || invalidBase
-}
-
-/** 媒体步数与工具结果可见上限只接受正整数；媒体步数另有 10 的上界。 */
-function invalidContextLimitsOf(limits: AgentDefinitionLimits): string[] {
-  const errors: string[] = []
-  if (
-    limits.runtimeMediaMaxSteps !== undefined &&
-    (!Number.isInteger(limits.runtimeMediaMaxSteps) ||
-      limits.runtimeMediaMaxSteps <= 0 ||
-      limits.runtimeMediaMaxSteps > 10)
-  ) {
-    errors.push('RUNTIME_MEDIA_LIMIT_INVALID')
-  }
-  if (
-    limits.toolResultModelVisibleBytes !== undefined &&
-    (!Number.isInteger(limits.toolResultModelVisibleBytes) || limits.toolResultModelVisibleBytes <= 0)
-  ) {
-    errors.push('TOOL_RESULT_LIMIT_INVALID')
-  }
+/** 压缩策略只接受已实现的两种：确定性折叠与模型摘要。 */
+function compactionStrategyErrorsOf(limits: AgentDefinitionLimits): string[] {
   if (
     limits.compactionStrategy !== undefined &&
     limits.compactionStrategy !== 'clear' &&
-    limits.compactionStrategy !== 'summary' &&
-    limits.compactionStrategy !== 'provider-native'
+    limits.compactionStrategy !== 'summary'
   ) {
-    errors.push('COMPACTION_STRATEGY_INVALID')
+    return ['COMPACTION_STRATEGY_INVALID']
   }
-  return errors
+  return []
 }
 
-/** 预算项错误按类型归码：正数约束与重试范围分开，调用方只消费错误列表。 */
+/** 预算项错误按类型归码：正数约束与调用方消费的错误列表分离。 */
 function limitsErrorsOf(limits: AgentDefinitionLimits): string[] {
   const optionalLimits = [
     limits.contextBudgetTokens,
     limits.maxOutputTokens,
     limits.approvalTimeoutMs,
-    limits.tokenBudget,
-    limits.maxBudgetUsd
+    limits.tokenBudget
   ]
   const invalidOptionalLimit = optionalLimits.some((value) => value !== undefined && value <= 0)
-  const invalidContinuationLimit =
-    limits.maxOutputContinuations !== undefined &&
-    (!Number.isInteger(limits.maxOutputContinuations) || limits.maxOutputContinuations <= 0)
   const errors: string[] = []
-  // 重试次数允许 0（关闭重试），因此不能并入只校验正数的 optionalLimits。
-  if (limits.maxWallTimeMs <= 0 || invalidOptionalLimit || invalidContinuationLimit) {
+  if (limits.maxWallTimeMs <= 0 || invalidOptionalLimit) {
     errors.push('LIMITS_NOT_POSITIVE')
   }
-  if (invalidApiRetryLimitOf(limits)) {
-    errors.push('API_RETRY_LIMIT_INVALID')
-  }
-  errors.push(...invalidContextLimitsOf(limits))
+  errors.push(...compactionStrategyErrorsOf(limits))
   return errors
 }
 
@@ -157,7 +122,7 @@ function validateWorkflowDefinition(definition: WorkflowAgentDefinition): string
 
 /** 判定定义是否声明了任一累计预算上限。 */
 function hasBudgetLimit(limits: AgentDefinitionLimits): boolean {
-  return limits.tokenBudget !== undefined || limits.maxBudgetUsd !== undefined
+  return limits.tokenBudget !== undefined
 }
 
 const PIPELINE_LEGACY_FIELDS = [

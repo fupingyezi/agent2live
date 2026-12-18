@@ -1,4 +1,6 @@
 import {
+  CHAT_DEFAULT_VISION_MAX_IMAGES,
+  PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
   SEEDREAM_CAPABILITIES,
   type ProviderCapabilities,
   type ProviderModelProfile
@@ -91,14 +93,14 @@ function contextWindowOf(raw: Record<string, unknown>): number | undefined {
 
 function chatCapabilities(
   supportsVision: boolean,
-  maxImages = 8,
+  maxImages = CHAT_DEFAULT_VISION_MAX_IMAGES,
   contextWindowTokens?: number
 ): ProviderCapabilities {
   return {
     schemaVersion: 'provider-capabilities/1',
     chat: {
       maxImages: supportsVision ? maxImages : 0,
-      maxPromptChars: 20_000,
+      maxPromptChars: PROVIDER_DEFAULT_MAX_PROMPT_CHARS,
       supportsVision,
       ...(contextWindowTokens === undefined ? {} : { contextWindowTokens })
     }
@@ -152,7 +154,7 @@ export function profilesFromModelList(
           model,
           'chat',
           'openai-compatible',
-          chatCapabilities(supportsImageInput(model.raw), 8, contextWindowOf(model.raw))
+          chatCapabilities(supportsImageInput(model.raw), undefined, contextWindowOf(model.raw))
         )
       )
   }
@@ -160,7 +162,12 @@ export function profilesFromModelList(
     return models
       .filter((model) => !EXCLUDED_ZHIPU.test(model.id))
       .map((model) =>
-        profile(model, 'chat', 'openai-compatible', chatCapabilities(true, 6, contextWindowOf(model.raw)))
+        profile(
+          model,
+          'chat',
+          'openai-compatible',
+          chatCapabilities(true, undefined, contextWindowOf(model.raw))
+        )
       )
   }
   if (flavor === 'ark') {
@@ -173,7 +180,12 @@ export function profilesFromModelList(
       if (!arkChat(model.raw)) continue
       const vision = arkDomain(model.raw) === 'VLM' || supportsImageInput(model.raw)
       profiles.push(
-        profile(model, 'chat', 'openai-compatible', chatCapabilities(vision, 8, contextWindowOf(model.raw)))
+        profile(
+          model,
+          'chat',
+          'openai-compatible',
+          chatCapabilities(vision, undefined, contextWindowOf(model.raw))
+        )
       )
     }
     return profiles
@@ -186,7 +198,7 @@ export function profilesFromModelList(
           model,
           'chat',
           'openai-compatible',
-          chatCapabilities(supportsImageInput(model.raw), 8, contextWindowOf(model.raw))
+          chatCapabilities(supportsImageInput(model.raw), undefined, contextWindowOf(model.raw))
         )
       )
   }

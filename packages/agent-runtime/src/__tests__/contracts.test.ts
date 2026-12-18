@@ -85,9 +85,6 @@ describe('validateAgentDefinition', () => {
     expect(
       validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, tokenBudget: 0 } }))
     ).toContain('LIMITS_NOT_POSITIVE')
-    expect(
-      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, maxBudgetUsd: 0 } }))
-    ).toContain('LIMITS_NOT_POSITIVE')
   })
 
   it('rejects non-positive optional limits', () => {
@@ -105,28 +102,6 @@ describe('validateAgentDefinition', () => {
         })
       )
     ).toContain('LIMITS_NOT_POSITIVE')
-    expect(
-      validateAgentDefinition(
-        definition({
-          limits: {
-            maxWallTimeMs: 60_000,
-            maxBudgetUsd: -1
-          }
-        })
-      )
-    ).toContain('LIMITS_NOT_POSITIVE')
-  })
-
-  it('rejects invalid output continuation limits', () => {
-    for (const maxOutputContinuations of [0, -1, 1.5]) {
-      expect(
-        validateAgentDefinition(
-          definition({
-            limits: { maxWallTimeMs: 60_000, maxOutputContinuations }
-          })
-        )
-      ).toContain('LIMITS_NOT_POSITIVE')
-    }
   })
 
   it('requires tool_workflow definitions to declare at least one tool', () => {
@@ -319,12 +294,12 @@ describe('pipeline definition validation', () => {
     expect(validateAgentDefinition(pipelineDefinition())).toEqual([])
   })
 
-  it('requires a token or USD budget', () => {
+  it('requires a token budget', () => {
     expect(validateAgentDefinition(pipelineDefinition({ limits: { maxWallTimeMs: 60_000 } }))).toContain(
       'PIPELINE_REQUIRES_BUDGET'
     )
     expect(
-      validateAgentDefinition(pipelineDefinition({ limits: { maxWallTimeMs: 60_000, maxBudgetUsd: 1 } }))
+      validateAgentDefinition(pipelineDefinition({ limits: { maxWallTimeMs: 60_000, tokenBudget: 1000 } }))
     ).toEqual([])
   })
 
@@ -371,57 +346,8 @@ describe('pipeline definition validation', () => {
   })
 })
 
-describe('api retry limits', () => {
-  it('accepts zero retries and positive base delays', () => {
-    expect(
-      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, maxApiRetries: 0 } }))
-    ).toEqual([])
-    expect(
-      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, apiRetryBaseMs: 500 } }))
-    ).toEqual([])
-  })
-
-  it('rejects out-of-range or fractional retry settings', () => {
-    for (const maxApiRetries of [6, -1, 0.5]) {
-      expect(
-        validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, maxApiRetries } }))
-      ).toContain('API_RETRY_LIMIT_INVALID')
-    }
-    for (const apiRetryBaseMs of [0, -1, 1.5]) {
-      expect(
-        validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, apiRetryBaseMs } }))
-      ).toContain('API_RETRY_LIMIT_INVALID')
-    }
-  })
-
+describe('api retry chunk', () => {
   it('registers api.retry as a durable chunk', () => {
     expect(isDurableChunk('api.retry')).toBe(true)
-  })
-})
-
-describe('context limits', () => {
-  it('accepts bounded runtime media and tool result limits', () => {
-    expect(
-      validateAgentDefinition(
-        definition({
-          limits: { maxWallTimeMs: 60_000, runtimeMediaMaxSteps: 4, toolResultModelVisibleBytes: 1024 }
-        })
-      )
-    ).toEqual([])
-  })
-
-  it('rejects out-of-range context limits', () => {
-    for (const runtimeMediaMaxSteps of [0, 11, 1.5]) {
-      expect(
-        validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, runtimeMediaMaxSteps } }))
-      ).toContain('RUNTIME_MEDIA_LIMIT_INVALID')
-    }
-    for (const toolResultModelVisibleBytes of [0, -1, 1.5]) {
-      expect(
-        validateAgentDefinition(
-          definition({ limits: { maxWallTimeMs: 60_000, toolResultModelVisibleBytes } })
-        )
-      ).toContain('TOOL_RESULT_LIMIT_INVALID')
-    }
   })
 })

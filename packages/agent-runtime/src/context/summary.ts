@@ -124,16 +124,13 @@ async function summaryChat(
 }
 
 /**
- * 一次摘要请求 + 一次 schema 修复：结构化输出不可用时附加输出契约并退回 json 模式。
+ * 一次摘要请求 + 一次 schema 修复：所有 Provider 统一使用 json 对象模式并附加输出契约文本。
  * 非法 JSON 只给模型一次修复机会，第二次仍失败按 schema 错误收敛。
  */
 export async function requestStructuredSummary<T>(
   input: StructuredSummaryRequest<T>
 ): Promise<{ value: T; usage: AgentUsage | null }> {
-  const structured = input.capabilities?.structuredOutputs === true
-  const systemText = structured
-    ? input.systemPolicy
-    : `${input.systemPolicy}\n\n${input.outputContract.promptText}`
+  const systemText = `${input.systemPolicy}\n\n${input.outputContract.promptText}`
   const messages: AgentMessage[] = [
     { role: 'system', text: systemText },
     { role: 'user', text: JSON.stringify(input.userPayload) }
@@ -152,14 +149,7 @@ export async function requestStructuredSummary<T>(
         messages: history,
         tools: [],
         maxTokens: input.maxTokens ?? SUMMARY_MAX_TOKENS,
-        responseFormat: structured
-          ? {
-              type: 'json_schema',
-              name: input.responseSchemaName,
-              strict: true,
-              schema: input.outputContract.jsonSchema
-            }
-          : 'json',
+        responseFormat: 'json',
         signal: input.signal
       },
       input.signal,

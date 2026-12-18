@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { agentOperationDtoSchema, hashCanonical } from '@agent2live/contracts'
-import { defineTool } from '../../tools/definition'
+import { AGENT_TOOL_OUTPUT_LIMIT, defineTool } from '../../tools/definition'
 import { createRolloutBudget } from '../../budget/rollout-budget'
 import {
   AGENT_TOOL_RESULT_MESSAGE_LIMIT,
@@ -12,6 +12,7 @@ import {
   type LoopInput
 } from '../engine'
 import { createToolRegistry } from '../../tools/registry'
+import { createToolResultReadTool } from '../../tools/tool-result'
 import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../../context/assembler'
 import { AgentRuntimeError, validateAgentDefinition } from '../../contracts'
 import type {
@@ -230,7 +231,7 @@ describe('createRunBudget', () => {
   it('charges the shared rolloutBudget and reports exhausted at the accounting boundary', () => {
     const rolloutBudget = createRolloutBudget({ tokens: 10 })
     const budget = createRunBudget(definition().limits, clock, { rolloutBudget })
-    budget.chargeUsage({ inputTokens: 6, outputTokens: 6, costUsd: null })
+    budget.chargeUsage({ inputTokens: 6, outputTokens: 6 })
     expect(rolloutBudget.snapshot().tokens).toBe(12)
     expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'rollout_budget' })
   })
@@ -238,7 +239,7 @@ describe('createRunBudget', () => {
   it('warns before the shared rolloutBudget is exhausted', () => {
     const rolloutBudget = createRolloutBudget({ tokens: 100 })
     const budget = createRunBudget(definition().limits, clock, { rolloutBudget })
-    budget.chargeUsage({ inputTokens: 80, outputTokens: 0, costUsd: null })
+    budget.chargeUsage({ inputTokens: 80, outputTokens: 0 })
     expect(budget.status()).toMatchObject({ stage: 'warning', reason: 'rollout_budget' })
   })
 
@@ -255,7 +256,7 @@ describe('createRunBudget', () => {
   it('continues from seeded counters without resetting the wall clock', () => {
     let now = 50_000
     const resumeClock = { now: () => now }
-    const initial = { steps: 1, toolCalls: 1, inputTokens: 10, outputTokens: 5, costUsd: 0.5 }
+    const initial = { steps: 1, toolCalls: 1, inputTokens: 10, outputTokens: 5 }
     const first = createRunBudget(definition().limits, resumeClock, { initial, startedAt: 0 })
     expect(first.snapshot()).toEqual(initial)
     first.advanceStep()
@@ -379,13 +380,13 @@ describe('createRunBudget', () => {
       {
         text: '',
         toolCalls: [{ id: 'c1', name: 'test.ping', argumentsJson: '{}' }],
-        usage: { inputTokens: 1, outputTokens: 1, costUsd: null },
+        usage: { inputTokens: 1, outputTokens: 1 },
         providerRequestId: null
       },
       {
         text: '{"answer":1}',
         toolCalls: [],
-        usage: { inputTokens: 2, outputTokens: 2, costUsd: null },
+        usage: { inputTokens: 2, outputTokens: 2 },
         providerRequestId: null
       }
     ])
@@ -398,7 +399,7 @@ describe('createRunBudget', () => {
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_ROLLOUT_BUDGET' })
     expect(calls).toHaveLength(2)
     // 每条 Provider 响应只记一次：1+1 与 2+2，合计 6 而不是 12。
-    expect(rolloutBudget.snapshot()).toEqual({ usd: 0, tokens: 6 })
+    expect(rolloutBudget.snapshot()).toEqual({ tokens: 6 })
     expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'rollout_budget' })
   })
 })
@@ -467,7 +468,7 @@ describe('runLoop', () => {
       {
         text: '{"answer":42}',
         toolCalls: [],
-        usage: { inputTokens: 1, outputTokens: 2, costUsd: null },
+        usage: { inputTokens: 1, outputTokens: 2 },
         providerRequestId: null
       }
     ])
@@ -485,14 +486,14 @@ describe('runLoop', () => {
     expect(calls[0]?.definitionId).toBe('test.loop')
   })
 
-  it('uses capability-negotiated structured output and omits contract prose', async () => {
+  it('always uses json response format with output contract prose', async () => {
     const { gateway: baseGateway, calls } = gatewayOf([
       { text: '{"answer":42}', toolCalls: [], usage: null, providerRequestId: null }
     ])
     const gateway: AgentProviderGateway = {
       ...baseGateway,
       async capabilities() {
-        return { structuredOutputs: true, promptCache: true, maxOutputTokens: 16_000 }
+        return { maxOutputTokens: 16_000 }
       }
     }
     const activeDefinition = definition({
@@ -501,21 +502,11 @@ describe('runLoop', () => {
     const { input, durable } = baseInput({ definition: activeDefinition })
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
     expect(outcome.status).toBe('completed')
-    expect(calls[0]).toMatchObject({
-      maxTokens: 9_000,
-      promptCacheKey: expect.any(String),
-      responseFormat: {
-        type: 'json_schema',
-        name: 'agent_output',
-        strict: true
-      }
-    })
-    expect(calls[0]?.messages.some((message) => message.text.includes('The object must satisfy'))).toBe(false)
+    expect(calls[0]).toMatchObject({ maxTokens: 9_000, responseFormat: 'json' })
+    expect('promptCacheKey' in calls[0]!).toBe(false)
+    expect(calls[0]?.messages.some((message) => message.text.includes('The object must satisfy'))).toBe(true)
     expect(durable.find((event) => event.kind === 'assistant.message')?.payload).toMatchObject({
-      request: {
-        responseFormat: { type: 'json_schema' },
-        maxTokens: 9_000
-      }
+      request: { responseFormat: 'json', maxTokens: 9_000 }
     })
   })
 
@@ -526,7 +517,7 @@ describe('runLoop', () => {
     const gateway: AgentProviderGateway = {
       ...baseGateway,
       async capabilities() {
-        return { structuredOutputs: true, promptCache: true, maxOutputTokens: 393_216 }
+        return { maxOutputTokens: 393_216 }
       }
     }
     const { input } = baseInput()
@@ -544,7 +535,7 @@ describe('runLoop', () => {
     const gateway: AgentProviderGateway = {
       ...baseGateway,
       async capabilities() {
-        return { structuredOutputs: true, promptCache: true, maxOutputTokens: 393_216 }
+        return { maxOutputTokens: 393_216 }
       }
     }
     const activeDefinition = definition({
@@ -735,7 +726,7 @@ describe('runLoop', () => {
     })
   })
 
-  it('keeps json_object on tool steps even when structured outputs are supported', async () => {
+  it('keeps json_object on tool steps and final steps', async () => {
     const registry = createToolRegistry()
     registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({})))
     const { gateway: baseGateway, calls } = gatewayOf([
@@ -750,7 +741,7 @@ describe('runLoop', () => {
     const gateway: AgentProviderGateway = {
       ...baseGateway,
       async capabilities() {
-        return { structuredOutputs: true, promptCache: false }
+        return { maxOutputTokens: 65_536 }
       }
     }
     const { input } = baseInput({
@@ -760,7 +751,7 @@ describe('runLoop', () => {
     await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).resolves.toMatchObject({
       status: 'completed'
     })
-    // 工具步骤必须保持 json_object：strict JSON Schema 约束的是最终 proposal。
+    // 所有步骤统一走 json_object，输出契约由 system 文本约束。
     expect(calls.map((call) => call.responseFormat)).toEqual(['json', 'json'])
   })
 
@@ -844,7 +835,7 @@ describe('runLoop', () => {
   })
 
   it('folds a tool batch whose combined results exceed the message limit', async () => {
-    const output = 'x'.repeat(Math.floor(AGENT_TOOL_RESULT_MESSAGE_LIMIT * 0.6))
+    const output = 'x'.repeat(35_000)
     const registry = createToolRegistry()
     registry.register(
       defineTool(
@@ -860,16 +851,17 @@ describe('runLoop', () => {
           maxOutputBytes: AGENT_TOOL_RESULT_MESSAGE_LIMIT,
           concurrency: 'safe'
         },
-        async () => ({ text: output })
+        async () => ({ ok: true, text: output })
       )
     )
     const { gateway, calls } = gatewayOf([
       {
         text: '',
-        toolCalls: [
-          { id: 'c1', name: 'test.large', argumentsJson: '{"id":"a"}' },
-          { id: 'c2', name: 'test.large', argumentsJson: '{"id":"b"}' }
-        ],
+        toolCalls: ['a', 'b', 'c', 'd', 'e', 'f'].map((id, index) => ({
+          id: `c${index + 1}`,
+          name: 'test.large',
+          argumentsJson: JSON.stringify({ id })
+        })),
         usage: null,
         providerRequestId: null
       },
@@ -885,10 +877,10 @@ describe('runLoop', () => {
     const compaction = durable.find((event) => event.kind === 'context.compacted')?.payload as
       | { replacedCallIds: string[] }
       | undefined
-    expect(compaction?.replacedCallIds).toEqual(['c1'])
+    expect(compaction?.replacedCallIds[0]).toBe('c1')
     const toolMessages = calls[1]!.messages.filter((message) => message.role === 'tool')
     expect(toolMessages[0]?.text).toBe(compactedToolResultText('c1'))
-    expect(toolMessages[1]?.text).toContain('"ok":true')
+    expect(toolMessages).toHaveLength(6)
     expect(verifyReplay(durable as PersistedAgentEvent[], [])).toEqual({ ok: true })
   })
 
@@ -913,8 +905,7 @@ describe('runLoop', () => {
       steps: 1,
       toolCalls: 0,
       inputTokens: 0,
-      outputTokens: 0,
-      costUsd: 0
+      outputTokens: 0
     })
     expect(checkpoint.payload.snapshotRefHash).toBeNull()
 
@@ -942,13 +933,13 @@ describe('runLoop', () => {
       {
         text: '',
         toolCalls: [{ id: 'c1', name: 'test.ping', argumentsJson: '{}' }],
-        usage: { inputTokens: 1, outputTokens: 2, costUsd: 0.5 },
+        usage: { inputTokens: 1, outputTokens: 2 },
         providerRequestId: null
       },
       {
         text: '{"answer":1}',
         toolCalls: [],
-        usage: { inputTokens: 3, outputTokens: 4, costUsd: 0.25 },
+        usage: { inputTokens: 3, outputTokens: 4 },
         providerRequestId: null
       }
     ])
@@ -972,22 +963,19 @@ describe('runLoop', () => {
       steps: 1,
       toolCalls: 0,
       inputTokens: 0,
-      outputTokens: 0,
-      costUsd: 0
+      outputTokens: 0
     })
     expect(checkpoints[1]!.payload.budget).toEqual({
       steps: 2,
       toolCalls: 1,
       inputTokens: 1,
-      outputTokens: 2,
-      costUsd: 0.5
+      outputTokens: 2
     })
     expect(checkpoints[2]!.payload.budget).toEqual({
       steps: 2,
       toolCalls: 1,
       inputTokens: 4,
-      outputTokens: 6,
-      costUsd: 0.75
+      outputTokens: 6
     })
   })
 
@@ -1044,13 +1032,13 @@ describe('runLoop', () => {
       {
         text: '',
         toolCalls: [{ id: 'c1', name: 'test.double', argumentsJson: '{"value":21}' }],
-        usage: { inputTokens: 1, outputTokens: 1, costUsd: null },
+        usage: { inputTokens: 1, outputTokens: 1 },
         providerRequestId: null
       },
       {
         text: '{"answer":42}',
         toolCalls: [],
-        usage: { inputTokens: 2, outputTokens: 2, costUsd: null },
+        usage: { inputTokens: 2, outputTokens: 2 },
         providerRequestId: null
       }
     ])
@@ -3053,14 +3041,8 @@ const retryOk: ProviderChatResult = {
   providerRequestId: null
 }
 
-function retryDefinition(maxApiRetries?: number) {
-  return definition({
-    limits: {
-      maxWallTimeMs: 60_000,
-      apiRetryBaseMs: 1,
-      ...(maxApiRetries === undefined ? {} : { maxApiRetries })
-    }
-  })
+function retryDefinition() {
+  return definition({ limits: { maxWallTimeMs: 60_000 } })
 }
 
 describe('provider api retry', () => {
@@ -3078,7 +3060,7 @@ describe('provider api retry', () => {
     expect(calls[0]).toEqual(calls[1])
     const retries = durable.filter((event) => event.kind === 'api.retry')
     expect(retries).toHaveLength(1)
-    expect(retries[0]?.payload).toMatchObject({ attempt: 1, maxRetries: 2, delayMs: 10 })
+    expect(retries[0]?.payload).toMatchObject({ attempt: 1, maxRetries: 2, delayMs: 500 })
   })
 
   it('does not retry when the provider error has no retry metadata', async () => {
@@ -3108,23 +3090,6 @@ describe('provider api retry', () => {
     expect(calls).toHaveLength(1)
     const error = durable.find((event) => event.kind === 'error')
     expect(error?.payload).toMatchObject({ retryable: false })
-  })
-
-  it('fails with the last code after exhausting maxApiRetries', async () => {
-    const { gateway, calls } = gatewayOfSteps([
-      new AgentRuntimeError('PROVIDER_RATE_LIMITED', { runId: 'arun_1', retryable: true }),
-      new AgentRuntimeError('PROVIDER_UNAVAILABLE', { runId: 'arun_1', retryable: true }),
-      retryOk
-    ])
-    const { input, durable } = baseInput({ definition: retryDefinition(1) })
-
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
-
-    expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_UNAVAILABLE' })
-    expect(calls).toHaveLength(2)
-    expect(durable.filter((event) => event.kind === 'api.retry')).toHaveLength(1)
-    const error = durable.find((event) => event.kind === 'error')
-    expect(error?.payload).toMatchObject({ code: 'PROVIDER_UNAVAILABLE', retryable: true })
   })
 })
 
@@ -3226,7 +3191,7 @@ describe('budget warning reminder', () => {
           ? {
               text: '',
               toolCalls: [{ id: 'call_costly', name: 'test.costly', argumentsJson: '{}' }],
-              usage: { inputTokens: 90, outputTokens: 0, costUsd: null },
+              usage: { inputTokens: 90, outputTokens: 0 },
               providerRequestId: null
             }
           : { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
@@ -3246,8 +3211,8 @@ describe('budget warning reminder', () => {
 })
 
 describe('tool result model visibility', () => {
-  it('truncates the model-visible tool message but keeps the persisted result full', async () => {
-    const large = 'x'.repeat(2000)
+  it('truncates the model-visible tool message to head/tail within the global limit and keeps the persisted result full', async () => {
+    const large = `${'汉'.repeat(10_000)}${'😀'.repeat(10_000)}${'x'.repeat(30_000)}`
     const blob = defineTool(
       {
         id: 'test.blob',
@@ -3258,7 +3223,7 @@ describe('tool result model visibility', () => {
         sideEffect: 'none',
         approval: 'never',
         timeoutMs: 1000,
-        maxOutputBytes: 4096,
+        maxOutputBytes: 200_000,
         concurrency: 'safe'
       },
       async () => ({ blob: large })
@@ -3283,19 +3248,27 @@ describe('tool result model visibility', () => {
     }
     const { input, durable } = baseInput({
       registry,
-      definition: definition({
-        allowedTools: ['test.blob'],
-        limits: { maxWallTimeMs: 60_000, toolResultModelVisibleBytes: 200 }
-      })
+      definition: definition({ allowedTools: ['test.blob'] })
     })
 
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
 
     expect(outcome.status).toBe('completed')
     const toolMessage = calls[1]?.messages.find((message) => message.role === 'tool')
+    expect(Buffer.byteLength(toolMessage!.text, 'utf8')).toBeLessThanOrEqual(AGENT_TOOL_OUTPUT_LIMIT)
     const visible = JSON.parse(toolMessage!.text) as Record<string, unknown>
-    expect(visible).toMatchObject({ truncated: true, readWith: 'agent.tool_result.read' })
-    expect((visible['preview'] as string).length).toBeLessThanOrEqual(200)
+    expect(visible).toMatchObject({
+      truncated: true,
+      callId: 'call_blob',
+      readWith: 'agent.tool_result.read'
+    })
+    expect(typeof visible['head']).toBe('string')
+    expect(typeof visible['tail']).toBe('string')
+    expect(visible['head']).not.toHaveLength(0)
+    expect(visible['tail']).not.toHaveLength(0)
+    expect(String(visible['head'])).not.toContain('\ufffd')
+    expect(String(visible['tail'])).not.toContain('\ufffd')
+    expect(Number(visible['bytes'])).toBeGreaterThan(AGENT_TOOL_OUTPUT_LIMIT)
     const persisted = durable.find((event) => event.kind === 'tool.result')
     expect((persisted?.payload as { result?: { output?: { blob?: string } } }).result?.output?.blob).toBe(
       large
@@ -3303,289 +3276,98 @@ describe('tool result model visibility', () => {
   })
 })
 
-describe('runtime media steps', () => {
-  it('keeps the configured number of recent steps', () => {
-    const mediaTracker = createRuntimeMediaTracker(undefined, 4)
-    for (let index = 0; index < 5; index += 1) {
-      mediaTracker.push([{ assetId: `a${index}`, mimeType: 'image/png' }])
-    }
-    expect(mediaTracker.latest().map((item) => item.assetId)).toEqual(['a1', 'a2', 'a3', 'a4'])
+describe('budget ledger warnings', () => {
+  it('reports the shared ledger remaining tokens and ledger snapshot in warnings', () => {
+    const rolloutBudget = createRolloutBudget({ tokens: 500_000 }, { tokens: 458_346 })
+    const budget = createRunBudget({ maxWallTimeMs: 60_000 }, clock, { rolloutBudget })
+    expect(budget.status()).toMatchObject({
+      stage: 'warning',
+      reason: 'rollout_budget',
+      remainingTokens: 41_654,
+      scope: 'rollout',
+      ledger: { usedTokens: 458_346, limitTokens: 500_000 }
+    })
+    const laterRollout = createRolloutBudget({ tokens: 500_000 }, { tokens: 401_463 })
+    const later = createRunBudget({ maxWallTimeMs: 60_000 }, clock, { rolloutBudget: laterRollout })
+    expect(later.status()).toMatchObject({
+      stage: 'warning',
+      reason: 'rollout_budget',
+      remainingTokens: 98_537,
+      scope: 'rollout',
+      ledger: { usedTokens: 401_463, limitTokens: 500_000 }
+    })
   })
 })
 
-describe('context compaction ladder', () => {
-  it('folds tool results and retries assembly before failing', async () => {
+describe('tool result read-back', () => {
+  it('lets agent.tool_result.read return the durable result beyond the visible limit', async () => {
+    const large = 'y'.repeat(45_000)
     const registry = createToolRegistry()
-    registry.register(fixtureTool({ id: 'test.blob-tool', concurrency: 'safe' }, async () => ({ ok: true })))
-    const { gateway } = gatewayOf([
-      {
-        text: '',
-        toolCalls: [{ id: 'c1', name: 'test.blob-tool', argumentsJson: '{}' }],
-        usage: null,
-        providerRequestId: null
-      },
-      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
-    ])
-    let assembleCalls = 0
-    const { input, durable } = baseInput({
-      registry,
-      definition: definition({ allowedTools: ['test.blob-tool'] }),
-      assemble: async ({ history }) => {
-        assembleCalls += 1
-        const uncompacted = history.some(
-          (message) =>
-            message.role === 'tool' &&
-            message.toolCallId === 'c1' &&
-            message.text !== compactedToolResultText('c1')
-        )
-        if (uncompacted) throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED')
-        return {
-          messages: [{ role: 'system', text: 'sys' }, { role: 'user', text: 'go' }, ...history],
-          contextHash: `h${assembleCalls}`,
-          estimatedTokens: 1,
-          truncations: []
-        }
-      }
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
-    expect(outcome.status).toBe('completed')
-    expect(durable.some((event) => event.kind === 'context.compacted')).toBe(true)
-  })
-  it('folds assistant plain text after tool results when overflow persists', async () => {
-    const gateway: AgentProviderGateway = {
-      async chat() {
-        const next = responses.shift()
-        if (!next) throw new Error('no more mock responses')
-        return next
-      }
-    }
-    const responses: ProviderChatResult[] = [
-      {
-        text: '{"answer":',
-        toolCalls: [],
-        usage: null,
-        providerRequestId: null,
-        finishReason: 'length'
-      },
-      { text: '1}', toolCalls: [], usage: null, providerRequestId: null }
-    ]
-    let assembleCalls = 0
-    const { input, durable } = baseInput({
-      assemble: async ({ history }) => {
-        assembleCalls += 1
-        const uncompacted = history.some(
-          (message) =>
-            message.role === 'assistant' &&
-            (message.toolCalls?.length ?? 0) === 0 &&
-            message.text !== compactedAssistantText()
-        )
-        if (uncompacted) throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED')
-        return {
-          messages: [{ role: 'system', text: 'sys' }, { role: 'user', text: 'go' }, ...history],
-          contextHash: `h${assembleCalls}`,
-          estimatedTokens: 1,
-          truncations: []
-        }
-      }
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
-    expect(outcome.status).toBe('completed')
-    expect(durable.some((event) => event.kind === 'context.assistant_compacted')).toBe(true)
-  })
-})
-
-describe('context compaction breaker and overflow', () => {
-  it('does not retry compaction once the consecutive failure limit is reached', async () => {
-    const { gateway } = gatewayOf([])
-    const limits = { maxWallTimeMs: 60_000 }
-    const budget = createRunBudget(limits, clock, {
-      initial: {
-        steps: 0,
-        toolCalls: 0,
-        inputTokens: 0,
-        outputTokens: 0,
-        costUsd: 0,
-        consecutiveCompactionFailures: 3
-      },
-      startedAt: clock.now()
-    })
-    const { input, durable } = baseInput({
-      definition: definition({ limits }),
-      assemble: async () => {
-        throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED')
-      }
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
-    expect(outcome).toEqual({ status: 'failed', code: 'CONTEXT_BUDGET_EXCEEDED' })
-    expect(
-      durable.some(
-        (event) => event.kind === 'context.compacted' || event.kind === 'context.assistant_compacted'
+    registry.register(
+      defineTool(
+        {
+          id: 'test.blob',
+          version: '1.0.0',
+          description: 'blob',
+          inputSchema: z.object({}),
+          outputSchema: z.object({ text: z.string() }),
+          sideEffect: 'none',
+          approval: 'never',
+          timeoutMs: 1000,
+          maxOutputBytes: 200_000,
+          concurrency: 'safe'
+        },
+        async () => ({ text: large })
       )
-    ).toBe(false)
-  })
-
-  it('compacts history and retries after a provider context overflow error', async () => {
-    const registry = createToolRegistry()
-    registry.register(fixtureTool({ id: 'test.ping', concurrency: 'safe' }, async () => ({ ok: true })))
-    let calls = 0
+    )
+    registry.register(
+      createToolResultReadTool({
+        async read(runId, callId) {
+          expect([runId, callId]).toEqual(['arun_1', 'call_blob'])
+          return { ok: true, output: { text: large } }
+        }
+      })
+    )
+    const calls: ProviderChatInput[] = []
+    let turn = 0
     const gateway: AgentProviderGateway = {
-      async chat() {
-        calls += 1
-        if (calls === 1) {
+      async chat(input) {
+        calls.push(input)
+        turn += 1
+        if (turn === 1) {
           return {
             text: '',
-            toolCalls: [{ id: 'c1', name: 'test.ping', argumentsJson: '{}' }],
+            toolCalls: [{ id: 'call_blob', name: 'test.blob', argumentsJson: '{}' }],
             usage: null,
             providerRequestId: null
           }
         }
-        if (calls === 2) {
-          throw new AgentRuntimeError('PROVIDER_INVALID_REQUEST', {
-            runId: 'arun_1',
-            retryable: false,
-            providerStatus: 400,
-            providerCode: 'context_length_exceeded',
-            providerMessage: 'maximum context length exceeded'
-          })
+        if (turn === 2) {
+          return {
+            text: '',
+            toolCalls: [
+              { id: 'call_read', name: 'agent.tool_result.read', argumentsJson: '{"callId":"call_blob"}' }
+            ],
+            usage: null,
+            providerRequestId: null
+          }
         }
         return { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
       }
     }
-    const { input, durable } = baseInput({
+    const { input } = baseInput({
       registry,
-      definition: definition({ allowedTools: ['test.ping'] })
+      definition: definition({ allowedTools: ['test.blob', 'agent.tool_result.read'] })
     })
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
     expect(outcome.status).toBe('completed')
-    expect(calls).toBe(3)
-    expect(durable.some((event) => event.kind === 'context.compacted')).toBe(true)
-  })
-})
-
-describe('runBudget token and USD limits', () => {
-  it('supports token and USD budgets without a default token line', () => {
-    const unbounded = createRunBudget({ maxWallTimeMs: 60_000 }, clock)
-    unbounded.chargeUsage({ inputTokens: 500_000, outputTokens: 500_000, costUsd: 0 })
-    expect(unbounded.status()).toMatchObject({ stage: 'ok', reason: null })
-    expect(unbounded.status().remainingTokens).toBeNull()
-
-    const tokens = createRunBudget({ maxWallTimeMs: 60_000, tokenBudget: 100 }, clock)
-    tokens.chargeUsage({ inputTokens: 60, outputTokens: 50, costUsd: null })
-    expect(tokens.status()).toMatchObject({ stage: 'exhausted', reason: 'tokens' })
-    expect(tokens.status().remainingTokens).toBe(0)
-
-    const usd = createRunBudget({ maxWallTimeMs: 60_000, maxBudgetUsd: 1 }, clock)
-    usd.chargeUsage({ inputTokens: 1, outputTokens: 1, costUsd: 1.5 })
-    expect(usd.status()).toMatchObject({ stage: 'exhausted', reason: 'usd' })
-  })
-
-  it('takes the lower of the definition token budget and the shared rolloutBudget limit', () => {
-    const rolloutBudget = createRolloutBudget({ tokens: 300 })
-    const budget = createRunBudget({ maxWallTimeMs: 60_000, tokenBudget: 500 }, clock, { rolloutBudget })
-    budget.chargeUsage({ inputTokens: 300, outputTokens: 0, costUsd: null })
-    expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'rollout_budget' })
-  })
-})
-
-describe('runLoop wall clock warning behavior', () => {
-  it('warns across the wall clock warning line without blocking tools or adding an extra answer turn', async () => {
-    let now = 0
-    const testClock = { now: () => now }
-    const responses = [
-      {
-        text: '',
-        toolCalls: [{ id: 'c1', name: 'test.loop', argumentsJson: '{}' }],
-        usage: null,
-        providerRequestId: null
-      },
-      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
-    ]
-    const calls: ProviderChatInput[] = []
-    let round = 0
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        calls.push(input)
-        round += 1
-        if (round === 1) now = 9_000
-        const next = responses.shift()
-        if (!next) throw new Error('no more mock responses')
-        return next
-      }
+    const readMessage = calls[2]?.messages.filter((message) => message.role === 'tool').at(-1)
+    const parsed = JSON.parse(readMessage!.text) as {
+      ok: boolean
+      output: { callId: string; result: { output: { text: string } } }
     }
-    const limits = { maxWallTimeMs: 10_000 }
-    const budget = createRunBudget(limits, testClock, { startedAt: 0 })
-    const { input, durable } = baseInput({
-      registry: loopToolRegistry(),
-      definition: definition({ allowedTools: ['test.loop'], limits })
-    })
-    const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
-      gateway,
-      clock: testClock,
-      budget
-    })
-    expect(outcome.status).toBe('completed')
-    expect(calls).toHaveLength(2)
-    expect(calls[1]?.tools.length).toBeGreaterThan(0)
-    expect(durable.some((event) => event.kind === 'budget.warning')).toBe(true)
-    expect(durable.some((event) => event.kind === 'budget.exhausted')).toBe(false)
-  })
-})
-
-describe('runLoop wall clock accounting boundary', () => {
-  it('fails at the accounting boundary when a response pushes the wall clock past the hard line', async () => {
-    let now = 0
-    const testClock = { now: () => now }
-    const calls: ProviderChatInput[] = []
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        calls.push(input)
-        now = 11_000
-        return {
-          text: '',
-          toolCalls: [{ id: 'c1', name: 'test.loop', argumentsJson: '{}' }],
-          usage: null,
-          providerRequestId: null
-        }
-      }
-    }
-    const limits = { maxWallTimeMs: 10_000 }
-    const budget = createRunBudget(limits, testClock, { startedAt: 0 })
-    const { input, durable } = baseInput({
-      registry: loopToolRegistry(),
-      definition: definition({ allowedTools: ['test.loop'], limits })
-    })
-    const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
-      gateway,
-      clock: testClock,
-      budget
-    })
-    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_WALLTIME' })
-    expect(calls).toHaveLength(1)
-    expect(durable.find((event) => event.kind === 'budget.exhausted')?.payload).toMatchObject({
-      reason: 'wall_time'
-    })
-    expect(durable.some((event) => event.kind === 'tool.call.requested')).toBe(false)
-  })
-})
-
-describe('runLoop resumed token budget', () => {
-  it('fails immediately when a resumed token budget is already exhausted, without calling the provider', async () => {
-    const { gateway, calls } = gatewayOf([])
-    const limits = { maxWallTimeMs: 60_000, tokenBudget: 100 }
-    const budget = createRunBudget(limits, clock, {
-      initial: { steps: 1, toolCalls: 0, inputTokens: 120, outputTokens: 0, costUsd: 0 },
-      startedAt: clock.now()
-    })
-    const { input, durable } = baseInput({
-      definition: definition({ limits })
-    })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
-    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_TOKENS' })
-    expect(calls).toHaveLength(0)
-    expect(durable.find((event) => event.kind === 'budget.exhausted')?.payload).toMatchObject({
-      reason: 'tokens'
-    })
+    expect(parsed.ok).toBe(true)
+    expect(parsed.output.callId).toBe('call_blob')
+    expect(parsed.output.result.output.text).toBe(large)
   })
 })

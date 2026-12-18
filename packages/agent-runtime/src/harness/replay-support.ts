@@ -43,11 +43,12 @@ function checkpointBudgetOf(value: unknown): { ok: true; budget: CheckpointBudge
     !isCount(record.steps) ||
     !isCount(record.toolCalls) ||
     !isAmount(record.inputTokens) ||
-    !isAmount(record.outputTokens) ||
-    !isAmount(record.costUsd)
+    !isAmount(record.outputTokens)
   ) {
     return { ok: false }
   }
+  const cached = record.cachedInputTokens
+  if (cached !== undefined && !isAmount(cached)) return { ok: false }
   const failures = record.consecutiveCompactionFailures
   if (
     failures !== undefined &&
@@ -62,7 +63,7 @@ function checkpointBudgetOf(value: unknown): { ok: true; budget: CheckpointBudge
       toolCalls: record.toolCalls,
       inputTokens: record.inputTokens,
       outputTokens: record.outputTokens,
-      costUsd: record.costUsd,
+      ...(cached === undefined ? {} : { cachedInputTokens: cached }),
       ...(failures === undefined ? {} : { consecutiveCompactionFailures: failures })
     }
   }

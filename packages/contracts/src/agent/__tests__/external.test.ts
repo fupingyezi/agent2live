@@ -17,7 +17,6 @@ const externalRun = {
   externalRunId: 'xrun_01J0000000000000000000000',
   status: 'completed',
   outputHash: sha256,
-  costUsd: 0.12,
   durationMs: 4_200
 }
 
@@ -106,29 +105,28 @@ describe('toolSourceDtoSchema', () => {
 })
 
 describe('externalRunSummarySchema', () => {
-  it('accepts a completed run with output hash and cost', () => {
+  it('accepts a completed run with output hash', () => {
     expect(externalRunSummarySchema.parse(externalRun)).toEqual(externalRun)
   })
 
-  it('accepts unknown outcomes without hash or cost', () => {
+  it('accepts unknown outcomes without hash', () => {
     const unknown = {
       ...externalRun,
       status: 'unknown_outcome',
-      outputHash: null,
-      costUsd: null
+      outputHash: null
     }
     expect(externalRunSummarySchema.parse(unknown)).toEqual(unknown)
   })
 
-  it('rejects unknown fields and unsupported statuses', () => {
+  it('rejects unknown fields, removed cost fields and unsupported statuses', () => {
     expect(() => externalRunSummarySchema.parse({ ...externalRun, transcript: 'full' })).toThrow()
+    expect(() => externalRunSummarySchema.parse({ ...externalRun, costUsd: 0.12 })).toThrow()
     expect(() => externalRunSummarySchema.parse({ ...externalRun, status: 'succeeded' })).toThrow()
   })
 
-  it('rejects malformed hashes, costs, durations and run ids', () => {
+  it('rejects malformed hashes, durations and run ids', () => {
     expect(() => externalRunSummarySchema.parse({ ...externalRun, outputHash: 'B'.repeat(64) })).toThrow()
     expect(() => externalRunSummarySchema.parse({ ...externalRun, outputHash: 'b'.repeat(63) })).toThrow()
-    expect(() => externalRunSummarySchema.parse({ ...externalRun, costUsd: '0.12' })).toThrow()
     expect(() => externalRunSummarySchema.parse({ ...externalRun, durationMs: -1 })).toThrow()
     expect(() => externalRunSummarySchema.parse({ ...externalRun, durationMs: 1.5 })).toThrow()
     expect(() => externalRunSummarySchema.parse({ ...externalRun, externalRunId: '' })).toThrow()
