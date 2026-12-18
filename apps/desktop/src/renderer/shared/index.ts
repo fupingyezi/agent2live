@@ -19,7 +19,6 @@ export type { ServerEvent, ServerEventStreamOptions, SseFrame, SseStatus } from 
 /** Studio 与 Pet 共用的多会话 Agent 卡片、会话控制器与运行订阅。 */
 export {
   ACTIVE_RUN_REFETCH_MS,
-  AGENT_CONTENT_LIMIT,
   AgentChat,
   AgentModelSelect,
   AgentRunEventReader,

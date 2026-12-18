@@ -25,8 +25,8 @@ export type { AgentMessageDisplay, AgentMessageDisplayOptions, AgentMessageProje
 /** 对话型 Agent 的正文提取：完整输出、流式增量与运行事件归一到可显示的文本。 */
 export { agentMessageText, replyTextFromRunEvents, streamingAgentMessageText } from './message-contract'
 
-/** 运行内容与助手消息共用的脱敏与截断规则。 */
-export { AGENT_CONTENT_LIMIT, sanitizeAgentContent } from './content'
+/** 运行内容与助手消息共用的脱敏规则。 */
+export { sanitizeAgentContent } from './content'
 
 /** Studio 与 Pet 共用的 Agent 会话和运行请求入口。 */
 export {

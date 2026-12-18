@@ -224,3 +224,14 @@ describe('projectRunNodes budget and stage details', () => {
     })
   })
 })
+
+describe('projectRunNodes content bounds', () => {
+  it('keeps long assistant replies untruncated', () => {
+    const long = '完整的助手回复'.repeat(3_000)
+    const nodes = projectRunNodes([
+      durable('assistant.message', { kind: 'assistant.message', text: long, toolCalls: [], stepIndex: 1 }, 2)
+    ])
+
+    expect(nodes[0]?.body).toBe(long)
+  })
+})

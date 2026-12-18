@@ -47,8 +47,33 @@ function event(
   }
 }
 
+function stepUserEvent(
+  seq: number,
+  text: string,
+  options: { source?: string; steers?: string[]; injected?: string[] } = {}
+): PersistedAgentEvent {
+  const source = options.source ?? 'input'
+  return event(seq, 'user.message', {
+    kind: 'user.message',
+    message: { text, images: [] },
+    source,
+    contextHash: 'c'.repeat(64),
+    contextOnly: true,
+    ...(options.steers === undefined ? {} : { steers: options.steers }),
+    ...(options.injected === undefined ? {} : { injected: options.injected })
+  })
+}
+
+function assistantEvent(seq: number, text: string, toolCalls: unknown[] = []): PersistedAgentEvent {
+  return event(seq, 'assistant.message', {
+    kind: 'assistant.message',
+    text,
+    toolCalls
+  })
+}
+
 describe('projectSessionMessages', () => {
-  it('projects system, user, assistant and tool messages in order', () => {
+  it('projects system, user and the assistant reply in order', () => {
     const messages = projectSessionMessages({
       runs: [run],
       events: [
@@ -78,7 +103,7 @@ describe('projectSessionMessages', () => {
       definitionOf: () => definition
     })
 
-    expect(messages.map((message) => message.role)).toEqual(['system', 'user', 'assistant', 'tool'])
+    expect(messages.map((message) => message.role)).toEqual(['system', 'user', 'assistant'])
     expect(messages[0]).toMatchObject({ role: 'system', text: '只修改选区。' })
     expect(messages[2]).toMatchObject({
       role: 'assistant',
@@ -91,7 +116,141 @@ describe('projectSessionMessages', () => {
         }
       ]
     })
-    expect(messages[3]).toMatchObject({ role: 'tool', toolCallId: 'call_1' })
-    expect(messages[3]?.text).toContain('"ok":true')
+  })
+})
+
+describe('projectSessionMessages step contexts', () => {
+  it('projects one user turn and the final assistant reply across repeated step contexts', () => {
+    const messages = projectSessionMessages({
+      runs: [run],
+      events: [
+        stepUserEvent(1, '## task\nintent=拆分裙子'),
+        assistantEvent(2, '   ', [{ id: 'call_1', name: 'layer.preview', argumentsJson: '{}' }]),
+        event(3, 'tool.result', { kind: 'tool.result', callId: 'call_1', result: { ok: true } }),
+        stepUserEvent(4, '## task\nintent=拆分裙子\n\n## tool-output-media\n变化'),
+        assistantEvent(5, '', [{ id: 'call_2', name: 'layer.crop', argumentsJson: '{}' }]),
+        event(6, 'tool.result', { kind: 'tool.result', callId: 'call_2', result: { ok: true } }),
+        stepUserEvent(7, '## task\nintent=拆分裙子\n\n## tool-output-media\n再次变化'),
+        assistantEvent(8, '{"intent":"拆分裙子","operations":[],"evidence":{"summary":"完成"}}')
+      ],
+      definitionOf: () => null,
+      sessionUserMessageResolver: () => '拆分裙子'
+    })
+
+    expect(messages.map((message) => [message.role, message.text])).toEqual([
+      ['user', '拆分裙子'],
+      ['assistant', '{"intent":"拆分裙子","operations":[],"evidence":{"summary":"完成"}}']
+    ])
+  })
+
+  it('keeps the first input context when the host does not resolve user text', () => {
+    const messages = projectSessionMessages({
+      runs: [run],
+      events: [
+        stepUserEvent(1, '## task\nintent=拆分裙子'),
+        assistantEvent(2, '{"intent":"拆分裙子"}'),
+        stepUserEvent(3, '## task\nintent=拆分裙子\n\n## tool-output-media\n变化'),
+        assistantEvent(4, '{"intent":"拆分裙子","operations":[],"evidence":{"summary":"完成"}}')
+      ],
+      definitionOf: () => null
+    })
+
+    expect(messages.filter((message) => message.role === 'user').map((message) => message.text)).toEqual([
+      '## task\nintent=拆分裙子'
+    ])
+    expect(messages.filter((message) => message.role === 'assistant')).toHaveLength(1)
+    expect(messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      text: '{"intent":"拆分裙子","operations":[],"evidence":{"summary":"完成"}}'
+    })
+  })
+})
+
+describe('projectSessionMessages pipeline and steer turns', () => {
+  it('projects pipeline output as the assistant reply', () => {
+    const pipelineRun: AgentRunRecord = {
+      ...run,
+      definitionId: 'test.pipeline',
+      output: {
+        kind: 'proposal',
+        proposalSchema: 'test-proposal/1',
+        proposalHash: 'd'.repeat(64),
+        payload: {
+          intent: '拆分裙子',
+          operations: [],
+          evidence: { summary: '已生成图层改动' }
+        }
+      }
+    }
+    const messages = projectSessionMessages({
+      runs: [pipelineRun],
+      events: [event(1, 'pipeline.stage.started', { kind: 'pipeline.stage.started', stageId: 'analyze' })],
+      definitionOf: () => ({ id: 'test.pipeline', version: '1.0.0', kind: 'pipeline' }) as AgentDefinition,
+      sessionUserMessageResolver: () => '拆分裙子'
+    })
+
+    expect(messages).toMatchObject([
+      { role: 'user', source: 'input', text: '拆分裙子', runId: run.id },
+      { role: 'assistant', runId: run.id }
+    ])
+    expect(JSON.parse(messages[1]!.text)).toEqual(
+      pipelineRun.output?.kind === 'proposal' ? pipelineRun.output.payload : null
+    )
+  })
+
+  it('projects consumed steer inputs as separate user turns', () => {
+    const messages = projectSessionMessages({
+      runs: [run],
+      events: [
+        stepUserEvent(1, '## task\nintent=拆分裙子'),
+        assistantEvent(2, '', [{ id: 'call_1', name: 'layer.preview', argumentsJson: '{}' }]),
+        stepUserEvent(3, '## task\nintent=拆分裙子\n\n## 用户转向指示\n- 边界左移一点', {
+          source: 'steer',
+          steers: ['边界左移一点']
+        }),
+        assistantEvent(4, '{"intent":"拆分裙子","operations":[],"evidence":{"summary":"完成"}}')
+      ],
+      definitionOf: () => null,
+      sessionUserMessageResolver: () => '拆分裙子'
+    })
+
+    expect(
+      messages.map((message) => [message.role, message.role === 'user' ? message.source : null, message.text])
+    ).toEqual([
+      ['user', 'input', '拆分裙子'],
+      ['user', 'steer', '边界左移一点'],
+      ['assistant', null, '{"intent":"拆分裙子","operations":[],"evidence":{"summary":"完成"}}']
+    ])
+  })
+})
+
+describe('projectSessionMessages internal events', () => {
+  it('skips internal repair and tool context events', () => {
+    const messages = projectSessionMessages({
+      runs: [run],
+      events: [
+        stepUserEvent(1, '## task\nintent=拆分裙子'),
+        event(2, 'user.message', {
+          kind: 'user.message',
+          message: { text: 'repair prompt', images: [] },
+          source: 'repair',
+          contextHash: 'c'.repeat(64)
+        }),
+        event(3, 'user.message', {
+          kind: 'user.message',
+          message: { text: 'tool follow-up context', images: [] },
+          source: 'tool',
+          contextHash: 'c'.repeat(64)
+        }),
+        assistantEvent(4, '{"intent":"拆分裙子","operations":[],"evidence":{"summary":"完成"}}')
+      ],
+      definitionOf: () => null,
+      sessionUserMessageResolver: () => '拆分裙子'
+    })
+
+    expect(messages.map((message) => [message.role, message.text])).toEqual([
+      ['user', '拆分裙子'],
+      ['assistant', '{"intent":"拆分裙子","operations":[],"evidence":{"summary":"完成"}}']
+    ])
   })
 })

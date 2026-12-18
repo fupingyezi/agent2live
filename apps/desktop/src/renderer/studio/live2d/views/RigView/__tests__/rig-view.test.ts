@@ -423,6 +423,13 @@ describe('rigCandidateSummary', () => {
     expect(summary?.warnings).toEqual([])
   })
 
+  it('keeps long evidence summaries untruncated', () => {
+    const long = '绑定改动说明'.repeat(120)
+    const summary = rigCandidateSummary(candidate({ evidence: { summary: long } }), layerState())
+
+    expect(summary?.summary).toBe(long)
+  })
+
   it('returns null for unreadable candidate state', () => {
     expect(rigCandidateSummary(candidate({ candidateState: {} }), layerState())).toBeNull()
   })

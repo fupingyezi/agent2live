@@ -78,6 +78,10 @@ export type AgentChunkBody =
       retainedText?: string
       /** 持久 inbox 中被这条消息消费的输入；用于崩溃后对账去重。 */
       inputIds?: string[]
+      /** 本步消费的用户转向原文；会话投影据此还原用户在运行中发送的转向。 */
+      steers?: string[]
+      /** 本步消费的补充上下文原文；与转向同时存在时两份原文都保留。 */
+      injected?: string[]
     }
   | {
       kind: 'assistant.message'

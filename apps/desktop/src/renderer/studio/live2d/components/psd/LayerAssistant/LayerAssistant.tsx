@@ -82,7 +82,7 @@ interface LayerCandidateCardProps {
 function evidenceSummary(candidate: Live2DEditRunDto): string | null {
   const summary = candidate.evidence.summary
   if (typeof summary !== 'string') return null
-  const value = sanitizeAgentContent(summary, 400)
+  const value = sanitizeAgentContent(summary)
   return value.length > 0 ? value : null
 }
 

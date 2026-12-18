@@ -1,6 +1,3 @@
-/** 单任务展示内容的字符上限；超出的部分在折叠区截断。 */
-export const AGENT_CONTENT_LIMIT = 6000
-
 interface Redaction {
   pattern: RegExp
   replacement: string
@@ -18,21 +15,17 @@ const REDACTIONS: readonly Redaction[] = [
   { pattern: /\b[A-Za-z0-9+/]{120,}={0,2}\b/g, replacement: '[data]' }
 ]
 
-const TRUNCATED_SUFFIX = '\n…（已截断）'
-
 /**
- * 流式内容保留原始排版，只去掉能定位到本机或运行内部的技术片段。
+ * 流式内容保留原始排版，只去掉能定位到本机或运行内部的技术片段；展示层不裁剪正文。
  * 空白规整放在脱敏之后：模型常在正文前输出长串空格占位。
  */
-export function sanitizeAgentContent(text: string, limit = AGENT_CONTENT_LIMIT): string {
+export function sanitizeAgentContent(text: string): string {
   let value = text.replace(/\r\n?/g, '\n')
   for (const redaction of REDACTIONS) {
     value = value.replace(redaction.pattern, redaction.replacement)
   }
-  value = value
+  return value
     .replace(/ {20,}/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-  if (value.length <= limit) return value
-  return `${value.slice(0, limit)}${TRUNCATED_SUFFIX}`
 }

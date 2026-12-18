@@ -496,6 +496,8 @@ type AgentChunk =
       contextHash: string
       contextOnly?: boolean
       retainedText?: string
+      steers?: string[]
+      injected?: string[]
       inputIds?: string[]
       childCallIds?: string[]
     }
@@ -711,6 +713,11 @@ durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只�
 一份，旧装配消息退出模型可见历史；其中的用户转向和补充事实通过 `retainedText` 保留。跨 run 的
 Session 历史在进入新 run 时固化一次原文，之后仍按上述规则去重。旧事件没有该标记时继续按历史
 语义重放。
+
+会话消息投影按根 run 折叠为对话回合：用户输入由宿主从冻结上下文解析（缺省回落到首个输入事件的
+上下文原文），运行中消费的转向与补充上下文取事件上的 `steers` / `injected` 原文，助手回复只取
+最后一条非空 `assistant.message`（pipeline 取最终 proposal 载荷）；每步装配上下文、repair/tool
+上下文与工具结果留在持久事件中，不逐条进入会话消息。
 
 所有模型统一使用 `json` 对象模式并携带受预算约束的输出契约文本，不再按 Provider 能力切换
 `json_schema`，也不发送 `prompt_cache_key`。`limits.maxOutputTokens` 决定输出上限。模型因上限

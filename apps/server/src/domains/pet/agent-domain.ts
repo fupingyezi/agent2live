@@ -49,6 +49,10 @@ export function createPetHostDomain(deps: PetHostDomainDeps): AgentDomainRegistr
     scopeKind: PET_CHAT_SCOPE_KIND,
     definitions: petAgentDefinitions,
     tools: [],
+    extractUserMessage(context) {
+      const message = context.message
+      return typeof message === 'string' && message.trim().length > 0 ? message : null
+    },
     async resolveSnapshot(scopeId, context) {
       deps.pets.get(scopeId)
       const binding = currentBinding(db, scopeId)

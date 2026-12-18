@@ -4,7 +4,7 @@ import {
   structuredAgentValueOf,
   type AgentSessionMessage
 } from '@agent2live/contracts'
-import { AGENT_CONTENT_LIMIT, sanitizeAgentContent } from './content'
+import { sanitizeAgentContent } from './content'
 import { agentMessageText } from './message-contract'
 
 export interface AgentMessageDisplay {
@@ -31,8 +31,6 @@ interface AgentMessageEntry extends AgentMessageDisplay {
 
 type MessageTextOf = (message: AgentSessionMessage) => string | null
 
-const SUMMARY_LIMIT = 400
-
 const NOT_AVAILABLE = '(none)'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -43,15 +41,22 @@ function stringOf(value: unknown): string | null {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 }
 
-function summaryOf(value: string): string {
-  return sanitizeAgentContent(value, SUMMARY_LIMIT)
+function isDisplayableUserMessage(message: Extract<AgentSessionMessage, { role: 'user' }>): boolean {
+  return message.source === 'input' || message.source === 'steer'
 }
 
+/** 渲染上下文从任务段提取用户输入；投影后的消息直接就是用户输入正文。 */
 function userIntentText(text: string, intentKey: 'intent' | 'feedback'): string | null {
   const inline = new RegExp(`^${intentKey}=(.+)$`, 'm').exec(text)?.[1]
   const section = new RegExp(`^## ${intentKey}\\n([\\s\\S]*?)(?:\\n## |\\n\\n|$)`, 'm').exec(text)?.[1]
-  const value = (inline ?? section ?? '').trim()
-  return value.length > 0 && value !== NOT_AVAILABLE ? summaryOf(value) : null
+  const matched = inline ?? section
+  if (matched !== undefined) {
+    const value = matched.trim()
+    return value.length > 0 && value !== NOT_AVAILABLE ? sanitizeAgentContent(value) : null
+  }
+  if (text.startsWith('## ') || text.includes('\n\n## ')) return null
+  const value = sanitizeAgentContent(text)
+  return value.length > 0 ? value : null
 }
 
 /** 结构结果先取 summary；没有时按结果形状给稳定文案，原始 JSON 永不进入气泡。 */
@@ -59,13 +64,13 @@ function assistantSummaryText(text: string): string | null {
   const parsed = structuredAgentValueOf(text)
   if (parsed === null) {
     if (looksStructuredAgentText(text)) return null
-    const value = summaryOf(text)
+    const value = sanitizeAgentContent(text)
     return value.length === 0 ? null : value
   }
   if (Array.isArray(parsed)) return '已返回结果。'
   const evidence = parsed['evidence']
   const summary = stringOf(parsed['summary']) ?? (isRecord(evidence) ? stringOf(evidence['summary']) : null)
-  if (summary !== null) return summaryOf(summary)
+  if (summary !== null) return sanitizeAgentContent(summary)
   const prompt = stringOf(parsed['prompt'])
   if (prompt !== null) return `角色板提示词已生成（${String(prompt.length)} 字）。`
   if (Array.isArray(parsed['operations'])) {
@@ -80,7 +85,10 @@ function assistantSummaryText(text: string): string | null {
 
 function taskTextOf(options: AgentMessageDisplayOptions): MessageTextOf {
   return (message) => {
-    if (message.role === 'user') return userIntentText(message.text, options.intentKey)
+    if (message.role === 'user') {
+      if (!isDisplayableUserMessage(message)) return null
+      return userIntentText(message.text, options.intentKey)
+    }
     if (message.role === 'assistant') return assistantSummaryText(message.text)
     return null
   }
@@ -89,10 +97,10 @@ function taskTextOf(options: AgentMessageDisplayOptions): MessageTextOf {
 /** 对话型消息直接取用户输入与助手正文；不做任务摘要，也不渲染结构化包装。 */
 function dialogueTextOf(message: AgentSessionMessage): string | null {
   if (message.role === 'user') {
-    if (message.source === 'repair') return null
+    if (!isDisplayableUserMessage(message)) return null
     const value = petChatUserText(message.text)
     if (value === null) return null
-    const sanitized = sanitizeAgentContent(value, AGENT_CONTENT_LIMIT)
+    const sanitized = sanitizeAgentContent(value)
     return sanitized.length > 0 ? sanitized : null
   }
   if (message.role === 'assistant') return agentMessageText(message.text)
@@ -111,11 +119,10 @@ function visibleEntries(
     if (message.role !== 'user' && message.role !== 'assistant') continue
     const text = textOf(message)
     if (text === null) continue
-    // 多步运行会按步骤重复投影同一份上下文；同一运行内相同角色的相同原文只保留第一条，
-    // 不同原文即使脱敏后显示文本相同也分别保留。
+    // 同一运行内相同角色的相同正文只保留第一条，避免旧记录或重复投影产生重复气泡。
     const seen = seenByRun.get(message.runId) ?? new Map<'user' | 'assistant', string>()
-    if (seen.get(message.role) === message.text) continue
-    seen.set(message.role, message.text)
+    if (seen.get(message.role) === text) continue
+    seen.set(message.role, text)
     seenByRun.set(message.runId, seen)
     entries.push({ id: message.id, role: message.role, text, runId: message.runId, sourceIndex })
   }

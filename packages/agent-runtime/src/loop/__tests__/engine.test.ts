@@ -994,7 +994,10 @@ describe('runLoop', () => {
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
     expect(outcome.status).toBe('completed')
     const userMessage = durable.find((event) => event.kind === 'user.message')
-    expect(userMessage?.payload).toMatchObject({ source: 'inject' })
+    expect(userMessage?.payload).toMatchObject({
+      source: 'inject',
+      injected: ['locked layer A']
+    })
   })
 
   it('executes a tool call then produces the final output', async () => {
@@ -2794,6 +2797,22 @@ describe('runLoop', () => {
     })
     expect(durable.find((event) => event.kind === 'assistant.message')?.payload).toMatchObject({
       stepIndex: 1
+    })
+  })
+
+  it('records consumed steers on the step user message', async () => {
+    const { gateway } = gatewayOf([
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const { input, durable } = baseInput({
+      inbox: { claim: () => ({ steers: ['保留选区边界'], injected: [] }) }
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    const userMessage = durable.find((event) => event.kind === 'user.message')
+    expect(userMessage?.payload).toMatchObject({
+      source: 'steer',
+      steers: ['保留选区边界']
     })
   })
 })

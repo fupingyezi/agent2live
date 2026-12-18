@@ -13,6 +13,11 @@ function textOf(value: unknown): string | null {
   return typeof value === 'string' ? value : null
 }
 
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is string => typeof item === 'string' && item.length > 0)
+}
+
 function toolCallsOf(value: unknown): AgentSessionMessageToolCall[] | undefined {
   if (!Array.isArray(value)) return undefined
   const calls = value.flatMap((item): AgentSessionMessageToolCall[] => {
@@ -27,62 +32,138 @@ function toolCallsOf(value: unknown): AgentSessionMessageToolCall[] | undefined 
   return calls.length > 0 ? calls : undefined
 }
 
-function eventMessage(run: AgentRunRecord, event: PersistedAgentEvent): AgentSessionMessage | null {
-  if (!isRecord(event.payload)) return null
-  const at = event.emittedAt
-  const runId = run.id
-  if (event.kind === 'user.message') {
-    const message = event.payload.message
-    const text = isRecord(message) ? textOf(message.text) : null
-    const source = event.payload.source
-    return text === null
+function userSource(value: unknown): 'input' | 'steer' | 'inject' | 'repair' | 'tool' {
+  return value === 'steer' || value === 'inject' || value === 'repair' || value === 'tool' ? value : 'input'
+}
+
+/** 输入正文优先取宿主按冻结上下文解析的用户文本；缺省回落到首个输入事件的上下文原文。 */
+function findInputEvent(events: readonly PersistedAgentEvent[]): PersistedAgentEvent | null {
+  return (
+    events.find((event) => {
+      if (event.kind !== 'user.message' || !isRecord(event.payload)) return false
+      if (userSource(event.payload.source) !== 'input') return false
+      const message = event.payload.message
+      return isRecord(message) && textOf(message.text) !== null
+    }) ?? null
+  )
+}
+
+function buildInputMessage(
+  run: AgentRunRecord,
+  events: readonly PersistedAgentEvent[],
+  sessionUserMessageResolver: ((run: AgentRunRecord) => string | null) | undefined
+): AgentSessionMessage | null {
+  const inputEvent = findInputEvent(events)
+  const resolved = sessionUserMessageResolver?.(run) ?? null
+  const eventText =
+    inputEvent === null
       ? null
-      : {
-          id: event.eventId,
-          role: 'user',
-          source:
-            source === 'steer' || source === 'inject' || source === 'repair' || source === 'tool'
-              ? source
-              : 'input',
-          text: text.slice(0, AGENT_SESSION_LIMITS.messageText),
-          at,
-          runId
-        }
+      : isRecord(inputEvent.payload) && isRecord(inputEvent.payload.message)
+        ? textOf(inputEvent.payload.message.text)
+        : null
+  const text = resolved !== null && resolved.trim().length > 0 ? resolved : eventText
+  if (text === null || text.trim().length === 0) return null
+  return {
+    id: inputEvent?.eventId ?? `usr:${run.id}`,
+    role: 'user',
+    source: 'input',
+    text: text.slice(0, AGENT_SESSION_LIMITS.messageText),
+    at: inputEvent?.emittedAt ?? run.createdAt,
+    runId: run.id
   }
-  if (event.kind === 'assistant.message') {
+}
+
+/** 运行中消费的转向与补充上下文在事件上保留原文；装配上下文本身不再重复成用户消息。 */
+function stepInputMessages(
+  run: AgentRunRecord,
+  events: readonly PersistedAgentEvent[]
+): AgentSessionMessage[] {
+  const messages: AgentSessionMessage[] = []
+  for (const event of events) {
+    if (event.kind !== 'user.message' || !isRecord(event.payload)) continue
+    const groups: Array<{ source: 'steer' | 'inject'; texts: string[] }> = [
+      { source: 'steer', texts: stringList(event.payload.steers) },
+      { source: 'inject', texts: stringList(event.payload.injected) }
+    ]
+    for (const group of groups) {
+      for (const [index, text] of group.texts.entries()) {
+        messages.push({
+          id: `${run.id}:${group.source}:${String(event.seq)}:${String(index)}`,
+          role: 'user',
+          source: group.source,
+          text: text.slice(0, AGENT_SESSION_LIMITS.messageText),
+          at: event.emittedAt,
+          runId: run.id
+        })
+      }
+    }
+  }
+  return messages
+}
+
+function proposalTextValue(run: AgentRunRecord): string | null {
+  if (run.output?.kind !== 'proposal') return null
+  try {
+    const serialized = JSON.stringify(run.output.payload)
+    return typeof serialized === 'string' && serialized.length > 0 ? serialized : null
+  } catch {
+    return null
+  }
+}
+
+/** 每个根 run 只投影最终助手回复：取最后一条非空 assistant.message，pipeline 取最终 proposal。 */
+function finalAssistantMessage(
+  run: AgentRunRecord,
+  events: readonly PersistedAgentEvent[]
+): AgentSessionMessage | null {
+  let chosen: { text: string; event: PersistedAgentEvent; toolCalls?: unknown } | null = null
+  for (const event of events) {
+    if (event.kind !== 'assistant.message' || !isRecord(event.payload)) continue
     const text = textOf(event.payload.text)
-    if (text === null) return null
-    const toolCalls = toolCallsOf(event.payload.toolCalls)
+    if (text === null || text.trim().length === 0) continue
+    chosen = { text, event, toolCalls: event.payload.toolCalls }
+  }
+  if (chosen !== null) {
+    const toolCalls = toolCallsOf(chosen.toolCalls)
     return {
-      id: event.eventId,
+      id: chosen.event.eventId,
       role: 'assistant',
-      text: text.slice(0, AGENT_SESSION_LIMITS.messageText),
-      at,
-      runId,
+      text: chosen.text.slice(0, AGENT_SESSION_LIMITS.messageText),
+      at: chosen.event.emittedAt,
+      runId: run.id,
       ...(toolCalls === undefined ? {} : { toolCalls })
     }
   }
-  if (event.kind === 'tool.result') {
-    const toolCallId = textOf(event.payload.callId)
-    if (toolCallId === null) return null
-    const text = JSON.stringify(event.payload.result ?? null)
-    return {
-      id: event.eventId,
-      role: 'tool',
-      text: text.slice(0, AGENT_SESSION_LIMITS.messageText),
-      at,
-      runId,
-      toolCallId
-    }
+  const proposalText = proposalTextValue(run)
+  if (proposalText === null) return null
+  return {
+    id: `ast:${run.id}`,
+    role: 'assistant',
+    text: proposalText.slice(0, AGENT_SESSION_LIMITS.messageText),
+    at: run.finishedAt ?? run.createdAt,
+    runId: run.id
   }
-  return null
 }
 
-/** 按根 Run 顺序投影模型消息；system 来自固定定义版本，其余来自 durable 事件。 */
+function systemMessage(run: AgentRunRecord, definition: AgentDefinition | null): AgentSessionMessage | null {
+  if (definition === null || definition.kind === 'pipeline' || definition.systemPolicy.length === 0) {
+    return null
+  }
+  return {
+    id: `sys:${run.id}`,
+    role: 'system',
+    text: definition.systemPolicy.slice(0, AGENT_SESSION_LIMITS.messageText),
+    at: run.createdAt,
+    runId: run.id
+  }
+}
+
+/** 按根 Run 顺序投影会话对话回合；每步装配上下文与工具结果不进入会话消息。 */
 export function projectSessionMessages(input: {
   runs: AgentRunRecord[]
   events: PersistedAgentEvent[]
   definitionOf: (definitionId: string, definitionVersion: string) => AgentDefinition | null
+  sessionUserMessageResolver?: ((run: AgentRunRecord) => string | null) | undefined
 }): AgentSessionMessage[] {
   const byRun = new Map<string, PersistedAgentEvent[]>()
   for (const event of input.events) {
@@ -93,20 +174,14 @@ export function projectSessionMessages(input: {
   const messages: AgentSessionMessage[] = []
   for (const run of input.runs.filter((candidate) => candidate.depth === 0)) {
     const definition = input.definitionOf(run.definitionId, run.definitionVersion)
-    if (definition !== null && definition.kind !== 'pipeline' && definition.systemPolicy.length > 0) {
-      messages.push({
-        id: `sys:${run.id}`,
-        role: 'system',
-        text: definition.systemPolicy.slice(0, AGENT_SESSION_LIMITS.messageText),
-        at: run.createdAt,
-        runId: run.id
-      })
-    }
+    const system = systemMessage(run, definition)
+    if (system !== null) messages.push(system)
     const events = [...(byRun.get(run.id) ?? [])].sort((left, right) => left.seq - right.seq)
-    for (const event of events) {
-      const message = eventMessage(run, event)
-      if (message !== null) messages.push(message)
-    }
+    const inputMessage = buildInputMessage(run, events, input.sessionUserMessageResolver)
+    if (inputMessage !== null) messages.push(inputMessage)
+    messages.push(...stepInputMessages(run, events))
+    const assistant = finalAssistantMessage(run, events)
+    if (assistant !== null) messages.push(assistant)
   }
   return messages.slice(-AGENT_SESSION_LIMITS.messages)
 }

@@ -29,9 +29,6 @@ export interface RunNode {
   tool: { name: string; arguments: Record<string, unknown> | null } | null
 }
 
-const RAW_TEXT_LIMIT = 20_000
-const BODY_LIMIT = 800
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -39,11 +36,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function summarize(value: unknown): string | null {
   if (value === null || value === undefined) return null
   if (typeof value === 'string') {
-    const text = sanitizeAgentContent(value, BODY_LIMIT)
+    const text = sanitizeAgentContent(value)
     return text.length === 0 ? null : text
   }
   try {
-    return sanitizeAgentContent(JSON.stringify(value, null, 2), BODY_LIMIT)
+    return sanitizeAgentContent(JSON.stringify(value, null, 2))
   } catch {
     return null
   }
@@ -196,7 +193,7 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
 
   const appendAssistant = (node: RunNode, text: string): void => {
     const current = node.body ?? ''
-    node.body = (current + text).slice(0, RAW_TEXT_LIMIT)
+    node.body = current + text
   }
 
   const toolNode = (
@@ -268,7 +265,7 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
               startedAt: event.at
             })
           )
-        node.body = `${node.body ?? ''}${event.text}`.slice(0, RAW_TEXT_LIMIT)
+        node.body = `${node.body ?? ''}${event.text}`
         if (event.step !== null) reasoningByStep.set(key, node)
         break
       }
@@ -284,7 +281,7 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
           break
         }
         const node = existing ?? assistant(event.step, event.at)
-        node.body = event.text.slice(0, RAW_TEXT_LIMIT)
+        node.body = event.text
         node.phase = 'settled'
         node.endedAt = event.at
         break
@@ -359,7 +356,7 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
             title: event.source === 'steer' ? '补充要求' : '用户输入',
             startedAt: event.at
           })
-        ).body = event.text.slice(0, RAW_TEXT_LIMIT)
+        ).body = event.text
         break
       case 'proposal':
         register(
@@ -490,6 +487,6 @@ export function projectRunNodes(items: readonly AgentRunStreamItem[]): RunNode[]
 
   return order.map((node) => ({
     ...node,
-    body: node.body === null ? null : sanitizeAgentContent(node.body, BODY_LIMIT)
+    body: node.body === null ? null : sanitizeAgentContent(node.body)
   }))
 }

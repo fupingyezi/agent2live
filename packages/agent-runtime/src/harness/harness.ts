@@ -159,6 +159,8 @@ export interface HarnessDeps {
     run: AgentRunRecord
     snapshot: unknown
   }) => Promise<Readonly<Record<string, unknown>>> | Readonly<Record<string, unknown>>
+  /** 宿主按 run 的冻结上下文解析用户可见输入，供会话消息投影生成用户回合。 */
+  sessionUserMessageResolver?: ((run: AgentRunRecord) => string | null) | undefined
 }
 
 /** 唯一 Agent 运行时门面：run 生命周期、运行中交互与事件订阅。 */
@@ -372,7 +374,8 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     runStore: deps.runStore,
     ids: deps.ids,
     clock: deps.clock,
-    definitionOf: findDefinition
+    definitionOf: findDefinition,
+    sessionUserMessageResolver: deps.sessionUserMessageResolver
   })
 
   const invocationAudit: InvocationAuditDeps = {

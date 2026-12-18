@@ -379,3 +379,52 @@ describe('dialogueMessageDisplays run grouping', () => {
     expect(displays[0]?.text).toBe('见 [url]')
   })
 })
+
+describe('message display guards', () => {
+  it('shows plain user input text without task markers', () => {
+    const displays = agentMessageDisplays([message({ text: '让脸更柔和' })], { intentKey: 'intent' })
+
+    expect(displays).toEqual([{ id: 'msg_1', role: 'user', text: '让脸更柔和' }])
+  })
+
+  it('keeps long user input and assistant summaries untruncated', () => {
+    const longIntent = '需要细化的漫长意图描述'.repeat(80)
+    const longSummary = '已经完成的长篇改动说明'.repeat(80)
+    const displays = agentMessageDisplays(
+      [
+        message({ id: 'msg_user', text: longIntent }),
+        message({
+          id: 'msg_assistant',
+          role: 'assistant',
+          text: JSON.stringify({ intent: '拆分', evidence: { summary: longSummary } })
+        })
+      ],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays.map((display) => display.text)).toEqual([longIntent, longSummary])
+  })
+
+  it('ignores internal runtime user sources', () => {
+    const displays = agentMessageDisplays(
+      [
+        message({ id: 'msg_tool', source: 'tool', text: '## task\nintent=工具追加上下文' }),
+        message({ id: 'msg_inject', source: 'inject', text: '内部注入' }),
+        message({ id: 'msg_repair', source: 'repair', text: '## task\nintent=修复提示' })
+      ],
+      { intentKey: 'intent' }
+    )
+
+    expect(displays).toEqual([])
+  })
+
+  it('ignores non-user runtime sources in dialogue mode', () => {
+    const displays = dialogueMessageDisplays([
+      message({ id: 'msg_tool', source: 'tool', text: '工具追加上下文' }),
+      message({ id: 'msg_inject', source: 'inject', text: '补充上下文' }),
+      message({ id: 'msg_repair', source: 'repair', text: '修复提示' })
+    ])
+
+    expect(displays).toEqual([])
+  })
+})

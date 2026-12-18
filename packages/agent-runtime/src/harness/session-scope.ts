@@ -40,6 +40,8 @@ export interface SessionScopeDeps {
   ids: IdGenerator
   clock: Clock
   definitionOf: (definitionId: string, definitionVersion: string) => AgentDefinition | null
+  /** 宿主按 run 的冻结上下文解析用户可见输入；缺省时回落到输入事件的上下文原文。 */
+  sessionUserMessageResolver?: ((run: AgentRunRecord) => string | null) | undefined
 }
 
 /** 会话生命周期门面：创建、更新、归档与只读投影都直接映射到存储层。 */
@@ -126,7 +128,8 @@ export function createSessionScope(deps: SessionScopeDeps): SessionScope {
       messages: projectSessionMessages({
         runs,
         events: await deps.runStore.listSessionEvents(sessionId),
-        definitionOf: deps.definitionOf
+        definitionOf: deps.definitionOf,
+        sessionUserMessageResolver: deps.sessionUserMessageResolver
       }),
       runs
     }

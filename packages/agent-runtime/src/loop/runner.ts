@@ -413,6 +413,8 @@ async function emitStepUserMessage(
     contextHash: step.assembled.contextHash,
     contextOnly: true,
     ...(retainedText === undefined ? {} : { retainedText }),
+    ...(step.stepInput.steers.length > 0 ? { steers: [...step.stepInput.steers] } : {}),
+    ...(step.stepInput.injected.length > 0 ? { injected: [...step.stepInput.injected] } : {}),
     ...(step.stepInput.inputIds && step.stepInput.inputIds.length > 0
       ? { inputIds: [...step.stepInput.inputIds] }
       : {})

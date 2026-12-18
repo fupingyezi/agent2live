@@ -20,6 +20,8 @@ export interface AgentDomainRegistration {
     runId: string
     snapshot: unknown
   }): Promise<Readonly<Record<string, unknown>>> | Readonly<Record<string, unknown>>
+  /** 从 run 的冻结上下文读取用户可见输入正文；没有用户输入的运行返回 null。 */
+  extractUserMessage?(context: Record<string, unknown>): string | null
 }
 
 /** 业务结果表需要单列引用产生它的 Provider 调用；读取即消费，避免失败运行长期占位。 */

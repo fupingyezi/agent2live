@@ -17,6 +17,7 @@ import {
   type AgentBaseVerifier,
   type AgentDefinition,
   type AgentHarness,
+  type AgentRunRecord,
   type AgentToolGateway,
   type ArtifactStore,
   type HarnessDeps,
@@ -67,6 +68,24 @@ export interface AgentRuntimeBundle {
   startToolSourceSync(): void
   /** 等待后台来源同步在截止时间内结束；超时后放弃等待，避免关闭被不可达来源拖住。 */
   waitForToolSourceSync(timeoutMs?: number): Promise<void>
+}
+
+/** 从 run 所属领域的冻结上下文解析用户输入正文；未注册或没有用户输入时返回 null。 */
+function extractDomainUserMessage(
+  domainByScopeKind: ReadonlyMap<string, AgentDomainRegistration>,
+  run: AgentRunRecord
+): string | null {
+  const domain = domainByScopeKind.get(run.scope.kind)
+  const context = run.context
+  if (
+    domain?.extractUserMessage === undefined ||
+    typeof context !== 'object' ||
+    context === null ||
+    Array.isArray(context)
+  ) {
+    return null
+  }
+  return domain.extractUserMessage(context as Record<string, unknown>)
 }
 
 /** 按 scope 种类分派基底重验；未注册的种类回落到宿主注入的验证器。 */
@@ -406,6 +425,7 @@ export function createAgentRuntime(input: {
     toolHooks: createHostToolHooks(input.logger),
     toolErrorNormalizer: normalizeAgentToolError,
     pipelineHost: createPipelineHostResolver(domainByScopeKind),
+    sessionUserMessageResolver: (run: AgentRunRecord) => extractDomainUserMessage(domainByScopeKind, run),
     ...(input.permissionResolver === undefined ? {} : { permissionResolver: input.permissionResolver }),
     ...(input.completionGuard === undefined ? {} : { completionGuard: input.completionGuard }),
     ...(usesBaseVerifier ? { baseVerifier } : {}),

@@ -205,6 +205,15 @@ function optionalPendingRigOperations(context: Record<string, unknown>): RigOper
   return parsed.data
 }
 
+/** 图层/绑定意图与准备反馈是用户在会话里输入的正文；其他运行没有用户输入。 */
+function extractLive2dUserMessage(context: Record<string, unknown>): string | null {
+  for (const key of ['intent', 'feedback']) {
+    const value = context[key]
+    if (typeof value === 'string' && value.trim().length > 0) return value.trim()
+  }
+  return null
+}
+
 /**
  * Live2D 文档领域：scope 是单个文档，快照固定同一版本的准备、图层与绑定三份文档。
  * 上下文声明的文档、种类与版本必须与数据库当前行一致，基底 hash 只由服务端读取。
@@ -214,7 +223,6 @@ export function createLive2DHostDomain(input: {
   tools?: readonly ToolHandle[]
 }): AgentDomainRegistration {
   const { documents } = input
-
   function contentHashOf(documentId: string): string | null {
     try {
       return documents.get(documentId).contentHash
@@ -257,6 +265,7 @@ export function createLive2DHostDomain(input: {
     scopeKind: LIVE2D_DOCUMENT_AGENT_SCOPE,
     definitions: live2dAgentDefinitions,
     tools: input.tools ?? [],
+    extractUserMessage: extractLive2dUserMessage,
     freezeChildContext,
     async resolveSnapshot(scopeId, context) {
       const documentId = requireContextString(context, 'documentId')

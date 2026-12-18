@@ -439,7 +439,7 @@ export function rigCandidateSummary(
   if (!parsed.success) return null
   const validation = validateRigDocument(parsed.data, layerState?.items ?? null)
   const rawSummary = candidate.evidence.summary
-  const summary = typeof rawSummary === 'string' ? sanitizeAgentContent(rawSummary, 400) : ''
+  const summary = typeof rawSummary === 'string' ? sanitizeAgentContent(rawSummary) : ''
   return {
     parameterCount: parsed.data.parameters.length,
     partCount: parsed.data.parts.length,

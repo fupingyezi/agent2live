@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { newId } from '@agent2live/contracts'
 import { petDirectChatProjection } from '../agent-definitions'
+import { createPetHostDomain } from '../agent-domain'
 
 describe('petDirectChatProjection', () => {
   it('projects persona, actions, memory, history, time, and input in a fixed order', () => {
@@ -30,5 +31,15 @@ describe('petDirectChatProjection', () => {
     ])
     expect(sections[6]?.text).toBe('本轮问题')
     expect(sections[5]?.text).toContain('Asia/Shanghai')
+  })
+})
+
+describe('pet session user message', () => {
+  const domain = createPetHostDomain({ db: {} as never, pets: {} as never })
+
+  it('reads the chat message as the user turn', () => {
+    expect(domain.extractUserMessage?.({ message: '你好呀' })).toBe('你好呀')
+    expect(domain.extractUserMessage?.({ message: '' })).toBeNull()
+    expect(domain.extractUserMessage?.({})).toBeNull()
   })
 })

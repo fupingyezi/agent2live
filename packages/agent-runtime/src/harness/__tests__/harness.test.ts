@@ -2437,6 +2437,7 @@ describe('runtime interaction', () => {
     const userMessage = (events.get(queued.id) ?? []).find((event) => event.kind === 'user.message')
     expect(userMessage?.payload).toMatchObject({
       source: 'inject',
+      injected: ['领域事实'],
       message: { text: expect.stringContaining('领域事实') }
     })
   })

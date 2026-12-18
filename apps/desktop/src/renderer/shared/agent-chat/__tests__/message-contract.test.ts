@@ -46,6 +46,12 @@ describe('agentMessageText', () => {
     expect(agentMessageText('{"kind":"message","text":"见 https://example.com/x"}')).toBe('见 [url]')
   })
 
+  it('keeps long assistant replies untruncated', () => {
+    const long = '完整的回复内容'.repeat(1_000)
+    expect(agentMessageText(JSON.stringify({ kind: 'message', text: long }))).toBe(long)
+    expect(streamingAgentMessageText(`{"kind":"message","text":"${long}`)).toBe(long)
+  })
+
   it('drops structured results that are not a message contract', () => {
     expect(agentMessageText('{"intent":"拆分","operations":[]}')).toBeNull()
     expect(agentMessageText('["a","b"]')).toBeNull()

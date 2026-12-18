@@ -38,8 +38,8 @@ describe('sanitizeAgentContent', () => {
     expect(value).toBe('abc\n\ndef')
   })
 
-  it('truncates content beyond the limit with a marker', () => {
-    const value = sanitizeAgentContent('abcdefghijklmnopqrstuvwxyz', 10)
-    expect(value).toBe('abcdefghij\n…（已截断）')
+  it('keeps long content intact instead of truncating it', () => {
+    const text = '长文本'.repeat(2_001)
+    expect(sanitizeAgentContent(text)).toBe(text)
   })
 })
