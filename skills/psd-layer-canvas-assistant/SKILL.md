@@ -12,9 +12,9 @@ skill。
 位置。AI 依据相邻参照物的轮廓定位真实遮挡边界，允许扩展到选区之外，扩展必须给出参照图层与
 轮廓依据。
 
-图层助手运行在 `live2d.layers.optimize` 编排工作流中：协调者并行分析图层、视觉差异与选区，
-遮挡推断阶段判断前后关系与参照物轮廓，操作作者调用宿主算子并生成声明式操作，宿主先做确定性
-校验，再交给视觉与语义验证复核。本 skill 只描述操作作者的职责与约束。
+图层助手运行在 `live2d.layers.optimize` 编排工作流中：协调者启动单一分析阶段，一次汇总结构、
+视觉差异、选区覆盖与遮挡关系；操作作者调用宿主算子并生成声明式操作，宿主先做确定性校验，再
+交给视觉与语义验证复核。本 skill 只描述操作作者的职责与约束。
 
 ## 唯一执行通道
 
@@ -46,7 +46,7 @@ skill。
 - `live2dDocumentId`、`baseRowVersion` 与 `baseContentHash`。
 - 用户意图、目标图层 ID 与相交图层 ID。
 - 选区 mask 资产 ID、bbox、像素数与选择来源。
-- 遮挡推断结论（前后关系、参照轮廓哪侧归前片、缺失像素类型）。
+- 图层分析结论（含前后关系、参照轮廓哪侧归前片、缺失像素类型）。
 - 锁定图层 ID 与最近一次接受/拒绝的修改。
 - Skill 版本与算子默认参数表版本。
 
@@ -56,9 +56,10 @@ skill。
 
 ## 算子使用与操作映射
 
-1. 有遮挡推断结论时先用 `layer.reference` 对照原画确认参照物轮廓，再按结论的
-   `referenceLayerId` 与 `frontRegion` 调用 `layer.split_by_occlusion`；不要猜测像素坐标。
-2. 遮挡推断未完成、结论为 `missingPixels=absent` 或置信度不足时，不调用
+1. 分析结论给出某目标层的遮挡关系时，先用 `layer.reference` 对照原画确认参照物轮廓，再按
+   结论的 `referenceLayerId` 与 `frontRegion` 调用 `layer.split_by_occlusion`；不要猜测像素
+   坐标。
+2. 分析结论未给出遮挡关系、结论为 `missingPixels=absent` 或置信度不足时，不调用
    `layer.split_by_occlusion`；可改用一次 `layer.intersect_mask` + `layer.split_by_color`，
    或在无可拆依据时返回 `operations: []` 与阻塞摘要。
 3. `missingPixels=generated` 时先调用 `asset.generate`（宽高等于目标图层 bbox，参考图取
@@ -93,7 +94,7 @@ skill。
 提出操作前检查所有适用条件：
 
 - 基线 hash 与 `baseRowVersion` 未变化。
-- 每个变化像素位于授权的目标层内；超出选区范围的变化必须对应遮挡推断结论中的参照图层与轮廓
+- 每个变化像素位于授权的目标层内；超出选区范围的变化必须对应分析结论中的参照图层与轮廓
   依据，并写入 `boundaryBasis`。
 - 锁定图层的可见性、顺序与像素未变化。
 - 输出资产与目标层的尺寸、原点一致。

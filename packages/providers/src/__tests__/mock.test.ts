@@ -116,7 +116,7 @@ describe('mock live2d child workflows', () => {
       },
       { requestId: 'wf-2' }
     )
-    expect(JSON.parse(analyze.text)).toMatchObject({ schemaVersion: 'live2d-layer-analysis/1' })
+    expect(JSON.parse(analyze.text)).toMatchObject({ schemaVersion: 'live2d-layer-analysis/2' })
     const verify = await provider.generate(
       {
         messages: [

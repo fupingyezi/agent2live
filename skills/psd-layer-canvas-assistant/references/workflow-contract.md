@@ -56,7 +56,7 @@ preview_ready -> accepted | rejected
 ## 重试规则
 
 - 宿主确定性校验失败时停止并返回 `operations: []`，不进入验证子 run。
-- 遮挡推断未完成、结论为 `missingPixels=absent` 或置信度不足时，不调用
+- 分析结论未给出遮挡关系、结论为 `missingPixels=absent` 或置信度不足时，不调用
   `layer.split_by_occlusion`；允许改用一次 `layer.intersect_mask` + `layer.split_by_color`，
   或在无可拆依据时返回 `operations: []` 与阻塞摘要。
 - 算子失败（`NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` /

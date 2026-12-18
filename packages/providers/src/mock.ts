@@ -565,8 +565,9 @@ function layerScriptMock(request: ChatRequest): ChatResult | null {
 
 function layerAnalyzeMock(request: ChatRequest): ChatResult {
   return finalMockResult(request, {
-    schemaVersion: 'live2d-layer-analysis/1',
+    schemaVersion: 'live2d-layer-analysis/2',
     findings: [{ category: 'visual', detail: '图层顺序与选区边界可核对', confidence: 0.8 }],
+    occlusions: [],
     summary: '分析完成'
   })
 }

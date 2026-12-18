@@ -87,7 +87,6 @@ describe('live2d agent domain', () => {
         LIVE2D_LAYERS_DECOMPOSE_ID,
         'live2d.layers.optimize',
         'live2d.layers.analyze',
-        'live2d.layers.occlusion',
         'live2d.layers.script',
         'live2d.layers.verify',
         LIVE2D_RIG_OPTIMIZE_ID,

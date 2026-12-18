@@ -1,6 +1,6 @@
 /**
  * 图层功能区的全部定义：PSD 导入与远程分解两个单步工作流，加上优化 pipeline
- * 及其分析、遮挡推断、脚本、验证四个子定义。定义与它依赖的提示词、投影同文件，域级清单只做汇总。
+ * 及其分析、脚本、验证三个子定义。定义与它依赖的提示词、投影同文件，域级清单只做汇总。
  */
 import { z } from 'zod'
 import {
@@ -53,8 +53,6 @@ export const LIVE2D_LAYERS_OPTIMIZE_ID = 'live2d.layers.optimize'
 
 export const LIVE2D_LAYERS_ANALYZE_ID = 'live2d.layers.analyze'
 
-export const LIVE2D_LAYERS_OCCLUSION_ID = 'live2d.layers.occlusion'
-
 export const LIVE2D_LAYERS_SCRIPT_ID = 'live2d.layers.script'
 
 export const LIVE2D_LAYERS_VERIFY_ID = 'live2d.layers.verify'
@@ -64,15 +62,13 @@ export const LIVE2D_LAYERS_IMPORT_PSD_ID = 'live2d.layers.import_psd'
 export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
 
 /** 图层功能区七个定义共用同一个版本号，升级时整区一起走。 */
-export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '4.0.0'
+export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '5.0.0'
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.2.0'
+export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.3.0'
 
-export const LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA = 'live2d-layer-analysis/1'
-
-export const LIVE2D_LAYERS_OCCLUSION_PROPOSAL_SCHEMA = 'live2d-layer-occlusion/1'
+export const LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA = 'live2d-layer-analysis/2'
 
 export const LIVE2D_LAYERS_SCRIPT_PROPOSAL_SCHEMA = 'live2d-layer-script/3'
 
@@ -107,39 +103,28 @@ const analysisFindingSchema = z
   })
   .strict()
 
+const layerOcclusionSchema = z
+  .object({
+    targetLayerId: z.string().min(1).max(64),
+    referenceLayerId: z.string().min(1).max(64),
+    relation: z.enum(['target_front_of_reference', 'target_behind_reference', 'crossing']),
+    frontRegion: z.enum(['overlap', 'outside']),
+    missingPixels: z.enum(['none', 'generated', 'absent']),
+    confidence: z.number().min(0).max(1),
+    evidence: z.string().min(1).max(500)
+  })
+  .strict()
+
 export const live2dLayerAnalysisOutputSchema = z
   .object({
     schemaVersion: z.literal(LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA),
     findings: z.array(analysisFindingSchema).max(32),
+    occlusions: z.array(layerOcclusionSchema).max(8),
     summary: z.string().min(1).max(2000)
   })
   .strict()
 
 export type Live2DLayerAnalysisOutput = z.infer<typeof live2dLayerAnalysisOutputSchema>
-
-export const live2dLayerOcclusionOutputSchema = z
-  .object({
-    schemaVersion: z.literal(LIVE2D_LAYERS_OCCLUSION_PROPOSAL_SCHEMA),
-    occlusions: z
-      .array(
-        z
-          .object({
-            targetLayerId: z.string().min(1).max(64),
-            referenceLayerId: z.string().min(1).max(64),
-            relation: z.enum(['target_front_of_reference', 'target_behind_reference', 'crossing']),
-            frontRegion: z.enum(['overlap', 'outside']),
-            missingPixels: z.enum(['none', 'generated', 'absent']),
-            confidence: z.number().min(0).max(1),
-            evidence: z.string().min(1).max(500)
-          })
-          .strict()
-      )
-      .max(8),
-    summary: z.string().min(1).max(2000)
-  })
-  .strict()
-
-export type Live2DLayerOcclusionOutput = z.infer<typeof live2dLayerOcclusionOutputSchema>
 
 const boundaryBasisSchema = z
   .object({
@@ -268,8 +253,6 @@ function taskSection(view: LayerAgentSnapshotView): ContextSection {
     kind: 'summary',
     text: [
       `intent=${view.intent ?? NOT_AVAILABLE}`,
-      ...(view.task === null ? [] : [`task=${view.task}`]),
-      ...(view.label === null ? [] : [`label=${view.label}`]),
       `documentId=${view.documentId ?? NOT_AVAILABLE} kind=${view.documentKind ?? NOT_AVAILABLE}`,
       `projectVersionId=${view.projectVersionId ?? NOT_AVAILABLE}`,
       `baseRowVersion=${view.baseRowVersion === null ? NOT_AVAILABLE : String(view.baseRowVersion)}`,
@@ -286,7 +269,10 @@ function taskSection(view: LayerAgentSnapshotView): ContextSection {
             : 'layer_selection_mask'
       }`,
       // 原画缺失时明说，调用方不必再猜 layer.locate 为何没有叠加图。
-      `sourceArtAssetId=${view.sourceArtAssetId ?? NOT_AVAILABLE}`
+      `sourceArtAssetId=${view.sourceArtAssetId ?? NOT_AVAILABLE}`,
+      // 子 run 专属的 task/label 放最后，兄弟 run 的稳定段保持相同前缀。
+      ...(view.task === null ? [] : [`task=${view.task}`]),
+      ...(view.label === null ? [] : [`label=${view.label}`])
     ].join('\n')
   }
 }
@@ -371,11 +357,11 @@ function layerAgentProjection(id: string, version: string): ContextProjection {
       const proposal = proposalSection(view)
       const pinned = pinnedSection(view)
       return [
-        taskSection(view),
         layerIndexSection(view),
         ...(pinned === null ? [] : [pinned]),
         ...(proposal === null ? [] : [proposal]),
-        sampleSection(view)
+        sampleSection(view),
+        taskSection(view)
       ]
     }
   }
@@ -383,23 +369,16 @@ function layerAgentProjection(id: string, version: string): ContextProjection {
 
 const ANALYZE_SYSTEM_POLICY = [
   'You are a read-only Live2D layer analyst.',
-  'Use document.read, selection.inspect, layer.locate, layer.reference and layer.preview to gather facts about the frozen layer document, the user selection, the original artwork and the target layers.',
+  'Use document.read, selection.inspect, layer.locate, layer.reference, layer.crop and layer.preview to gather facts about the frozen layer document, the user selection, the original artwork and the target layers.',
   'The selection mask is layer-local pixels of selectionLayerId; pass selectionLayerId to selection.inspect and layer.locate so they map the mask onto the canvas.',
   'If selectionLayerId is null, the selection mask already uses document coordinates; pass null to selection.inspect and layer.locate.',
   'If selectionMaskAssetId is unavailable, skip selection.inspect and mask-based layer.locate calls; analyse the entire target layers instead.',
-  'Report only verifiable findings: layer structure, occlusion, alpha edges and selection coverage. Never invent layer ids or asset ids.',
-  'Do not write pixels or modify the document.',
-  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-analysis/1","findings":[{"layerId":"...","category":"layer|visual|selection|other","detail":"...","confidence":0.0}],"summary":"..."}.'
-].join('\n')
-
-const OCCLUSION_SYSTEM_POLICY = [
-  'You are a read-only Live2D layer occlusion analyst.',
-  'Compare the original artwork with the frozen layer document: use layer.reference to inspect original artwork crops, layer.locate to place the user selection and target layers on the original artwork, and document.read / selection.inspect for layer and selection facts.',
+  'Report verifiable findings covering structure, visual discrepancy and selection coverage. Never invent layer ids or asset ids.',
   'For each target layer that must be split against another layer, answer: who is in front (relation), which side of the reference contour is the front piece (frontRegion: overlap = target pixels inside the reference layer opaque contour, outside = target pixels outside it), whether occluded pixels are missing (missingPixels: none | generated | absent), and the contour evidence.',
-  'The boundary is derived from the reference layer opaque alpha contour; never output pixel coordinates and never invent layer ids or asset ids.',
+  'The boundary is derived from the reference layer opaque alpha contour; never output pixel coordinates.',
   'If the original artwork is unavailable, reason from the layer previews and state lower confidence.',
   'Do not write pixels or modify the document.',
-  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-occlusion/1","occlusions":[{"targetLayerId":"...","referenceLayerId":"...","relation":"target_front_of_reference|target_behind_reference|crossing","frontRegion":"overlap|outside","missingPixels":"none|generated|absent","confidence":0.0,"evidence":"..."}],"summary":"..."}.'
+  'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-analysis/2","findings":[{"layerId":"...","category":"layer|visual|selection|other","detail":"...","confidence":0.0}],"occlusions":[{"targetLayerId":"...","referenceLayerId":"...","relation":"target_front_of_reference|target_behind_reference|crossing","frontRegion":"overlap|outside","missingPixels":"none|generated|absent","confidence":0.0,"evidence":"..."}],"summary":"..."}.'
 ].join('\n')
 
 const SCRIPT_SYSTEM_POLICY = [
@@ -435,11 +414,13 @@ const VERIFY_SYSTEM_POLICY = [
   'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-verification/1","passed":true,"checks":[{"id":"...","status":"pass|fail|not_applicable","message":"..."}],"visualDelta":{"changedAreaRatio":0.0,"edgesContinuous":true,"observed":"..."},"summary":"..."}.'
 ].join('\n')
 
-const LAYER_ANALYSIS_SLOTS = [
-  { slotId: 'analyze.structure', label: '结构分析', focus: '图层层级、透明边缘与遮挡关系' },
-  { slotId: 'analyze.visual', label: '视觉分析', focus: '目标层预览中的视觉差异与边界' },
-  { slotId: 'analyze.selection', label: '选区分析', focus: '选区范围与目标图层覆盖关系' }
-] as const
+const LAYER_ANALYSIS_SLOT = {
+  slotId: 'analyze.inspect',
+  label: '图层分析',
+  focus: '图层层级、透明边缘、选区覆盖、视觉差异与遮挡关系'
+} as const
+
+const LAYER_CHILD_MAX_OUTPUT_TOKENS = 32_768
 
 const LAYER_VERIFY_SLOTS = [
   { slotId: 'verify.visual', label: '视觉验证', focus: '预览前后差异、边缘连续性与无透明曝光带' },
@@ -474,19 +455,10 @@ function layerChildFailure(result: PipelineChildResult): string {
   return `${result.slotId}: ${result.status}${result.errorCode === null ? '' : ` (${result.errorCode})`}`
 }
 
-function layerAnalysisNotes(
-  results: readonly PipelineChildResult[],
-  slots: typeof LAYER_ANALYSIS_SLOTS
-): string {
-  return results
-    .map((result, index) => {
-      const slot = slots[index]
-      const parsed = layerChildPayload(result, live2dLayerAnalysisOutputSchema)
-      if (slot === undefined) return layerChildFailure(result)
-      if (parsed === null) return `${slot.label}: ${layerChildFailure(result)}`
-      return `${slot.label}: ${parsed.summary}; findings=${JSON.stringify(parsed.findings).slice(0, 1500)}`
-    })
-    .join('\n')
+function layerAnalysisNotes(result: PipelineChildResult): string {
+  const parsed = layerChildPayload(result, live2dLayerAnalysisOutputSchema)
+  if (parsed === null) return `图层分析: ${layerChildFailure(result)}`
+  return `图层分析: ${parsed.summary}; findings=${JSON.stringify(parsed.findings).slice(0, 1500)}; occlusions=${JSON.stringify(parsed.occlusions).slice(0, 2000)}`
 }
 
 type LayerProposalValidationResult = { ok: true } | { ok: false; reason: string }
@@ -573,52 +545,25 @@ function layerProposalOf(input: {
   }
 }
 
-/** 遮挡推断失败只降级成备注文本，不阻断后续阶段；结论文本进 script 与 verify 的 task。 */
-async function occlusionNotesOf(
-  ctx: PipelineContext,
-  view: LayerAgentSnapshotView,
-  frozen: Record<string, unknown>,
-  analysisNotes: string
-): Promise<string> {
-  const result = await ctx.stage('occlusion', () =>
-    ctx.runAgent('occlusion.infer', {
-      definitionId: LIVE2D_LAYERS_OCCLUSION_ID,
-      definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-      task: `遮挡关系推断。用户意图：${view.intent ?? ''}。目标图层：${view.targetLayerIds.join(', ') || '无'}。\n分析结果：\n${analysisNotes}`,
-      context: frozen,
-      label: '遮挡推断'
-    })
-  )
-  const output = layerChildPayload(result, live2dLayerOcclusionOutputSchema)
-  return output === null
-    ? `遮挡推断未完成：${layerChildFailure(result)}`
-    : `遮挡结论：${JSON.stringify(output).slice(0, 2000)}`
-}
-
-/** 固定阶段顺序由运行时执行：分析并发、遮挡推断、脚本串行、宿主确定性校验通过后才进入双验证。 */
+/** 固定阶段顺序由运行时执行：分析、脚本串行、宿主确定性校验通过后才进入双验证。 */
 async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> {
   const view = viewOf(ctx.snapshot)
   const frozen = layerFrozenContext(view)
-  const analyses = await ctx.stage('analyze', async () =>
-    Promise.all(
-      LAYER_ANALYSIS_SLOTS.map((slot) =>
-        ctx.runAgent(slot.slotId, {
-          definitionId: LIVE2D_LAYERS_ANALYZE_ID,
-          definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-          task: `${slot.label}：${slot.focus}。目标图层：${view.targetLayerIds.join(', ') || '无'}。`,
-          context: frozen,
-          label: slot.label
-        })
-      )
-    )
+  const analysisResult = await ctx.stage('analyze', () =>
+    ctx.runAgent(LAYER_ANALYSIS_SLOT.slotId, {
+      definitionId: LIVE2D_LAYERS_ANALYZE_ID,
+      definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+      task: `${LAYER_ANALYSIS_SLOT.label}：${LAYER_ANALYSIS_SLOT.focus}。用户意图：${view.intent ?? ''}。目标图层：${view.targetLayerIds.join(', ') || '无'}。`,
+      context: frozen,
+      label: LAYER_ANALYSIS_SLOT.label
+    })
   )
-  const analysisNotes = layerAnalysisNotes(analyses, LAYER_ANALYSIS_SLOTS)
-  const occlusionNotes = await occlusionNotesOf(ctx, view, frozen, analysisNotes)
+  const analysisNotes = layerAnalysisNotes(analysisResult)
   const scriptResult = await ctx.stage('script', () =>
     ctx.runAgent('script.author', {
       definitionId: LIVE2D_LAYERS_SCRIPT_ID,
       definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-      task: `生成图层操作候选。用户意图：${view.intent ?? ''}。\n分析结果：\n${analysisNotes}\n${occlusionNotes}`,
+      task: `生成图层操作候选。用户意图：${view.intent ?? ''}。\n分析结果：\n${analysisNotes}`,
       context: frozen,
       label: '图层脚本'
     })
@@ -644,7 +589,7 @@ async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> 
             ctx.runAgent(slot.slotId, {
               definitionId: LIVE2D_LAYERS_VERIFY_ID,
               definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-              task: `${slot.label}：${slot.focus}。待验证操作数：${scriptOutput.operations.length}。\n${occlusionNotes}`,
+              task: `${slot.label}：${slot.focus}。待验证操作数：${scriptOutput.operations.length}。\n分析结果：\n${analysisNotes}`,
               context: { ...frozen, operations: scriptOutput.operations },
               label: slot.label
             })
@@ -679,7 +624,6 @@ export const live2dLayerOptimizeDefinition: PipelineAgentDefinition = {
   },
   allowedChildren: [
     { definitionId: LIVE2D_LAYERS_ANALYZE_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
-    { definitionId: LIVE2D_LAYERS_OCCLUSION_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
     { definitionId: LIVE2D_LAYERS_SCRIPT_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
     { definitionId: LIVE2D_LAYERS_VERIFY_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION }
   ],
@@ -706,30 +650,9 @@ export const live2dLayerAnalyzeDefinition: ChildAgentDefinition = {
   proposalSchema: LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
   projection: layerAgentProjection(LIVE2D_LAYERS_ANALYZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
-  // 分析要读完文档、选区与目标层预览：2 个工具轮次后还要一步出结构化结论，
-  // 工具预算覆盖常见的目标层数量与一次纠正。
   limits: {
-    maxWallTimeMs: 180_000,
-    contextBudgetTokens: 64_000,
-    maxOutputTokens: 32_768
-  }
-}
-
-/** 遮挡推断子定义只读：判断前后关系、参照轮廓哪侧归前片与缺失像素，不产出像素或操作。 */
-export const live2dLayerOcclusionDefinition: ChildAgentDefinition = {
-  id: LIVE2D_LAYERS_OCCLUSION_ID,
-  version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-  kind: 'child',
-  systemPolicy: OCCLUSION_SYSTEM_POLICY,
-  allowedTools: [...ANALYZE_TOOLS],
-  outputSchema: live2dLayerOcclusionOutputSchema,
-  proposalSchema: LIVE2D_LAYERS_OCCLUSION_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
-  projection: layerAgentProjection(LIVE2D_LAYERS_OCCLUSION_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
-  limits: {
-    maxWallTimeMs: 180_000,
-    contextBudgetTokens: 64_000,
-    maxOutputTokens: 32_768
+    maxWallTimeMs: 240_000,
+    maxOutputTokens: LAYER_CHILD_MAX_OUTPUT_TOKENS
   }
 }
 
@@ -747,8 +670,7 @@ export const live2dLayerScriptDefinition: ChildAgentDefinition = {
   projection: layerAgentProjection(LIVE2D_LAYERS_SCRIPT_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
     maxWallTimeMs: 120_000,
-    contextBudgetTokens: 80_000,
-    maxOutputTokens: 32_768
+    maxOutputTokens: LAYER_CHILD_MAX_OUTPUT_TOKENS
   }
 }
 
@@ -764,8 +686,7 @@ export const live2dLayerVerifyDefinition: ChildAgentDefinition = {
   projection: layerAgentProjection(LIVE2D_LAYERS_VERIFY_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
     maxWallTimeMs: 180_000,
-    contextBudgetTokens: 64_000,
-    maxOutputTokens: 32_768
+    maxOutputTokens: LAYER_CHILD_MAX_OUTPUT_TOKENS
   }
 }
 
@@ -907,7 +828,6 @@ export const live2dLayerAgentDefinitions: readonly AgentDefinition[] = [
   live2dLayerDecomposeDefinition,
   live2dLayerOptimizeDefinition,
   live2dLayerAnalyzeDefinition,
-  live2dLayerOcclusionDefinition,
   live2dLayerScriptDefinition,
   live2dLayerVerifyDefinition
 ]

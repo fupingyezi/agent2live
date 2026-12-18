@@ -35,7 +35,7 @@
 脚本子 run 输出 `live2d-layer-script/3`：`operations`、`previewAssetIds`、可选的
 `boundaryBasis` 与 `summary`。`boundaryBasis` 每项记录 `targetLayerId`、`referenceLayerId`、
 `frontRegion` 与 `basis`（参照轮廓依据）；使用 `layer.split_by_occlusion` 时必须填写，验证
-阶段会与遮挡推断结论核对，超出选区的变化也要靠它说明依据。
+阶段会与分析结论中的遮挡关系核对，超出选区的变化也要靠它说明依据。
 
 ## 修改提案
 

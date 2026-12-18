@@ -44,8 +44,6 @@ const INTENT = '把闭着的眼睛改回睁开，并让脸层可见'
 
 const ANALYZE_PREFIX = 'You are a read-only Live2D layer analyst'
 
-const OCCLUSION_PREFIX = 'You are a read-only Live2D layer occlusion analyst'
-
 const SCRIPT_PREFIX = 'You are the Live2D layer operation author'
 
 const VERIFY_PREFIX = 'You are a read-only Live2D layer verifier'
@@ -346,20 +344,10 @@ function analyzeGenerate(): ChatGenerate {
   return () =>
     chatResult(
       JSON.stringify({
-        schemaVersion: 'live2d-layer-analysis/1',
+        schemaVersion: 'live2d-layer-analysis/2',
         findings: [{ category: 'selection', detail: '选区覆盖眼睛与脸层', confidence: 0.9 }],
-        summary: '分析完成'
-      })
-    )
-}
-
-function occlusionGenerate(): ChatGenerate {
-  return () =>
-    chatResult(
-      JSON.stringify({
-        schemaVersion: 'live2d-layer-occlusion/1',
         occlusions: [],
-        summary: '没有需要按遮挡拆分的图层'
+        summary: '分析完成'
       })
     )
 }
@@ -475,8 +463,9 @@ function scriptGenerate(fixture: Fixture): ChatGenerate {
 
 function analysisPayload(): Record<string, unknown> {
   return {
-    schemaVersion: 'live2d-layer-analysis/1',
+    schemaVersion: 'live2d-layer-analysis/2',
     findings: [{ category: 'selection', detail: '选区覆盖眼睛与脸层', confidence: 0.9 }],
+    occlusions: [],
     summary: '分析完成'
   }
 }
@@ -496,20 +485,15 @@ function verifyGenerate(): ChatGenerate {
 
 function routedGenerate(routes: {
   analyze?: ChatGenerate
-  occlusion?: ChatGenerate
   script?: ChatGenerate
   verify?: ChatGenerate
-  onRequest?: (kind: 'analyze' | 'occlusion' | 'script' | 'verify' | 'other', request: ChatRequest) => void
+  onRequest?: (kind: 'analyze' | 'script' | 'verify' | 'other', request: ChatRequest) => void
 }): ChatGenerate {
   return (request, context) => {
     const system = systemOf(request)
     if (system.startsWith(ANALYZE_PREFIX)) {
       routes.onRequest?.('analyze', request)
       return routes.analyze?.(request, context) ?? chatResult('missing analyzer')
-    }
-    if (system.startsWith(OCCLUSION_PREFIX)) {
-      routes.onRequest?.('occlusion', request)
-      return routes.occlusion?.(request, context) ?? occlusionGenerate()(request, context)
     }
     if (system.startsWith(SCRIPT_PREFIX)) {
       routes.onRequest?.('script', request)
@@ -863,7 +847,8 @@ function occlusionRouteGenerate(): ChatGenerate {
   return () =>
     chatResult(
       JSON.stringify({
-        schemaVersion: 'live2d-layer-occlusion/1',
+        schemaVersion: 'live2d-layer-analysis/2',
+        findings: [],
         occlusions: [
           {
             targetLayerId: 'l_face',
@@ -875,7 +860,7 @@ function occlusionRouteGenerate(): ChatGenerate {
             evidence: '沿 l_eyes 的轮廓切'
           }
         ],
-        summary: '遮挡推断完成'
+        summary: '分析完成'
       })
     )
 }
@@ -1421,8 +1406,9 @@ describe('live2d layer optimize runtime', () => {
               )
             : chatResult(
                 JSON.stringify({
-                  schemaVersion: 'live2d-layer-analysis/1',
+                  schemaVersion: 'live2d-layer-analysis/2',
                   findings: [],
+                  occlusions: [],
                   summary: '高用量分析'
                 })
               ),
@@ -2061,8 +2047,7 @@ describe('live2d layer occlusion pipeline', () => {
     installProvider(
       app,
       routedGenerate({
-        analyze: analyzeGenerate(),
-        occlusion: occlusionRouteGenerate(),
+        analyze: occlusionRouteGenerate(),
         script: occlusionScriptGenerate(fixture),
         verify: verifyGenerate()
       })

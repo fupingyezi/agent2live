@@ -25,13 +25,11 @@ import {
   LIVE2D_LAYERS_ANALYZE_ID,
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_IMPORT_PSD_ID,
-  LIVE2D_LAYERS_OCCLUSION_ID,
   LIVE2D_LAYERS_OPTIMIZE_ID,
   LIVE2D_LAYERS_SCRIPT_ID,
   LIVE2D_LAYERS_VERIFY_ID,
   live2dLayerAgentDefinitions,
   live2dLayerAnalyzeDefinition,
-  live2dLayerOcclusionDefinition,
   live2dLayerOptimizeDefinition,
   live2dLayerScriptDefinition,
   live2dLayerVerifyDefinition
@@ -112,14 +110,13 @@ function fakeToolDeps(): LayerAgentToolDeps {
 }
 
 describe('live2d layer agent definitions', () => {
-  it('validates tool workflows, one pipeline and four child definitions', () => {
+  it('validates tool workflows, one pipeline and three child definitions', () => {
     const ids = live2dLayerAgentDefinitions.map((definition) => definition.id)
     expect(ids).toEqual([
       LIVE2D_LAYERS_IMPORT_PSD_ID,
       LIVE2D_LAYERS_DECOMPOSE_ID,
       LIVE2D_LAYERS_OPTIMIZE_ID,
       LIVE2D_LAYERS_ANALYZE_ID,
-      LIVE2D_LAYERS_OCCLUSION_ID,
       LIVE2D_LAYERS_SCRIPT_ID,
       LIVE2D_LAYERS_VERIFY_ID
     ])
@@ -133,10 +130,6 @@ describe('live2d layer agent definitions', () => {
       limits: { tokenBudget: 500_000 },
       allowedChildren: [
         { definitionId: LIVE2D_LAYERS_ANALYZE_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
-        {
-          definitionId: LIVE2D_LAYERS_OCCLUSION_ID,
-          definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION
-        },
         { definitionId: LIVE2D_LAYERS_SCRIPT_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
         { definitionId: LIVE2D_LAYERS_VERIFY_ID, definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION }
       ]
@@ -145,7 +138,6 @@ describe('live2d layer agent definitions', () => {
     expect('allowedTools' in live2dLayerOptimizeDefinition).toBe(false)
     for (const child of [
       live2dLayerAnalyzeDefinition,
-      live2dLayerOcclusionDefinition,
       live2dLayerScriptDefinition,
       live2dLayerVerifyDefinition
     ]) {
@@ -206,9 +198,10 @@ describe('live2d layer agent definitions', () => {
 describe('live2d layer analyst budgets', () => {
   it('bounds analysts by wall time and tokens instead of tool call counts', () => {
     expect(live2dLayerAnalyzeDefinition.limits).toMatchObject({
-      maxWallTimeMs: 180_000,
-      contextBudgetTokens: 64_000
+      maxWallTimeMs: 240_000,
+      maxOutputTokens: 32_768
     })
+    expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('contextBudgetTokens')
     expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxToolCalls')
     expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxSteps')
   })
@@ -285,7 +278,6 @@ describe('live2d layer operator registration', () => {
     expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_INTERSECT_MASK_TOOL_ID)
     expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_SPLIT_BY_COLOR_TOOL_ID)
     expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_SPLIT_BY_OCCLUSION_TOOL_ID)
-    expect(live2dLayerOcclusionDefinition.allowedTools).toContain(LAYER_REFERENCE_TOOL_ID)
     expect(live2dLayerVerifyDefinition.allowedTools).toContain(LAYER_REFERENCE_TOOL_ID)
     expect(live2dLayerScriptDefinition.allowedTools).not.toContain('sandbox.execute_script')
     expect(live2dLayerScriptDefinition.allowedTools).not.toContain('sandbox.append_script')
@@ -306,13 +298,7 @@ describe('live2d layer operator registration', () => {
       expect(ctx.services.agent.sideEffectOf(LAYER_SPLIT_BY_OCCLUSION_TOOL_ID)).toBe('proposal')
       const domain = createLive2DHostDomain({ documents: ctx.services.live2dDocuments })
       const ids = domain.definitions.map((definition) => definition.id)
-      expect(ids).toEqual(
-        expect.arrayContaining([
-          LIVE2D_LAYERS_OPTIMIZE_ID,
-          LIVE2D_LAYERS_ANALYZE_ID,
-          LIVE2D_LAYERS_OCCLUSION_ID
-        ])
-      )
+      expect(ids).toEqual(expect.arrayContaining([LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_ANALYZE_ID]))
       expect(new Set(ids).size).toBe(ids.length)
     } finally {
       await ctx.close()
