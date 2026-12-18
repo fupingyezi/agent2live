@@ -97,7 +97,8 @@ async function runTool(
     callId: 'call_1',
     signal: new AbortController().signal,
     clock: { now: () => 1000 },
-    budget: { remainingContextTokens }
+    budget: { remainingContextTokens },
+    snapshot: null
   })
 }
 
@@ -292,7 +293,8 @@ describe('skill.read_instructions', () => {
       callId: 'call_1',
       signal: new AbortController().signal,
       clock: { now: () => 1000 },
-      budget: { remainingContextTokens: 16_000 }
+      budget: { remainingContextTokens: 16_000 },
+      snapshot: null
     })
     expect(outcome).toMatchObject({
       ok: true,
@@ -317,7 +319,8 @@ describe('skill.read_instructions', () => {
       callId: 'call_1',
       signal: new AbortController().signal,
       clock: { now: () => 1000 },
-      budget: { remainingContextTokens: 16_000 }
+      budget: { remainingContextTokens: 16_000 },
+      snapshot: null
     })
     expect(outcome).toMatchObject({ ok: true, output: { text: expect.stringContaining('图层助手') } })
   })

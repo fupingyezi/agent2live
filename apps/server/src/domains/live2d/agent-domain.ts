@@ -3,6 +3,7 @@ import {
   LIVE2D_DOCUMENT_KINDS,
   live2dDecomposeProviderConfigSchema,
   live2dDecomposeParametersSchema,
+  live2dLayerCutPathSchema,
   live2dLayerDocumentStateSchema,
   live2dRigDocumentStateSchema,
   layerOperationsSchema,
@@ -12,6 +13,7 @@ import {
   type Live2DDecomposeProviderConfig,
   type Live2DDocumentDto,
   type Live2DDocumentKind,
+  type Live2DLayerCutPath,
   type RigOperation
 } from '@agent2live/contracts'
 import { AgentRuntimeError, type ToolHandle } from '@agent2live/agent-runtime'
@@ -60,6 +62,8 @@ interface Live2DDocumentSnapshot {
   consentHash: string | null
   /** 图层助手运行冻结的用户意图、选区与目标层；非图层助手运行为空。 */
   intent: string | null
+  /** 用户手画的权威切分线；仅当次运行为该类运行且用户画了线时存在。 */
+  cutPath: Live2DLayerCutPath | null
   selectionMaskAssetId: string | null
   selectionLayerId: string | null
   targetLayerIds: string[]
@@ -214,6 +218,95 @@ function extractLive2dUserMessage(context: Record<string, unknown>): string | nu
   return null
 }
 
+const FROZEN_CHILD_KEYS = [
+  'projectVersionId',
+  'documentId',
+  'documentKind',
+  'intent',
+  'cutPath',
+  'selectionMaskAssetId',
+  'selectionLayerId',
+  'sourceArtAssetId',
+  'targetLayerIds',
+  'targetPartIds',
+  'baseRowVersion',
+  'baseContentHash'
+] as const
+
+function contentHashOf(documents: Live2DDocumentService, documentId: string): string | null {
+  try {
+    return documents.get(documentId).contentHash
+  } catch {
+    return null
+  }
+}
+
+function freezeChildContext(
+  parentContext: Record<string, unknown>,
+  childContext: Record<string, unknown>
+): Record<string, unknown> {
+  const next = { ...childContext }
+  for (const key of FROZEN_CHILD_KEYS) {
+    if (!(key in parentContext)) continue
+    const frozen = parentContext[key]
+    if (key in next && hashCanonical(next[key]) !== hashCanonical(frozen)) {
+      throw new AgentRuntimeError('AGENT_PIPELINE_CONTEXT_MISMATCH', { key })
+    }
+    next[key] = frozen
+  }
+  return next
+}
+
+function optionalCutPath(context: Record<string, unknown>): Live2DLayerCutPath | null {
+  const raw = context.cutPath
+  if (raw === undefined || raw === null) return null
+  const parsed = live2dLayerCutPathSchema.safeParse(raw)
+  if (!parsed.success) throw invalidSnapshot('live2d snapshot context cutPath is invalid')
+  return parsed.data
+}
+
+/** 图层助手的目标层只能来自冻结文档；跨文档或陈旧的图层 id 在创建运行前即拒绝。 */
+function requireSnapshotTargetLayers(
+  documentKind: Live2DDocumentKind,
+  layers: Live2DDocumentDto,
+  targetLayerIds: readonly string[]
+): void {
+  if (targetLayerIds.length === 0) return
+  if (documentKind !== 'layers') {
+    throw invalidSnapshot('live2d layer agent context requires a layers document')
+  }
+  const layerState = live2dLayerDocumentStateSchema.safeParse(layers.state)
+  if (!layerState.success) {
+    throw invalidSnapshot('live2d layer agent context requires a valid layer state')
+  }
+  const known = new Set(layerState.data.items.map((item) => item.id))
+  const foreign = targetLayerIds.filter((layerId) => !known.has(layerId))
+  if (foreign.length > 0) {
+    throw invalidSnapshot(`live2d layer agent target is not in the document: ${foreign.join(', ')}`)
+  }
+}
+
+/** 绑定助手的目标部件同样只来自冻结绑定文档，跨版本或陈旧部件 id 在发起运行前拒绝。 */
+function requireSnapshotTargetParts(
+  documentKind: Live2DDocumentKind,
+  rig: Live2DDocumentDto,
+  targetPartIds: readonly string[]
+): void {
+  if (targetPartIds.length === 0) return
+  if (documentKind !== 'rig') {
+    throw invalidSnapshot('live2d rig agent context requires a rig document')
+  }
+  const rigState = live2dRigDocumentStateSchema.safeParse(rig.state)
+  if (!rigState.success) {
+    throw invalidSnapshot('live2d rig agent context requires a valid rig state')
+  }
+  const known = new Set(rigState.data.parts.map((part) => part.id))
+  const foreign = targetPartIds.filter((partId) => !known.has(partId))
+  if (foreign.length > 0) {
+    throw invalidSnapshot(`live2d rig agent target is not in the document: ${foreign.join(', ')}`)
+  }
+}
+
 /**
  * Live2D 文档领域：scope 是单个文档，快照固定同一版本的准备、图层与绑定三份文档。
  * 上下文声明的文档、种类与版本必须与数据库当前行一致，基底 hash 只由服务端读取。
@@ -223,43 +316,6 @@ export function createLive2DHostDomain(input: {
   tools?: readonly ToolHandle[]
 }): AgentDomainRegistration {
   const { documents } = input
-  function contentHashOf(documentId: string): string | null {
-    try {
-      return documents.get(documentId).contentHash
-    } catch {
-      return null
-    }
-  }
-
-  const frozenChildKeys = [
-    'projectVersionId',
-    'documentId',
-    'documentKind',
-    'intent',
-    'selectionMaskAssetId',
-    'selectionLayerId',
-    'sourceArtAssetId',
-    'targetLayerIds',
-    'targetPartIds',
-    'baseRowVersion',
-    'baseContentHash'
-  ] as const
-
-  function freezeChildContext(
-    parentContext: Record<string, unknown>,
-    childContext: Record<string, unknown>
-  ): Record<string, unknown> {
-    const next = { ...childContext }
-    for (const key of frozenChildKeys) {
-      if (!(key in parentContext)) continue
-      const frozen = parentContext[key]
-      if (key in next && hashCanonical(next[key]) !== hashCanonical(frozen)) {
-        throw new AgentRuntimeError('AGENT_PIPELINE_CONTEXT_MISMATCH', { key })
-      }
-      next[key] = frozen
-    }
-    return next
-  }
 
   return {
     scopeKind: LIVE2D_DOCUMENT_AGENT_SCOPE,
@@ -292,6 +348,7 @@ export function createLive2DHostDomain(input: {
       const parameters = optionalDecomposeParameters(context)
       const consentHash = nullableContextString(context, 'consentHash')
       const intent = nullableContextString(context, 'intent')
+      const cutPath = optionalCutPath(context)
       const selectionMaskAssetId = nullableContextString(context, 'selectionMaskAssetId')
       const selectionLayerId = nullableContextString(context, 'selectionLayerId')
       const targetLayerIds = optionalTargetLayerIds(context)
@@ -326,36 +383,8 @@ export function createLive2DHostDomain(input: {
           `live2d snapshot version ${projectVersionId} is missing documents: ${missing.join(', ')}`
         )
       }
-      // 图层助手的目标层只能来自冻结文档；跨文档或陈旧的图层 id 在创建运行前即拒绝。
-      if (targetLayerIds.length > 0) {
-        if (documentKind !== 'layers') {
-          throw invalidSnapshot('live2d layer agent context requires a layers document')
-        }
-        const layerState = live2dLayerDocumentStateSchema.safeParse(layers.state)
-        if (!layerState.success) {
-          throw invalidSnapshot('live2d layer agent context requires a valid layer state')
-        }
-        const known = new Set(layerState.data.items.map((item) => item.id))
-        const foreign = targetLayerIds.filter((layerId) => !known.has(layerId))
-        if (foreign.length > 0) {
-          throw invalidSnapshot(`live2d layer agent target is not in the document: ${foreign.join(', ')}`)
-        }
-      }
-      // 绑定助手的目标部件同样只来自冻结绑定文档，跨版本或陈旧部件 id 在发起运行前拒绝。
-      if (targetPartIds.length > 0) {
-        if (documentKind !== 'rig') {
-          throw invalidSnapshot('live2d rig agent context requires a rig document')
-        }
-        const rigState = live2dRigDocumentStateSchema.safeParse(rig.state)
-        if (!rigState.success) {
-          throw invalidSnapshot('live2d rig agent context requires a valid rig state')
-        }
-        const known = new Set(rigState.data.parts.map((part) => part.id))
-        const foreign = targetPartIds.filter((partId) => !known.has(partId))
-        if (foreign.length > 0) {
-          throw invalidSnapshot(`live2d rig agent target is not in the document: ${foreign.join(', ')}`)
-        }
-      }
+      requireSnapshotTargetLayers(documentKind, layers, targetLayerIds)
+      requireSnapshotTargetParts(documentKind, rig, targetPartIds)
       const snapshot: Live2DDocumentSnapshot = {
         schemaVersion: SNAPSHOT_SCHEMA_VERSION,
         projectVersionId,
@@ -377,6 +406,7 @@ export function createLive2DHostDomain(input: {
         parameters,
         consentHash,
         intent,
+        cutPath,
         selectionMaskAssetId,
         selectionLayerId,
         targetLayerIds,
@@ -398,7 +428,7 @@ export function createLive2DHostDomain(input: {
     },
     async verifyBase(scopeId, recorded) {
       const changed = new Set<string>()
-      const currentHash = contentHashOf(scopeId)
+      const currentHash = contentHashOf(documents, scopeId)
       if (currentHash === null || recorded[LIVE2D_DOCUMENT_AGENT_SCOPE] !== currentHash) {
         changed.add(scopeId)
       }
@@ -406,7 +436,7 @@ export function createLive2DHostDomain(input: {
       // 未识别的键按文档 id 比对并因文档缺失计为变更，保证 fail closed 而不是被静默忽略。
       for (const [documentId, hash] of Object.entries(recorded)) {
         if (documentId === LIVE2D_DOCUMENT_AGENT_SCOPE) continue
-        if (contentHashOf(documentId) !== hash) changed.add(documentId)
+        if (contentHashOf(documents, documentId) !== hash) changed.add(documentId)
       }
       return [...changed]
     }

@@ -3356,3 +3356,47 @@ describe('tool result read-back', () => {
     expect(parsed.output.result.output.text).toBe(large)
   })
 })
+
+describe('loop tool context snapshot', () => {
+  it('forwards the run snapshot into tool execution', async () => {
+    const seen: unknown[] = []
+    const snapshotTool = defineTool(
+      {
+        id: 'test.snapshot',
+        version: '1.0.0',
+        description: 'snapshot reader',
+        inputSchema: z.object({}).strict(),
+        outputSchema: z.object({ ok: z.boolean() }).strict(),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (_input, context) => {
+        seen.push(context.snapshot)
+        return { ok: true }
+      }
+    )
+    const registry = createToolRegistry()
+    registry.register(snapshotTool)
+    const { gateway } = gatewayOf([
+      {
+        text: '',
+        toolCalls: [{ id: 'c1', name: 'test.snapshot', argumentsJson: '{}' }],
+        usage: null,
+        providerRequestId: null
+      },
+      { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+    ])
+    const snapshot = { marker: 'frozen' }
+    const { input } = baseInput({
+      registry,
+      definition: definition({ allowedTools: ['test.snapshot'] }),
+      snapshot
+    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    expect(outcome.status).toBe('completed')
+    expect(seen).toEqual([snapshot])
+  })
+})

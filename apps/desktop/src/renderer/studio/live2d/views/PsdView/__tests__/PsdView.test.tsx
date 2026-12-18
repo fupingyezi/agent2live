@@ -1123,3 +1123,50 @@ describe('PsdView', () => {
     })
   })
 })
+
+describe('PsdView cut path', () => {
+  it('draws a cut path, requires a front-side click and sends it with the run', async () => {
+    const user = userEvent.setup()
+    chatApi.sessionId = null
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '选择图层 身体' }))
+    await user.click(screen.getByRole('button', { name: '切分线' }))
+    const canvas = screen.getByTestId('psd-canvas')
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 16, clientY: 2, pointerId: 1 })
+    fireEvent.pointerMove(canvas, { clientX: 16, clientY: 16, pointerId: 1 })
+    fireEvent.pointerMove(canvas, { clientX: 16, clientY: 30, pointerId: 1 })
+    fireEvent.pointerUp(canvas, { pointerId: 1 })
+
+    expect(screen.getByTestId('psd-cut-path-status')).toHaveTextContent('待选前片')
+    fireEvent.change(screen.getByLabelText('优化意图'), { target: { value: '按切分线拆分' } })
+    const submit = screen.getByRole('button', { name: '开始 AI 优化' })
+    expect(submit).toBeDisabled()
+
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 8, clientY: 16, pointerId: 2 })
+    expect(screen.getByTestId('psd-cut-path-status')).toHaveTextContent('前片已选')
+    expect(submit).toBeEnabled()
+    await user.click(submit)
+
+    await waitFor(() => {
+      expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
+        intent: '按切分线拆分',
+        selectionMaskAssetId: null,
+        selectionLayerId: null,
+        cutPath: {
+          targetLayerId: 'body',
+          points: [
+            { x: 16, y: 2 },
+            { x: 16, y: 16 },
+            { x: 16, y: 30 }
+          ],
+          frontPoint: { x: 8, y: 16 }
+        },
+        targetLayerIds: ['body'],
+        expectedDocumentRowVersion: 4
+      })
+    })
+    expect(studioApi.uploadAsset).not.toHaveBeenCalled()
+  })
+})

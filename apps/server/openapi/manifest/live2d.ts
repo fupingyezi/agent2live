@@ -448,7 +448,7 @@ export const live2dOperations: OperationSpec[] = [
     tag: 'Live2D',
     summary: '启动图层助手运行',
     description:
-      '校验图层文档 rowVersion、选区与目标层后只创建共享 Agent 编排运行并立即返回 202；候选在收尾阶段校验操作与预览后写入编辑运行，接受前不改写图层文档。',
+      '校验图层文档 rowVersion、选区、用户切分线与目标层后只创建共享 Agent 编排运行并立即返回 202；候选在收尾阶段校验操作与预览后写入编辑运行，接受前不改写图层文档。',
     params: params({ id: id('l2ddoc') }),
     request: { kind: 'json', schema: startLive2DLayerAgentRunInputSchema },
     headers: ['idempotency-key'],

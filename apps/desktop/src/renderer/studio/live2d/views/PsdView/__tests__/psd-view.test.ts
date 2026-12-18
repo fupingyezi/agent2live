@@ -3,6 +3,10 @@ import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2l
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
 import type { PsdSelection } from '../psd-store'
 import {
+  clampCutPathPoint,
+  cutPathFailureMessage,
+  cutPathRequestOf,
+  decimateCutPathPoints,
   documentPointFromClient,
   documentPointToLayer,
   formatPixelCount,
@@ -577,5 +581,45 @@ describe('layerCandidateComparison', () => {
 
   it('returns null when the candidate state is unreadable', () => {
     expect(layerCandidateComparison(candidate({ candidateState: null }), state())).toBeNull()
+  })
+})
+
+describe('cut path draft helpers', () => {
+  it('clamps points to the target bbox and samples beyond the point cap keeping endpoints', () => {
+    expect(clampCutPathPoint({ x: -5, y: 40 }, [0, 0, 32, 32])).toEqual({ x: 0, y: 32 })
+    const points = Array.from({ length: 300 }, (_, index) => ({ x: index, y: index % 2 }))
+    const sampled = decimateCutPathPoints(points)
+    expect(sampled).toHaveLength(256)
+    expect(sampled[0]).toEqual({ x: 0, y: 0 })
+    expect(sampled.at(-1)).toEqual({ x: 299, y: 1 })
+  })
+
+  it('only forms a request after the front side is picked', () => {
+    const draft = {
+      targetLayerId: 'l5',
+      points: [
+        { x: 0, y: 2 },
+        { x: 4, y: 2 }
+      ],
+      frontPoint: null
+    }
+    expect(cutPathRequestOf(draft)).toBeNull()
+    expect(cutPathRequestOf({ ...draft, frontPoint: { x: 2, y: 1 } })).toEqual({
+      targetLayerId: 'l5',
+      points: [
+        { x: 0, y: 2 },
+        { x: 4, y: 2 }
+      ],
+      frontPoint: { x: 2, y: 1 }
+    })
+  })
+
+  it('maps cut path failure details to actionable messages', () => {
+    expect(cutPathFailureMessage('front point must not lie on the cut path')).toBe('请点击切分线一侧')
+    expect(cutPathFailureMessage('cut path intersects itself')).toBe('切分线不能折返或自交')
+    expect(cutPathFailureMessage('cut path touches the layer boundary inside the line')).toBe(
+      '切分线中间不能碰到图层边缘'
+    )
+    expect(cutPathFailureMessage('something else')).toBe('切分线无效，请重新绘制')
   })
 })

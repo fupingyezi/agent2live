@@ -478,14 +478,14 @@ flowchart TD
 
 默认路径不允许编写或执行脚本，像素拆分只通过宿主固定算子完成：
 
-| 项目   | 约束                                                                                                                                                                                |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 输入   | 当前图层文档快照、目标图层、用户选区 mask（引导锚点）、分析结论（含遮挡关系）、算子参数                                                                                             |
-| 算子   | `layer.reference`（原画局部裁剪）、`layer.intersect_mask`、`layer.split_by_occlusion`（默认）、`layer.split_by_color`（`ciede2000` / `luma` 偏移逃生舱）                            |
-| 输出   | 同画布片段像素/预览/蒙版资产、bbox/contentBbox/pixelCount 与 provenance                                                                                                             |
-| 错误   | `NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` / `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE` / `ASSET_INVALID` / `LAYER_OPERATION_INVALID` |
-| 副作用 | 只登记本次运行内容寻址资产；不直接写 PSD、不调用 PSD2Live、不更新图层文档                                                                                                           |
-| 归属   | 像素/预览来源 `live2d-layer-asset:<runId>`，mask 来源 `live2d-layer-mask:<runId>`，原画参考来源 `live2d-layer-reference:<documentId>`                                               |
+| 项目   | 约束                                                                                                                                                                                              |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 输入   | 当前图层文档快照、目标图层、用户选区 mask（引导锚点）、分析结论（含遮挡关系）、算子参数                                                                                                           |
+| 算子   | `layer.reference`（原画局部裁剪）、`layer.intersect_mask`、`layer.split_by_occlusion`（默认）、`layer.split_by_color`（`ciede2000` / `luma` 偏移逃生舱）、`layer.split_by_path`（用户权威切分线） |
+| 输出   | 同画布片段像素/预览/蒙版资产、bbox/contentBbox/pixelCount 与 provenance                                                                                                                           |
+| 错误   | `NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` / `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE` / `ASSET_INVALID` / `LAYER_OPERATION_INVALID`               |
+| 副作用 | 只登记本次运行内容寻址资产；不直接写 PSD、不调用 PSD2Live、不更新图层文档                                                                                                                         |
+| 归属   | 像素/预览来源 `live2d-layer-asset:<runId>`，mask 来源 `live2d-layer-mask:<runId>`，原画参考来源 `live2d-layer-reference:<documentId>`                                                             |
 
 脚本能力不作为默认图层助手路径；算子失败时返回 `operations: []` 并报告原因，不用其它信号
 硬拆。

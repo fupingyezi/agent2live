@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { FileImage, FileX } from 'lucide-react'
 import { ActionBar, Button, InlineNotice, useNotification } from '@agent2live/ui-kit'
+import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
 import { uploadAsset } from '@studio/api'
 import { failureText, StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { Live2DStageState } from '../../components'
@@ -38,9 +39,11 @@ import {
   pngDimensions,
   psdViewModes,
   readLayerDocumentState,
+  selectionDocumentBounds,
   selectionSummary,
   type PsdViewMode
 } from './psd-view'
+import { usePsdCutPath } from './usePsdCutPath'
 import {
   usePsdStore,
   type PsdBatchInput,
@@ -87,6 +90,58 @@ function snapshotFromDocument(document: Live2DDocumentDto): PsdDocumentSnapshot 
 
 function boundLabel(left: number, top: number, right: number, bottom: number): string {
   return `${String(left)},${String(top)}–${String(right)},${String(bottom)}`
+}
+
+async function replacePixelsFromFile(
+  layerId: string,
+  file: File,
+  state: Live2DLayerDocumentState,
+  apply: (layerId: string, input: { assetId: string; width: number; height: number }) => void
+): Promise<void> {
+  const layer = state.items.find((item) => item.id === layerId)
+  if (layer === undefined) return
+  if (file.type !== 'image/png') throw new Error('像素替换只接受 PNG 文件。')
+  const dimensions = pngDimensions(await readFileBytes(file))
+  if (dimensions === null) throw new Error('无法读取 PNG 尺寸。')
+  const size = layerSizeOf(layer)
+  if (dimensions.width !== size.width || dimensions.height !== size.height) {
+    throw new Error(
+      `图片尺寸 ${String(dimensions.width)}×${String(dimensions.height)} 与图层 ${String(size.width)}×${String(size.height)} 不一致。`
+    )
+  }
+  const asset = await uploadAsset(file)
+  apply(layerId, { assetId: asset.id, width: size.width, height: size.height })
+}
+
+async function importLayerFromFile(
+  file: File,
+  state: Live2DLayerDocumentState,
+  apply: (layer: Live2DLayerDocumentItem) => void
+): Promise<string | null> {
+  if (file.type !== 'image/png') throw new Error('图层导入只接受 PNG 文件。')
+  const dimensions = pngDimensions(await readFileBytes(file))
+  if (dimensions === null) throw new Error('无法读取 PNG 尺寸。')
+  if (dimensions.width > state.width || dimensions.height > state.height) {
+    throw new Error(
+      `图片尺寸 ${String(dimensions.width)}×${String(dimensions.height)} 超出画布 ${String(state.width)}×${String(state.height)}。`
+    )
+  }
+  const asset = await uploadAsset(file)
+  const layerName = file.name.replace(/\.[^.]+$/, '').trim() || '导入图层'
+  const layer: Live2DLayerDocumentItem = {
+    id: asset.id,
+    name: layerName,
+    role: 'other',
+    bbox: [0, 0, dimensions.width, dimensions.height],
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal',
+    previewAssetId: asset.id,
+    pixelAssetId: asset.id,
+    locked: false
+  }
+  apply(layer)
+  return asset.id
 }
 
 export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versionId, onDirtyChange }) => {
@@ -205,6 +260,19 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const activeLayer = state?.items.find((item) => item.id === activeLayerId) ?? null
   const selectionLayer =
     selection === null ? null : (state?.items.find((item) => item.id === selection.layerId) ?? null)
+  const {
+    cutPath,
+    cutPathBounds,
+    cutPathOverlayMask,
+    clearCutPath,
+    handleCutPathPoints,
+    handleCutPathFrontPick
+  } = usePsdCutPath({
+    documentId,
+    state,
+    activeLayer,
+    notifyWarning: (title) => notify({ tone: 'warning', title })
+  })
 
   React.useEffect(() => {
     if (state === null) return
@@ -376,52 +444,15 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const replacePixels = (layerId: string, file: File): void => {
     void runAction('replace-pixels', async () => {
       if (state === null) return
-      const layer = state.items.find((item) => item.id === layerId)
-      if (layer === undefined) return
-      if (file.type !== 'image/png') throw new Error('像素替换只接受 PNG 文件。')
-      const dimensions = pngDimensions(await readFileBytes(file))
-      if (dimensions === null) throw new Error('无法读取 PNG 尺寸。')
-      const size = layerSizeOf(layer)
-      if (dimensions.width !== size.width || dimensions.height !== size.height) {
-        throw new Error(
-          `图片尺寸 ${String(dimensions.width)}×${String(dimensions.height)} 与图层 ${String(size.width)}×${String(size.height)} 不一致。`
-        )
-      }
-      const asset = await uploadAsset(file)
-      store.replaceLayerPixels(layerId, {
-        assetId: asset.id,
-        width: size.width,
-        height: size.height
-      })
+      await replacePixelsFromFile(layerId, file, state, (id, input) => store.replaceLayerPixels(id, input))
     })
   }
 
   const importLayer = (file: File): void => {
     void runAction('import-layer', async () => {
       if (state === null) return
-      if (file.type !== 'image/png') throw new Error('图层导入只接受 PNG 文件。')
-      const dimensions = pngDimensions(await readFileBytes(file))
-      if (dimensions === null) throw new Error('无法读取 PNG 尺寸。')
-      if (dimensions.width > state.width || dimensions.height > state.height) {
-        throw new Error(
-          `图片尺寸 ${String(dimensions.width)}×${String(dimensions.height)} 超出画布 ${String(state.width)}×${String(state.height)}。`
-        )
-      }
-      const asset = await uploadAsset(file)
-      const layerName = file.name.replace(/\.[^.]+$/, '').trim() || '导入图层'
-      store.addLayer({
-        id: asset.id,
-        name: layerName,
-        role: 'other',
-        bbox: [0, 0, dimensions.width, dimensions.height],
-        visible: true,
-        opacity: 1,
-        blendMode: 'normal',
-        previewAssetId: asset.id,
-        pixelAssetId: asset.id,
-        locked: false
-      })
-      setSelectedLayerIds([asset.id])
+      const layerId = await importLayerFromFile(file, state, (layer) => store.addLayer(layer))
+      if (layerId !== null) setSelectedLayerIds([layerId])
     })
   }
 
@@ -487,19 +518,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   const readyDocument = layerDocument.document
   const selectionSummaryValue = selectionSummary(selection)
-  const selectionDocBounds =
-    selection === null || selectionSummaryValue.bounds === null
-      ? null
-      : selection.layerId === null
-        ? selectionSummaryValue.bounds
-        : selectionLayer === null
-          ? null
-          : {
-              left: selectionLayer.bbox[0] + selectionSummaryValue.bounds.left,
-              top: selectionLayer.bbox[1] + selectionSummaryValue.bounds.top,
-              right: selectionLayer.bbox[0] + selectionSummaryValue.bounds.right,
-              bottom: selectionLayer.bbox[1] + selectionSummaryValue.bounds.bottom
-            }
+  const selectionDocBounds = selectionDocumentBounds(selection, selectionSummaryValue.bounds, selectionLayer)
   const candidateState =
     activeCandidate === null ? null : readLayerDocumentState(activeCandidate.candidateState)
   const candidateReview =
@@ -539,6 +558,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           state={state}
           selectedLayerIds={selectedLayerIds}
           selection={selection}
+          cutPath={cutPath}
           dirty={store.dirty}
           busy={actionBusy}
           onPreviewCandidate={handlePreviewCandidate}
@@ -547,6 +567,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           onActiveCandidateChange={handleActiveCandidateChange}
           onClearSelection={() => applySelection(null)}
           onRemoveLayerSelection={toggleLayerSelection}
+          onClearCutPath={clearCutPath}
         />
       }
       actionBar={
@@ -601,6 +622,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
             onContiguousChange={setContiguous}
             hasSelection={selection !== null}
             canSelect={activeLayer !== null}
+            canCutLine={cutPathBounds !== null}
             moving={selectionPreview !== null}
             onSelectAll={selectAll}
             onClear={() => applySelection(null)}
@@ -622,6 +644,12 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
               tool={tool}
               tolerance={tolerance}
               contiguous={contiguous}
+              cutPath={cutPath}
+              cutPathFrontMask={cutPathOverlayMask}
+              cutPathBounds={tool === 'line' ? cutPathBounds : null}
+              awaitingCutPathFront={cutPath !== null && cutPath.frontPoint === null}
+              onCutPathPoints={handleCutPathPoints}
+              onCutPathFrontPick={handleCutPathFrontPick}
               onMaskResult={mergeMask}
               onNudgeSelection={nudgeSelection}
               onCommitSelectionMove={commitSelectionMove}
@@ -652,6 +680,11 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
               {selection === null ? (
                 <span className={styles.selectionBadge} data-testid="psd-selection-state" data-active="false">
                   未建立选区
+                </span>
+              ) : null}
+              {cutPath !== null ? (
+                <span data-testid="psd-cut-path-status">
+                  切分线 {cutPath.frontPoint === null ? '待选前片' : '前片已选'}
                 </span>
               ) : null}
               {selection !== null ? (
@@ -692,6 +725,11 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 >
                   清除选区
                 </Button>
+                {cutPath !== null ? (
+                  <Button size="sm" variant="quiet" onClick={clearCutPath}>
+                    清除切分线
+                  </Button>
+                ) : null}
               </span>
             ) : null}
           </footer>

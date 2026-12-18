@@ -19,7 +19,7 @@
   `skill.read_reference`、`skill.read_instructions`。
 - 阶段工具：`document.read`、`selection.inspect`、`layer.locate`、`layer.preview`、
   `layer.crop`、`layer.reference`、`layer.intersect_mask`、`layer.split_by_color`、
-  `layer.split_by_occlusion`、`asset.generate`、
+  `layer.split_by_occlusion`、`layer.split_by_path`、`asset.generate`、
   `layers.import_psd`、`layers.decompose`、`sandbox.execute_script`、
   `sandbox.append_script`、`rig.read_state`、`rig.preview_proposals`、`image.inspect`、
   `image.observe`、`image.generate`、`live2d.board.generate`。
@@ -304,7 +304,7 @@ ModelBuild 冻结的 PSD 和图层状态，不重新读取当前文档或 active
 代码中：1 个 `live2d.layers.analyze` 子 run（`analyze.inspect`，一次输出 findings 与遮挡关系
 relation/frontRegion/missingPixels/evidence，schema `live2d-layer-analysis/2`）、1 个
 `live2d.layers.script` 子 run（使用宿主算子 `layer.reference` / `layer.split_by_occlusion`，
-`layer.split_by_color` 仅作逃生舱，配合声明式操作）、脚本产生非空操作后进入宿主确定性
+`layer.split_by_color` 仅作逃生舱，用户切分线模式使用 `layer.split_by_path`，配合声明式操作）、脚本产生非空操作后进入宿主确定性
 `validate` 阶段（operation/asset/evidence/run scope 校验），通过后才运行 2 个并行
 `live2d.layers.verify` 子 run（`verify.visual` / `verify.semantic`，任务携带同一份分析结论）；
 子 run 的最终输出受各自 schema 约束，父 pipeline 对最终 proposal 做 schema 校验。所有 chunk、

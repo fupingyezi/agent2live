@@ -148,8 +148,7 @@ export async function recoverInterruptedCalls(
     return spec !== null && spec !== undefined && (spec.sideEffect === 'none' || spec.sideEffect === 'read')
   })
   if (!resumable) return false
-  // 先全部校验参数再执行：任一可重放调用与持久化 inputHash 不一致时整体拒绝，
-  // 避免前半批已重放、后半批才发现记录不可信。
+  // 先全部校验参数再执行：任一可重放调用与持久化 inputHash 不一致时整体拒绝。
   for (const attempt of attempts) {
     if (
       attempt.prepared.ok &&
@@ -177,7 +176,8 @@ export async function recoverInterruptedCalls(
           callId: call.callId,
           signal: new AbortController().signal,
           clock: deps.clock,
-          budget: { remainingContextTokens }
+          budget: { remainingContextTokens },
+          snapshot: run.context
         })
         if (outcome.ok) {
           result = { ok: true, output: outcome.output }

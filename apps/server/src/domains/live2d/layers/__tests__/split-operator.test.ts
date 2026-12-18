@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import sharp from 'sharp'
 import {
+  cutPathFragmentModelRef,
+  cutPathHashOf,
   LAYER_OCCLUSION_SPLIT_DEFAULTS,
   live2dLayerDocumentStateSchema,
-  type LayerSplitByOcclusionInput
+  type LayerSplitByOcclusionInput,
+  type Live2DLayerCutPath
 } from '@agent2live/contracts'
 import {
   intersectLayerMask,
@@ -11,6 +14,7 @@ import {
   resolveSplitParams,
   splitLayerByColor,
   splitLayerByOcclusion,
+  splitLayerByPath,
   type LayerSplitOperatorDeps
 } from '../split-operator'
 
@@ -20,6 +24,7 @@ interface StoredAsset {
   width: number
   height: number
   sourceRef: string | null
+  modelRef?: string | null
 }
 
 function layerState(bbox: [number, number, number, number], locked = false) {
@@ -104,7 +109,8 @@ function operatorDeps(
           mediaType: input.mimeType,
           width: metadata.width ?? 0,
           height: metadata.height ?? 0,
-          sourceRef: input.sourceRef
+          sourceRef: input.sourceRef,
+          modelRef: input.modelRef
         })
         return {
           created: true,
@@ -128,7 +134,8 @@ async function fixture(
     mediaType: 'image/png',
     width,
     height,
-    sourceRef: null
+    sourceRef: null,
+    modelRef: null
   })
   return { deps: operatorDeps(layerState(bbox, options.locked), assets), assets }
 }
@@ -647,7 +654,8 @@ describe('layer.split_by_occlusion rejections', () => {
       mediaType: 'image/png',
       width: 2,
       height: 2,
-      sourceRef: null
+      sourceRef: null,
+      modelRef: null
     })
     await expect(
       splitLayerByOcclusion(deps, occlusionInput({ generatedAssetId: 'ast_small_generated' }), {
@@ -694,5 +702,168 @@ describe('layer.split_by_occlusion determinism', () => {
       featherRadius: LAYER_OCCLUSION_SPLIT_DEFAULTS.featherRadius,
       minRegionArea: LAYER_OCCLUSION_SPLIT_DEFAULTS.minRegionArea
     })
+  })
+})
+
+function horizontalPath(frontPoint: { x: number; y: number }): Live2DLayerCutPath {
+  return {
+    targetLayerId: 'l_layer',
+    points: [
+      { x: 0, y: 2 },
+      { x: 4, y: 2 }
+    ],
+    frontPoint
+  }
+}
+
+describe('layer.split_by_path', () => {
+  it('splits the target layer by the frozen cut path with slot a as front', async () => {
+    const { deps, assets } = await fixture([0, 0, 4, 4], opaque)
+    const cutPath = horizontalPath({ x: 2, y: 1 })
+    const result = await splitLayerByPath(
+      deps,
+      { documentId: 'doc_layers', layerId: 'l_layer', cutPath },
+      { runId: 'arun_path' }
+    )
+    expect(result).toMatchObject({
+      schemaVersion: 'live2d-layer-split/1',
+      documentId: 'doc_layers',
+      layerId: 'l_layer',
+      width: 4,
+      height: 4,
+      fragments: [
+        { slot: 'a', bbox: [0, 0, 4, 4] },
+        { slot: 'b', bbox: [0, 0, 4, 4] }
+      ]
+    })
+    const frontPixels = await sharp(assets.get(result.fragments[0]!.pixelAssetId)!.bytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer()
+    const backPixels = await sharp(assets.get(result.fragments[1]!.pixelAssetId)!.bytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer()
+    expect(frontPixels[3]).toBe(255)
+    expect(backPixels[3]).toBe(0)
+    const last = (4 * 4 - 1) * 4
+    expect(frontPixels[last + 3]).toBe(0)
+    expect(backPixels[last + 3]).toBe(255)
+    for (let index = 0; index < 16; index += 1) {
+      const offset = index * 4
+      expect(frontPixels[offset + 3]! + backPixels[offset + 3]!).toBeGreaterThanOrEqual(255)
+    }
+    const hash = cutPathHashOf(cutPath)
+    for (const [fragment, slot] of [
+      [result.fragments[0]!, 'a'],
+      [result.fragments[1]!, 'b']
+    ] as const) {
+      const expected = cutPathFragmentModelRef({ width: 4, height: 4, slot, cutPathHash: hash })
+      expect(assets.get(fragment.pixelAssetId)).toMatchObject({
+        sourceRef: 'live2d-layer-asset:arun_path',
+        modelRef: expected
+      })
+      expect(assets.get(fragment.previewAssetId)?.modelRef).toBe(expected)
+      expect(assets.get(fragment.maskAssetId)?.modelRef).toBe(expected)
+    }
+  })
+})
+
+describe('layer.split_by_path side selection', () => {
+  it('swaps pixel sides when the front point chooses the other side', async () => {
+    const top = await fixture([0, 0, 4, 4], opaque)
+    const bottom = await fixture([0, 0, 4, 4], opaque)
+    const topResult = await splitLayerByPath(
+      top.deps,
+      { documentId: 'doc_layers', layerId: 'l_layer', cutPath: horizontalPath({ x: 2, y: 1 }) },
+      { runId: 'arun_top' }
+    )
+    const bottomResult = await splitLayerByPath(
+      bottom.deps,
+      { documentId: 'doc_layers', layerId: 'l_layer', cutPath: horizontalPath({ x: 2, y: 3 }) },
+      { runId: 'arun_bottom' }
+    )
+    const topFront = await sharp(top.assets.get(topResult.fragments[0]!.pixelAssetId)!.bytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer()
+    const bottomFront = await sharp(bottom.assets.get(bottomResult.fragments[0]!.pixelAssetId)!.bytes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer()
+    // 4x4 像素：首行属于上方一侧，末行属于下方一侧。
+    expect(topFront[3]).toBe(255)
+    expect(topFront[(4 * 4 - 1) * 4 + 3]).toBe(0)
+    expect(bottomFront[3]).toBe(0)
+    expect(bottomFront[(4 * 4 - 1) * 4 + 3]).toBe(255)
+  })
+
+  it('is deterministic for identical inputs', async () => {
+    const one = await fixture([0, 0, 4, 4], opaque)
+    const two = await fixture([0, 0, 4, 4], opaque)
+    const cutPath = horizontalPath({ x: 2, y: 1 })
+    const first = await splitLayerByPath(
+      one.deps,
+      { documentId: 'doc_layers', layerId: 'l_layer', cutPath },
+      { runId: 'arun_det_path' }
+    )
+    const second = await splitLayerByPath(
+      two.deps,
+      { documentId: 'doc_layers', layerId: 'l_layer', cutPath },
+      { runId: 'arun_det_path' }
+    )
+    expect(
+      one.assets
+        .get(first.fragments[0]!.pixelAssetId)!
+        .bytes.equals(two.assets.get(second.fragments[0]!.pixelAssetId)!.bytes)
+    ).toBe(true)
+    expect(
+      one.assets
+        .get(first.fragments[1]!.pixelAssetId)!
+        .bytes.equals(two.assets.get(second.fragments[1]!.pixelAssetId)!.bytes)
+    ).toBe(true)
+  })
+})
+
+describe('layer.split_by_path rejections', () => {
+  it('rejects target mismatches, invalid paths and empty sides', async () => {
+    const { deps } = await fixture([0, 0, 4, 4], opaque)
+    await expect(
+      splitLayerByPath(
+        deps,
+        {
+          documentId: 'doc_layers',
+          layerId: 'l_layer',
+          cutPath: { ...horizontalPath({ x: 2, y: 1 }), targetLayerId: 'l_other' }
+        },
+        { runId: 'arun_mismatch' }
+      )
+    ).rejects.toMatchObject({ code: 'CUT_PATH_TARGET_MISMATCH' })
+    await expect(
+      splitLayerByPath(
+        deps,
+        {
+          documentId: 'doc_layers',
+          layerId: 'l_layer',
+          cutPath: {
+            targetLayerId: 'l_layer',
+            points: [
+              { x: -1, y: 2 },
+              { x: 4, y: 2 }
+            ],
+            frontPoint: { x: 2, y: 1 }
+          }
+        },
+        { runId: 'arun_invalid_path' }
+      )
+    ).rejects.toMatchObject({ code: 'CUT_PATH_INVALID' })
+    const topOnly = await fixture([0, 0, 4, 4], (x, y) => (y < 2 ? opaque() : null))
+    await expect(
+      splitLayerByPath(
+        topOnly.deps,
+        { documentId: 'doc_layers', layerId: 'l_layer', cutPath: horizontalPath({ x: 2, y: 3 }) },
+        { runId: 'arun_empty' }
+      )
+    ).rejects.toMatchObject({ code: 'NO_REGION' })
   })
 })

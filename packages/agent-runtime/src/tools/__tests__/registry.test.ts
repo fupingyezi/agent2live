@@ -27,7 +27,8 @@ function context() {
     callId: 'call_1',
     signal: new AbortController().signal,
     clock: { now: () => 1 },
-    budget: { remainingContextTokens: 16_000 }
+    budget: { remainingContextTokens: 16_000 },
+    snapshot: null
   }
 }
 
@@ -626,5 +627,45 @@ describe('ToolRegistry', () => {
       allowedTools: ['test.permissive_output']
     })
     expect(outcome).toMatchObject({ ok: false, code: 'TOOL_OUTPUT_INVALID' })
+  })
+})
+
+describe('ToolContext snapshot', () => {
+  it('passes the frozen run snapshot to the tool executor', async () => {
+    const seen: unknown[] = []
+    const snapshotTool = defineTool(
+      {
+        id: 'test.snapshot',
+        version: '1.0.0',
+        description: 'snapshot reader',
+        inputSchema: z.object({}).strict(),
+        outputSchema: z.object({ ok: z.boolean() }).strict(),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async (_input, toolContext) => {
+        seen.push(toolContext.snapshot)
+        return { ok: true }
+      }
+    )
+    const registry = createToolRegistry()
+    registry.register(snapshotTool)
+    const prepared = registry.prepare({
+      toolId: 'test.snapshot',
+      version: '1.0.0',
+      argumentsJson: '{}',
+      allowedTools: ['test.snapshot']
+    })
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    const outcome = await registry.executePrepared(prepared.call, {
+      ...context(),
+      snapshot: { marker: 'frozen' }
+    })
+    expect(outcome).toMatchObject({ ok: true, output: { ok: true } })
+    expect(seen).toEqual([{ marker: 'frozen' }])
   })
 })

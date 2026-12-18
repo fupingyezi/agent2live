@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { layerOperationsSchema } from './live2d-layer-operations'
+import { live2dLayerCutPathSchema } from './live2d-layer-cut-path'
 
 /** 一次图层助手运行只接受用户明确的意图、选区与目标层；row version 冻结用户看到的版本。 */
 export const startLive2DLayerAgentRunInputSchema = z
@@ -9,6 +10,8 @@ export const startLive2DLayerAgentRunInputSchema = z
     selectionMaskAssetId: z.string().min(1).max(64).nullable(),
     /** 旧版图层局部 mask 的所属图层；跨图层文档选区及整层运行均为空。 */
     selectionLayerId: z.string().min(1).max(64).nullable(),
+    /** 用户手画的权威切分线；缺省表示沿用既有遮挡/色差拆分路径。 */
+    cutPath: live2dLayerCutPathSchema.nullable().optional(),
     targetLayerIds: z.array(z.string().min(1).max(64)).min(1).max(256),
     expectedDocumentRowVersion: z.number().int().positive(),
     sessionId: z.string().min(1).max(64).optional(),
@@ -205,6 +208,16 @@ export const layerSplitByOcclusionInputSchema = z
   .strict()
 
 export type LayerSplitByOcclusionInput = z.infer<typeof layerSplitByOcclusionInputSchema>
+
+/** 路径拆分只接受目标层标识；权威切分线从本次运行冻结的输入读取，模型不能传入坐标。 */
+export const layerSplitByPathInputSchema = z
+  .object({
+    documentId: layerAgentEntityIdSchema,
+    layerId: layerAgentEntityIdSchema
+  })
+  .strict()
+
+export type LayerSplitByPathInput = z.infer<typeof layerSplitByPathInputSchema>
 
 export const layerSplitFragmentSchema = z
   .object({

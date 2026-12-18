@@ -903,7 +903,11 @@ pipeline 确定性最终化 → LayerProposal → 用户审批 → Live2DEditRun
 使用宿主算子 `layer.split_by_occlusion` 沿参照层 alpha 轮廓拆分前片（a）与后片（b），并用
 `layer.reference` 裁剪原画局部做对照；`layer.intersect_mask` 只作引导参考，
 `layer.split_by_color` 作为遮挡关系不可用时的逃生舱（每次运行最多一轮基于证据的修订）；不调用
-`sandbox.*` 工具。算子输出同画布片段、蒙版与运行归属 provenance。validate 阶段复用
+`sandbox.*` 工具。用户提供权威切分线（`cutPath`）时，`script` 只能调用
+`layer.split_by_path`（参数仅 `documentId`/`layerId`，边界从 run 冻结快照读取），宿主确定性
+校验要求前片替换原目标层、后片作为 `role: other` 新层紧邻位于下方，且片段 `modelRef` 与
+`cutPathHash` 匹配；verify 不再判定该层切缝几何。算子输出同画布片段、蒙版与运行归属
+provenance。validate 阶段复用
 `operation-validator` 的批次与证据校验，空操作/失败/校验不合法直接返回 `operations=[]` 的阻塞
 提案且不启动 verify；adapter 收尾继续执行 base hash、目标层范围与候选状态等防御性校验。
 

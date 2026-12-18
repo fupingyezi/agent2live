@@ -72,6 +72,7 @@ const PRODUCTION_TOOL_IDS = [
   'layer.intersect_mask',
   'layer.split_by_color',
   'layer.split_by_occlusion',
+  'layer.split_by_path',
   'asset.generate',
   'rig.preview_proposals',
   'rig.read_state'

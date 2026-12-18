@@ -14,6 +14,7 @@ import {
   LAYER_INTERSECT_MASK_TOOL_ID,
   LAYER_SPLIT_BY_COLOR_TOOL_ID,
   LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
+  LAYER_SPLIT_BY_PATH_TOOL_ID,
   createLayerAgentToolHandles,
   type LayerAgentToolDeps
 } from '../../../src/domains/live2d/layers/agent-tools'
@@ -220,6 +221,7 @@ describe('live2d layer agent tools', () => {
       LAYER_REFERENCE_TOOL_ID,
       LAYER_INTERSECT_MASK_TOOL_ID,
       LAYER_SPLIT_BY_COLOR_TOOL_ID,
+      LAYER_SPLIT_BY_PATH_TOOL_ID,
       LAYER_SPLIT_BY_OCCLUSION_TOOL_ID
     ])
     const specs = handles.map((handle) => toolSpecOfHandle(handle))
@@ -258,7 +260,7 @@ describe('live2d layer agent tools', () => {
       concurrency: 'safe',
       scope: { kinds: ['live2dDocument'], requiresBase: true }
     })
-    for (const index of [6, 7, 8, 9]) {
+    for (const index of [6, 7, 8, 9, 10]) {
       expect(specs[index]).toMatchObject({
         sideEffect: 'proposal',
         approval: 'never',
@@ -278,6 +280,7 @@ describe('live2d layer operator registration', () => {
     expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_INTERSECT_MASK_TOOL_ID)
     expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_SPLIT_BY_COLOR_TOOL_ID)
     expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_SPLIT_BY_OCCLUSION_TOOL_ID)
+    expect(live2dLayerScriptDefinition.allowedTools).toContain(LAYER_SPLIT_BY_PATH_TOOL_ID)
     expect(live2dLayerVerifyDefinition.allowedTools).toContain(LAYER_REFERENCE_TOOL_ID)
     expect(live2dLayerScriptDefinition.allowedTools).not.toContain('sandbox.execute_script')
     expect(live2dLayerScriptDefinition.allowedTools).not.toContain('sandbox.append_script')
@@ -296,6 +299,7 @@ describe('live2d layer operator registration', () => {
       expect(ctx.services.agent.sideEffectOf(LAYER_SPLIT_BY_COLOR_TOOL_ID)).toBe('proposal')
       expect(ctx.services.agent.sideEffectOf(LAYER_REFERENCE_TOOL_ID)).toBe('proposal')
       expect(ctx.services.agent.sideEffectOf(LAYER_SPLIT_BY_OCCLUSION_TOOL_ID)).toBe('proposal')
+      expect(ctx.services.agent.sideEffectOf(LAYER_SPLIT_BY_PATH_TOOL_ID)).toBe('proposal')
       const domain = createLive2DHostDomain({ documents: ctx.services.live2dDocuments })
       const ids = domain.definitions.map((definition) => definition.id)
       expect(ids).toEqual(expect.arrayContaining([LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_ANALYZE_ID]))

@@ -38,7 +38,8 @@ describe('createToolRegistry host hooks', () => {
       callId: 'call_1',
       signal: new AbortController().signal,
       clock: { now: () => 1 },
-      budget: { remainingContextTokens: 16_000 }
+      budget: { remainingContextTokens: 16_000 },
+      snapshot: null
     })
 
     expect(outcome).toMatchObject({ ok: true, output: { ok: true } })

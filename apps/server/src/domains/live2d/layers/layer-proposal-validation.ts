@@ -1,8 +1,10 @@
 import type Database from 'better-sqlite3'
 import {
   layerOperationsSchema,
+  live2dLayerCutPathSchema,
   live2dLayerDocumentStateSchema,
   type LayerOperation,
+  type Live2DLayerCutPath,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
 import { AgentRuntimeError } from '@agent2live/agent-runtime'
@@ -44,6 +46,7 @@ export interface LayerProposalValidatorDeps {
 interface SnapshotFacts {
   documentId: string
   targetLayerIds: string[]
+  cutPath: Live2DLayerCutPath | null
   state: Live2DLayerDocumentState
 }
 
@@ -70,7 +73,14 @@ function snapshotFactsOf(snapshot: unknown): SnapshotFacts | string {
   const rawState = layers === null ? null : layers.state
   const state = live2dLayerDocumentStateSchema.safeParse(rawState)
   if (!state.success) return 'snapshot layer document state is invalid'
-  return { documentId, targetLayerIds, state: state.data }
+  const rawCutPath = root.cutPath
+  let cutPath: Live2DLayerCutPath | null = null
+  if (rawCutPath !== undefined && rawCutPath !== null) {
+    const parsedCutPath = live2dLayerCutPathSchema.safeParse(rawCutPath)
+    if (!parsedCutPath.success) return 'snapshot cutPath is invalid'
+    cutPath = parsedCutPath.data
+  }
+  return { documentId, targetLayerIds, cutPath, state: state.data }
 }
 
 function evidenceIdsOf(value: unknown): string[] | null {
@@ -129,7 +139,8 @@ function validateParsedOperations(input: {
       operations,
       actor: 'ai',
       run: input.runScope,
-      lookupAsset: input.lookupAsset
+      lookupAsset: input.lookupAsset,
+      cutPath: input.facts.cutPath
     })
     return { ok: true }
   } catch (error) {

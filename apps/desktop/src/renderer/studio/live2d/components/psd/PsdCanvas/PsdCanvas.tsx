@@ -2,10 +2,16 @@ import React from 'react'
 import { useQueries } from '@tanstack/react-query'
 import { Button } from '@agent2live/ui-kit'
 import { getAssetContent, queryKeys } from '@studio/api'
-import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
+import type {
+  LayerCutPathPoint,
+  Live2DLayerDocumentItem,
+  Live2DLayerDocumentState
+} from '@agent2live/contracts'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
+  clampCutPathPoint,
   cssTokenColor,
+  decimateCutPathPoints,
   documentPointFromClient,
   documentPointToLayer,
   formatPixelCount,
@@ -15,14 +21,15 @@ import {
   maskRgba,
   paintDocumentLayers,
   selectionSummary,
-  type CanvasPoint
+  type CanvasPoint,
+  type PsdCutPathDraft
 } from '../../../views/PsdView/psd-view'
 import { lassoPathMask, type MaskPoint } from '../../../views/PsdView/selection/lasso'
 import { magicWandMask, type MagicWandImage } from '../../../views/PsdView/selection/magic-wand'
 import { rectangleMask } from '../../../views/PsdView/selection/rectangle'
 import styles from '../../../views/PsdView/PsdView.module.scss'
 
-export type SelectionTool = 'wand' | 'lasso' | 'polygon' | 'rect'
+export type SelectionTool = 'wand' | 'lasso' | 'polygon' | 'rect' | 'line'
 
 /** 离屏合成缓存的像素上限：超过 4096² 时直接逐层绘制，避免同时持有两份大画布。 */
 const COMPOSITE_CACHE_MAX_PIXELS = 16_777_216
@@ -40,6 +47,16 @@ export interface PsdCanvasProps {
   readOnly?: boolean
   ariaLabel?: string
   testId?: string
+  /** 当前用户切分线草稿；绘制在画布上作为持久参考线。 */
+  cutPath?: PsdCutPathDraft | null
+  /** 前片侧区域的像素 mask；由视图按冻结切分线几何计算。 */
+  cutPathFrontMask?: { layerId: string; width: number; height: number; mask: Uint8Array } | null
+  /** 切分线绘制时的夹紧范围：目标图层 bbox（文档坐标）。 */
+  cutPathBounds?: readonly [number, number, number, number] | null
+  /** 等待用户点击画布选择前片一侧时，点击只用于选侧，不产生选区。 */
+  awaitingCutPathFront?: boolean
+  onCutPathPoints?(points: LayerCutPathPoint[]): void
+  onCutPathFrontPick?(point: LayerCutPathPoint): void
   onMaskResult(selection: PsdSelection): void
   onNudgeSelection(deltaX: number, deltaY: number): void
   onCommitSelectionMove(): void
@@ -208,6 +225,56 @@ function mergeLayerMaskIntoDocument(
   return selected
 }
 
+function drawCutPathOverlay(
+  context: CanvasRenderingContext2D,
+  cutPath: PsdCutPathDraft,
+  element: HTMLElement
+): void {
+  if (cutPath.points.length === 0) return
+  context.save()
+  context.strokeStyle = cssTokenColor(element, '--a2l-color-focus')
+  context.lineWidth = 2
+  context.beginPath()
+  for (const [index, point] of cutPath.points.entries()) {
+    if (index === 0) context.moveTo(point.x, point.y)
+    else context.lineTo(point.x, point.y)
+  }
+  context.stroke()
+  context.restore()
+}
+
+function drawCutPathFrontOverlay(
+  context: CanvasRenderingContext2D,
+  state: Live2DLayerDocumentState,
+  overlay: { layerId: string; width: number; height: number; mask: Uint8Array },
+  element: HTMLElement
+): void {
+  const item = state.items.find((candidate) => candidate.id === overlay.layerId)
+  if (item === undefined) return
+  const maskCanvas = document.createElement('canvas')
+  maskCanvas.width = overlay.width
+  maskCanvas.height = overlay.height
+  const maskContext = maskCanvas.getContext('2d')
+  if (maskContext === null) return
+  const image = maskContext.createImageData(overlay.width, overlay.height)
+  for (let index = 0; index < overlay.mask.length; index += 1) {
+    if ((overlay.mask[index] ?? 0) === 0) continue
+    const offset = index * 4
+    image.data[offset] = 255
+    image.data[offset + 1] = 255
+    image.data[offset + 2] = 255
+    image.data[offset + 3] = 255
+  }
+  maskContext.putImageData(image, 0, 0)
+  maskContext.globalCompositeOperation = 'source-in'
+  maskContext.fillStyle = cssTokenColor(element, '--a2l-color-accent')
+  maskContext.fillRect(0, 0, overlay.width, overlay.height)
+  context.save()
+  context.globalAlpha = 0.28
+  context.drawImage(maskCanvas, item.bbox[0], item.bbox[1], overlay.width, overlay.height)
+  context.restore()
+}
+
 function drawSelectedLayerBounds(
   context: CanvasRenderingContext2D,
   state: Live2DLayerDocumentState,
@@ -262,6 +329,204 @@ function drawPendingRect(
   context.stroke()
 }
 
+interface CutPathGestureOptions {
+  cutPathBounds: readonly [number, number, number, number] | null
+  awaitingCutPathFront: boolean
+  onCutPathPoints?: ((points: LayerCutPathPoint[]) => void) | undefined
+  onCutPathFrontPick?: ((point: LayerCutPathPoint) => void) | undefined
+}
+
+function useCutPathGesture(options: CutPathGestureOptions): {
+  points: LayerCutPathPoint[]
+  clear(): void
+  pickFront(point: CanvasPoint): boolean
+  start(point: CanvasPoint): boolean
+  extend(point: CanvasPoint): void
+  finish(): void
+} {
+  const [points, setPoints] = React.useState<LayerCutPathPoint[]>([])
+  const pointsRef = React.useRef<LayerCutPathPoint[]>([])
+
+  const clear = (): void => {
+    pointsRef.current = []
+    setPoints([])
+  }
+
+  const pickFront = (point: CanvasPoint): boolean => {
+    if (!options.awaitingCutPathFront || options.onCutPathFrontPick === undefined) return false
+    options.onCutPathFrontPick(point)
+    return true
+  }
+
+  const start = (point: CanvasPoint): boolean => {
+    if (options.cutPathBounds === null) return false
+    const clamped = clampCutPathPoint(point, options.cutPathBounds)
+    pointsRef.current = [clamped]
+    setPoints([clamped])
+    return true
+  }
+
+  const extend = (point: CanvasPoint): void => {
+    if (options.cutPathBounds === null) return
+    const clamped = clampCutPathPoint(point, options.cutPathBounds)
+    const previous = pointsRef.current[pointsRef.current.length - 1]
+    if (previous !== undefined && previous.x === clamped.x && previous.y === clamped.y) return
+    const next = [...pointsRef.current, clamped]
+    pointsRef.current = next
+    setPoints(next)
+  }
+
+  const finish = (): void => {
+    const drawn = pointsRef.current
+    pointsRef.current = []
+    setPoints([])
+    if (drawn.length >= 2) options.onCutPathPoints?.(decimateCutPathPoints(drawn))
+  }
+
+  return { points, clear, pickFront, start, extend, finish }
+}
+
+interface WandMaskInput {
+  state: Live2DLayerDocumentState
+  images: Map<string, HTMLImageElement>
+  activeItem: Live2DLayerDocumentItem | null
+  selectedLayerIds: readonly string[]
+  tolerance: number
+  contiguous: boolean
+  point: CanvasPoint
+}
+
+function wandMaskForPoint(input: WandMaskInput): Uint8Array | null {
+  if (input.activeItem === null) return null
+  const selected = new Set(input.selectedLayerIds)
+  const targets =
+    selected.size === 0 ? [input.activeItem] : input.state.items.filter((item) => selected.has(item.id))
+  const documentMask = new Uint8Array(input.state.width * input.state.height)
+  let selectedPixels = false
+  for (const item of targets) {
+    if (
+      input.point.x < item.bbox[0] ||
+      input.point.x >= item.bbox[2] ||
+      input.point.y < item.bbox[1] ||
+      input.point.y >= item.bbox[3]
+    ) {
+      continue
+    }
+    const assetId = item.pixelAssetId ?? item.previewAssetId
+    const image = input.images.get(assetId)
+    if (image === undefined) continue
+    const pixels = activeLayerImageData(input.state, item, image)
+    if (pixels === null) continue
+    const origin = layerSelectionOrigin(item)
+    const local = documentPointToLayer(input.point, item)
+    const mask = magicWandMask(pixels, local, {
+      tolerance: input.tolerance,
+      contiguous: input.contiguous
+    })
+    if (
+      mergeLayerMaskIntoDocument(
+        documentMask,
+        mask,
+        origin.width,
+        origin.height,
+        { left: origin.left, top: origin.top },
+        input.state.width,
+        input.state.height
+      )
+    ) {
+      selectedPixels = true
+    }
+  }
+  return selectedPixels ? documentMask : null
+}
+
+interface CanvasFrameInput {
+  state: Live2DLayerDocumentState
+  images: Map<string, HTMLImageElement>
+  overlaySelection: PsdSelection | null
+  selectedLayerIds: readonly string[]
+  tool: SelectionTool
+  polygonPoints: readonly MaskPoint[]
+  lassoPoints: readonly MaskPoint[]
+  cutLinePoints: readonly LayerCutPathPoint[]
+  cutPath: PsdCutPathDraft | null
+  cutPathFrontMask: { layerId: string; width: number; height: number; mask: Uint8Array } | null
+  rectPoints: { start: CanvasPoint; end: CanvasPoint } | null
+}
+
+function paintCanvasFrame(
+  canvas: HTMLCanvasElement,
+  composite: HTMLCanvasElement | null,
+  input: CanvasFrameInput
+): void {
+  const context = canvas.getContext('2d')
+  if (context === null) return
+  context.clearRect(0, 0, input.state.width, input.state.height)
+  if (composite === null) {
+    paintDocumentLayers(context, input.state, (assetId) => input.images.get(assetId))
+  } else {
+    context.imageSmoothingQuality = 'high'
+    context.drawImage(composite, 0, 0)
+  }
+  if (input.overlaySelection !== null) {
+    drawSelectionOverlay(context, input.state, input.overlaySelection, canvas)
+  }
+  if (input.cutPathFrontMask !== null) {
+    drawCutPathFrontOverlay(context, input.state, input.cutPathFrontMask, canvas)
+  }
+  if (input.cutPath !== null) drawCutPathOverlay(context, input.cutPath, canvas)
+  drawSelectedLayerBounds(context, input.state, input.selectedLayerIds, canvas)
+  drawPendingPath(context, input.tool === 'polygon' ? input.polygonPoints : input.lassoPoints, canvas)
+  drawPendingPath(context, input.cutLinePoints, canvas)
+  drawPendingRect(context, input.rectPoints, canvas)
+}
+
+interface CanvasKeyInput {
+  readOnly: boolean
+  tool: SelectionTool
+  polygonPoints: readonly MaskPoint[]
+  onNudgeSelection(deltaX: number, deltaY: number): void
+  onCommitSelectionMove(): void
+  onCancel(): void
+  closePolygon(): void
+  clearGesture(): void
+}
+
+function handleCanvasKeyDown(event: React.KeyboardEvent<HTMLCanvasElement>, input: CanvasKeyInput): void {
+  if (input.readOnly) return
+  const step = event.shiftKey ? 10 : 1
+  switch (event.key) {
+    case 'ArrowLeft':
+      event.preventDefault()
+      input.onNudgeSelection(-step, 0)
+      return
+    case 'ArrowRight':
+      event.preventDefault()
+      input.onNudgeSelection(step, 0)
+      return
+    case 'ArrowUp':
+      event.preventDefault()
+      input.onNudgeSelection(0, -step)
+      return
+    case 'ArrowDown':
+      event.preventDefault()
+      input.onNudgeSelection(0, step)
+      return
+    case 'Enter':
+      event.preventDefault()
+      if (input.tool === 'polygon' && input.polygonPoints.length >= 3) input.closePolygon()
+      else input.onCommitSelectionMove()
+      return
+    case 'Escape':
+      event.preventDefault()
+      input.clearGesture()
+      input.onCancel()
+      return
+    default:
+      return
+  }
+}
+
 export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   state,
   activeLayerId,
@@ -274,6 +539,12 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   readOnly = false,
   ariaLabel,
   testId,
+  cutPath = null,
+  cutPathFrontMask = null,
+  cutPathBounds = null,
+  awaitingCutPathFront = false,
+  onCutPathPoints,
+  onCutPathFrontPick,
   onMaskResult,
   onNudgeSelection,
   onCommitSelectionMove,
@@ -289,10 +560,18 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   const [rectPoints, setRectPoints] = React.useState<{ start: CanvasPoint; end: CanvasPoint } | null>(null)
   const images = useLayerImages(state)
   const activeItem = state.items.find((item) => item.id === activeLayerId) ?? null
+  const cutGesture = useCutPathGesture({
+    cutPathBounds,
+    awaitingCutPathFront,
+    onCutPathPoints,
+    onCutPathFrontPick
+  })
+  const cutLinePoints = cutGesture.points
 
   const clearGesture = (): void => {
     drawingRef.current = false
     lassoRef.current = []
+    cutGesture.clear()
     rectRef.current = null
     setLassoPoints([])
     setPolygonPoints([])
@@ -324,44 +603,17 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   }
 
   const applyWand = (point: CanvasPoint): void => {
-    if (activeItem === null) return
-    const selected = new Set(selectedLayerIds)
-    const targets = selected.size === 0 ? [activeItem] : state.items.filter((item) => selected.has(item.id))
-    const documentMask = new Uint8Array(state.width * state.height)
-    let selectedPixels = false
-    for (const item of targets) {
-      if (
-        point.x < item.bbox[0] ||
-        point.x >= item.bbox[2] ||
-        point.y < item.bbox[1] ||
-        point.y >= item.bbox[3]
-      ) {
-        continue
-      }
-      const assetId = item.pixelAssetId ?? item.previewAssetId
-      const image = images.get(assetId)
-      if (image === undefined) continue
-      const pixels = activeLayerImageData(state, item, image)
-      if (pixels === null) continue
-      const origin = layerSelectionOrigin(item)
-      const local = documentPointToLayer(point, item)
-      const mask = magicWandMask(pixels, local, { tolerance, contiguous })
-      if (
-        mergeLayerMaskIntoDocument(
-          documentMask,
-          mask,
-          origin.width,
-          origin.height,
-          { left: origin.left, top: origin.top },
-          state.width,
-          state.height
-        )
-      ) {
-        selectedPixels = true
-      }
-    }
-    if (!selectedPixels) return
-    onMaskResult({ layerId: null, width: state.width, height: state.height, mask: documentMask })
+    const mask = wandMaskForPoint({
+      state,
+      images,
+      activeItem,
+      selectedLayerIds,
+      tolerance,
+      contiguous,
+      point
+    })
+    if (mask === null) return
+    onMaskResult({ layerId: null, width: state.width, height: state.height, mask })
   }
 
   const closePolygon = (): void => {
@@ -386,10 +638,20 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>): void => {
     if (readOnly) return
     event.currentTarget.focus()
-    if (event.button !== 0 || tool === 'polygon') return
-    if (tool === 'wand' && activeItem === null) return
+    if (event.button !== 0) return
     const point = pointFromEvent(event)
     if (point === null) return
+    if (cutGesture.pickFront(point)) return
+    if (tool === 'polygon') return
+    if (tool === 'line') {
+      if (!cutGesture.start(point)) return
+      drawingRef.current = true
+      if (typeof event.currentTarget.setPointerCapture === 'function') {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }
+      return
+    }
+    if (tool === 'wand' && activeItem === null) return
     if (tool === 'wand') {
       applyWand(point)
       return
@@ -412,6 +674,10 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     if (readOnly || !drawingRef.current) return
     const point = pointFromEvent(event)
     if (point === null) return
+    if (tool === 'line') {
+      cutGesture.extend(point)
+      return
+    }
     if (tool === 'rect') {
       const current = rectRef.current
       if (current === null) return
@@ -430,6 +696,10 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   const handlePointerUp = (): void => {
     if (readOnly || !drawingRef.current) return
     drawingRef.current = false
+    if (tool === 'line') {
+      cutGesture.finish()
+      return
+    }
     if (tool === 'rect') {
       const rect = rectRef.current
       rectRef.current = null
@@ -465,38 +735,16 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLCanvasElement>): void => {
-    if (readOnly) return
-    const step = event.shiftKey ? 10 : 1
-    switch (event.key) {
-      case 'ArrowLeft':
-        event.preventDefault()
-        onNudgeSelection(-step, 0)
-        return
-      case 'ArrowRight':
-        event.preventDefault()
-        onNudgeSelection(step, 0)
-        return
-      case 'ArrowUp':
-        event.preventDefault()
-        onNudgeSelection(0, -step)
-        return
-      case 'ArrowDown':
-        event.preventDefault()
-        onNudgeSelection(0, step)
-        return
-      case 'Enter':
-        event.preventDefault()
-        if (tool === 'polygon' && polygonPoints.length >= 3) closePolygon()
-        else onCommitSelectionMove()
-        return
-      case 'Escape':
-        event.preventDefault()
-        clearGesture()
-        onCancel()
-        return
-      default:
-        return
-    }
+    handleCanvasKeyDown(event, {
+      readOnly,
+      tool,
+      polygonPoints,
+      onNudgeSelection,
+      onCommitSelectionMove,
+      onCancel,
+      closePolygon,
+      clearGesture
+    })
   }
 
   const overlaySelection = readOnly ? null : (selectionPreview ?? selection)
@@ -526,22 +774,19 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   React.useEffect(() => {
     const canvas = canvasRef.current
     if (canvas === null) return
-    const context = canvas.getContext('2d')
-    if (context === null) return
-    context.clearRect(0, 0, state.width, state.height)
-    const composite = cacheComposite ? compositeRef.current : null
-    if (composite === null) {
-      paintDocumentLayers(context, state, (assetId) => images.get(assetId))
-    } else {
-      context.imageSmoothingQuality = 'high'
-      context.drawImage(composite, 0, 0)
-    }
-    if (overlaySelection !== null) {
-      drawSelectionOverlay(context, state, overlaySelection, canvas)
-    }
-    drawSelectedLayerBounds(context, state, selectedLayerIds, canvas)
-    drawPendingPath(context, tool === 'polygon' ? polygonPoints : lassoPoints, canvas)
-    drawPendingRect(context, rectPoints, canvas)
+    paintCanvasFrame(canvas, cacheComposite ? compositeRef.current : null, {
+      state,
+      images,
+      overlaySelection,
+      selectedLayerIds,
+      tool,
+      polygonPoints,
+      lassoPoints,
+      cutLinePoints,
+      cutPath,
+      cutPathFrontMask,
+      rectPoints
+    })
   }, [
     state,
     images,
@@ -550,6 +795,9 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     tool,
     polygonPoints,
     lassoPoints,
+    cutLinePoints,
+    cutPath,
+    cutPathFrontMask,
     rectPoints,
     cacheComposite
   ])
@@ -572,6 +820,11 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
         onDoubleClick={readOnly ? undefined : handleDoubleClick}
         onKeyDown={readOnly ? undefined : handleKeyDown}
       />
+      {!readOnly && awaitingCutPathFront ? (
+        <div className={styles.selectionChip} data-testid="psd-cut-path-hint">
+          点击前片一侧
+        </div>
+      ) : null}
       {!readOnly && overlaySelection !== null && selectionPixels > 0 ? (
         <div className={styles.selectionChip} data-testid="psd-selection-chip">
           选区 {formatPixelCount(selectionPixels)} px

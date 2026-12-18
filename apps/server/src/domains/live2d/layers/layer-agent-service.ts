@@ -2,7 +2,10 @@ import type Database from 'better-sqlite3'
 import {
   LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
   live2dLayerDocumentStateSchema,
+  prepareCutPath,
   type Live2DEditRunDto,
+  type Live2DLayerCutPath,
+  type Live2DLayerDocumentState,
   type StartLive2DLayerAgentRunInput
 } from '@agent2live/contracts'
 import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
@@ -35,6 +38,76 @@ function failureCode(error: unknown): string {
     if (typeof code === 'string' && code.length > 0) return code.slice(0, 64)
   }
   return error instanceof Error ? error.name : 'UNKNOWN'
+}
+
+function resolveStartCutPath(
+  state: Live2DLayerDocumentState,
+  targetLayerIds: readonly string[],
+  input: StartLive2DLayerAgentRunInput
+): Live2DLayerCutPath | null {
+  const cutPathInput = input.cutPath ?? null
+  if (cutPathInput === null) return null
+  const targetLayer = state.items.find((item) => item.id === cutPathInput.targetLayerId)
+  if (targetLayer === undefined) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: `cutPath target layer is not in the document: ${cutPathInput.targetLayerId}`.slice(0, 200)
+    })
+  }
+  if (targetLayer.locked) {
+    throw new AppError('REQUEST_INVALID', { reason: 'cutPath target layer is locked' })
+  }
+  if (!targetLayerIds.includes(targetLayer.id)) {
+    throw new AppError('REQUEST_INVALID', { reason: 'cutPath target layer must be in targetLayerIds' })
+  }
+  const prepared = prepareCutPath(cutPathInput, targetLayer.bbox)
+  if (!prepared.ok) {
+    throw new AppError('REQUEST_INVALID', { reason: `cutPath: ${prepared.detail}`.slice(0, 200) })
+  }
+  return {
+    targetLayerId: cutPathInput.targetLayerId,
+    points: prepared.value.points.map((point) => ({ x: point.x, y: point.y })),
+    frontPoint: cutPathInput.frontPoint
+  }
+}
+
+function validateStartSelectionMask(
+  assets: LayerAgentServiceDeps['assets'],
+  state: Live2DLayerDocumentState,
+  input: StartLive2DLayerAgentRunInput
+): void {
+  if (input.selectionMaskAssetId === null && input.selectionLayerId !== null) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: 'selectionLayerId cannot be present without a selection mask'
+    })
+  }
+  if (input.selectionMaskAssetId === null) return
+  const mask = assets.getAsset(input.selectionMaskAssetId)
+  if (!mask.mediaType.startsWith('image/')) {
+    throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
+  }
+  // 有 selectionLayerId 时兼容旧版图层局部 mask；为空时 mask 直接使用文档坐标。
+  const selectionLayer =
+    input.selectionLayerId === null
+      ? null
+      : (state.items.find((item) => item.id === input.selectionLayerId) ?? null)
+  if (input.selectionLayerId !== null && selectionLayer === null) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: `selection layer is not in the document: ${input.selectionLayerId}`.slice(0, 200)
+    })
+  }
+  const selectionWidth =
+    selectionLayer === null ? state.width : selectionLayer.bbox[2] - selectionLayer.bbox[0]
+  const selectionHeight =
+    selectionLayer === null ? state.height : selectionLayer.bbox[3] - selectionLayer.bbox[1]
+  if (
+    mask.width !== null &&
+    mask.height !== null &&
+    (mask.width !== selectionWidth || mask.height !== selectionHeight)
+  ) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: `selection mask ${mask.width}x${mask.height} does not match the selection layer size ${selectionWidth}x${selectionHeight}`
+    })
+  }
 }
 
 export interface LayerAgentServiceDeps {
@@ -94,40 +167,8 @@ export class LayerAgentService {
         reason: `target layers are not in the document: ${foreign.join(', ')}`.slice(0, 200)
       })
     }
-    if (input.selectionMaskAssetId === null && input.selectionLayerId !== null) {
-      throw new AppError('REQUEST_INVALID', {
-        reason: 'selectionLayerId cannot be present without a selection mask'
-      })
-    }
-    if (input.selectionMaskAssetId !== null) {
-      const mask = this.deps.assets.getAsset(input.selectionMaskAssetId)
-      if (!mask.mediaType.startsWith('image/')) {
-        throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
-      }
-      // 有 selectionLayerId 时兼容旧版图层局部 mask；为空时 mask 直接使用文档坐标。
-      const selectionLayer =
-        input.selectionLayerId === null
-          ? null
-          : (state.data.items.find((item) => item.id === input.selectionLayerId) ?? null)
-      if (input.selectionLayerId !== null && selectionLayer === null) {
-        throw new AppError('REQUEST_INVALID', {
-          reason: `selection layer is not in the document: ${input.selectionLayerId}`.slice(0, 200)
-        })
-      }
-      const selectionWidth =
-        selectionLayer === null ? state.data.width : selectionLayer.bbox[2] - selectionLayer.bbox[0]
-      const selectionHeight =
-        selectionLayer === null ? state.data.height : selectionLayer.bbox[3] - selectionLayer.bbox[1]
-      if (
-        mask.width !== null &&
-        mask.height !== null &&
-        (mask.width !== selectionWidth || mask.height !== selectionHeight)
-      ) {
-        throw new AppError('REQUEST_INVALID', {
-          reason: `selection mask ${mask.width}x${mask.height} does not match the selection layer size ${selectionWidth}x${selectionHeight}`
-        })
-      }
-    }
+    const cutPath = resolveStartCutPath(state.data, targetLayerIds, input)
+    validateStartSelectionMask(this.deps.assets, state.data, input)
     const selection =
       input.model === undefined
         ? resolveChatSelection(this.deps.connections)
@@ -142,6 +183,7 @@ export class LayerAgentService {
       documentId: document.id,
       documentKind: 'layers',
       intent,
+      cutPath,
       selectionMaskAssetId: input.selectionMaskAssetId,
       selectionLayerId: input.selectionLayerId,
       // 原画锚点只在运行创建时解析一次：中途被替换也不会改变对齐基准。

@@ -2,10 +2,13 @@ import type Database from 'better-sqlite3'
 import { z } from 'zod'
 import {
   LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
+  cutPathHashOf,
   hashCanonical,
   live2dLayerAgentProposalSchema,
+  live2dLayerCutPathSchema,
   live2dLayerDocumentStateSchema,
-  type Live2DLayerAgentProposal
+  type Live2DLayerAgentProposal,
+  type Live2DLayerCutPath
 } from '@agent2live/contracts'
 import type { AgentRunRecord } from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
@@ -44,6 +47,7 @@ interface LayerAgentRunContext {
   projectVersionId: string
   documentId: string
   intent: string
+  cutPath: Live2DLayerCutPath | null
   selectionMaskAssetId: string | null
   /** 旧运行没有记录选区图层时仍可收尾，只是不出定位叠加图。 */
   selectionLayerId: string | null
@@ -138,7 +142,8 @@ export class LayerAgentAdapter {
         operations: proposal.operations,
         actor: 'ai',
         run: runScope,
-        lookupAsset: this.lookupAsset
+        lookupAsset: this.lookupAsset,
+        cutPath: expected.cutPath
       })
     } catch (error) {
       if (error instanceof AppError && error.code === 'REQUEST_INVALID') {
@@ -173,15 +178,7 @@ export class LayerAgentAdapter {
         operationSource: 'ai',
         proposalSchema: LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
         proposalHash,
-        context: {
-          projectVersionId: expected.projectVersionId,
-          selectionMaskAssetId: expected.selectionMaskAssetId,
-          ...(expected.selectionLayerId === null ? {} : { selectionLayerId: expected.selectionLayerId }),
-          targetLayerIds: expected.targetLayerIds,
-          baseRowVersion: document.rowVersion,
-          baseContentHash: expected.baseContentHash,
-          ...(degradedBy.length === 0 ? {} : { degradedBy })
-        },
+        context: this.candidateContext(expected, document.rowVersion, degradedBy),
         candidateState: candidateState as unknown as Record<string, unknown>,
         beforeAssetIds: [preview.beforeAssetId],
         afterAssetIds: [preview.afterAssetId],
@@ -202,6 +199,28 @@ export class LayerAgentAdapter {
       throw error
     }
     return 'recorded'
+  }
+
+  private candidateContext(
+    expected: LayerAgentRunContext,
+    baseRowVersion: number,
+    degradedBy: readonly string[]
+  ): Record<string, unknown> {
+    return {
+      projectVersionId: expected.projectVersionId,
+      selectionMaskAssetId: expected.selectionMaskAssetId,
+      ...(expected.selectionLayerId === null ? {} : { selectionLayerId: expected.selectionLayerId }),
+      targetLayerIds: expected.targetLayerIds,
+      ...(expected.cutPath === null
+        ? {}
+        : {
+            cutPathTargetLayerId: expected.cutPath.targetLayerId,
+            cutPathHash: cutPathHashOf(expected.cutPath)
+          }),
+      baseRowVersion,
+      baseContentHash: expected.baseContentHash,
+      ...(degradedBy.length === 0 ? {} : { degradedBy })
+    }
   }
 
   /** 收尾跳过写审计，避免 completed 运行无候选无法排查。 */
@@ -257,6 +276,12 @@ export class LayerAgentAdapter {
     const intent = stringOf(context.intent)
     const selectionMaskAssetId = stringOf(context.selectionMaskAssetId)
     const selectionLayerId = stringOf(context.selectionLayerId)
+    let cutPath: Live2DLayerCutPath | null = null
+    if (context.cutPath !== undefined && context.cutPath !== null) {
+      const parsedCutPath = live2dLayerCutPathSchema.safeParse(context.cutPath)
+      if (!parsedCutPath.success) return null
+      cutPath = parsedCutPath.data
+    }
     const targetLayerIds = stringsOf(context.targetLayerIds)
     const baseContentHash = stringOf(run.baseHashes.live2dDocument)
     if (
@@ -273,6 +298,7 @@ export class LayerAgentAdapter {
       projectVersionId,
       documentId,
       intent,
+      cutPath,
       selectionMaskAssetId,
       selectionLayerId,
       targetLayerIds,

@@ -30,6 +30,7 @@ preview_ready -> accepted | rejected
 - 基线 Live2DLayerDocument ID、row version 和 content hash；
 - 用户意图、当前目标层 ID 与所有相交层 ID；
 - 选区 mask 资产 ID、bbox、像素数与选择来源（选区始终由用户提供，作为分界引导锚点）；
+- 用户切分线（目标层、文档坐标点列与前片一侧；路径模式下它是该目标层的权威边界）；
 - 锁定图层 ID 与最近一次接受/拒绝的修正；
 - skill 版本与算子默认参数表版本。
 
@@ -50,6 +51,9 @@ preview_ready -> accepted | rejected
   及各自 mask、预览资产；`generatedAssetId` 用于补全被遮挡侧缺失像素。
 - `layer.split_by_color` 是颜色/亮度逃生舱，输出两个同画布片段及各自 mask、预览资产；来源
   绑定本次运行。
+- `layer.split_by_path` 只读取本次运行冻结的用户切分线（参数只有 `documentId` 与目标
+  `layerId`），沿切分线把目标层拆出前片（a）与后片（b）；片段 provenance 的 `modelRef` 带
+  `live2d-layer-cut-path@<w>x<h>:<a|b>:<cutPathHash>`，宿主按此核对最终操作确实消费路径产物。
 - 操作作者只组合声明式 LayerOperation，不拥有资产写入或脚本执行通道。
 - 预览工具返回前后合成图与变更图层的独立预览；完整拆分的前后合成可能一致，独立预览
   用于核对片段覆盖与接缝。验证工具通过候选 `operations` 读取文档、裁剪与定位尚未落库的
@@ -62,7 +66,10 @@ preview_ready -> accepted | rejected
 - 分析结论未给出遮挡关系、结论为 `missingPixels=absent` 或置信度不足时，不调用
   `layer.split_by_occlusion`；允许改用一次 `layer.intersect_mask` + `layer.split_by_color`，
   或在无可拆依据时返回 `operations: []` 与阻塞摘要。
-- 算子失败（`NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` /
+- 路径模式：只允许 `layer.split_by_path` 拆分目标层，不得改走颜色/遮挡算子；切分线缺失、目标
+  不匹配或几何非法时返回 `operations: []` 并说明错误码。
+- 算子失败（`CUT_PATH_REQUIRED` / `CUT_PATH_TARGET_MISMATCH` / `CUT_PATH_INVALID` /
+  `NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` /
   `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE`）时停止并报告原因，同一次运行
   最多一次依据证据的修订，不用其它信号硬拆。
 - 需要生成新像素时调用图像生成工具；生成资产必须标记 `live2d-layer-asset:<runId>` 来源，
@@ -79,6 +86,9 @@ preview_ready -> accepted | rejected
   基底文档；跨版本资产和普通上传不能冒充运行产物。
 - `layer.split_by_occlusion` 的 `generatedAssetId` 必须等于目标图层 bbox 尺寸且由本次运行生成。
 - 选区 mask 只能来自用户上传；AI 生成或沙箱输出不能作为选区。
+- 路径模式下宿主强制：目标层必须由带冻结 `cutPathHash` 标记的前片资产替换像素，后片资产以
+  `role: other` 新层加入，且原目标层（前片）紧邻位于后片层之上；其它来源的片段或上传资产都会
+  被拒绝。
 - 候选证据中的预览资产必须由本次预览工具为同一文档登记，或由本次运行算子/生成工具登记。
 
 ## 用户确认

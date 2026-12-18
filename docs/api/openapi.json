@@ -23529,7 +23529,7 @@
           "Live2D"
         ],
         "summary": "启动图层助手运行",
-        "description": "校验图层文档 rowVersion、选区与目标层后只创建共享 Agent 编排运行并立即返回 202；候选在收尾阶段校验操作与预览后写入编辑运行，接受前不改写图层文档。",
+        "description": "校验图层文档 rowVersion、选区、用户切分线与目标层后只创建共享 Agent 编排运行并立即返回 202；候选在收尾阶段校验操作与预览后写入编辑运行，接受前不改写图层文档。",
         "parameters": [
           {
             "name": "id",
@@ -23566,6 +23566,60 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64,
+                    "nullable": true
+                  },
+                  "cutPath": {
+                    "type": "object",
+                    "properties": {
+                      "targetLayerId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "x": {
+                              "type": "number"
+                            },
+                            "y": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "x",
+                            "y"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "minItems": 2,
+                        "maxItems": 256
+                      },
+                      "frontPoint": {
+                        "type": "object",
+                        "properties": {
+                          "x": {
+                            "type": "number"
+                          },
+                          "y": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "x",
+                          "y"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "targetLayerId",
+                      "points",
+                      "frontPoint"
+                    ],
+                    "additionalProperties": false,
                     "nullable": true
                   },
                   "targetLayerIds": {

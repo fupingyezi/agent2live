@@ -12,11 +12,13 @@ import {
   live2dDecomposeProviderConfigSchema,
   live2dDecomposeRunProviderModeSchema,
   live2dLayerAgentProposalSchema,
+  live2dLayerCutPathSchema,
   live2dLayerDecompositionSchema,
   live2dLayerDocumentStateSchema,
   type LayerOperation,
   type Live2DDecomposeParameters,
-  type Live2DDecomposeProviderConfig
+  type Live2DDecomposeProviderConfig,
+  type Live2DLayerCutPath
 } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
@@ -46,7 +48,8 @@ import {
   LAYER_REFERENCE_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID,
   LAYER_SPLIT_BY_COLOR_TOOL_ID,
-  LAYER_SPLIT_BY_OCCLUSION_TOOL_ID
+  LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
+  LAYER_SPLIT_BY_PATH_TOOL_ID
 } from './agent-tools'
 
 export const LIVE2D_LAYERS_OPTIMIZE_ID = 'live2d.layers.optimize'
@@ -62,11 +65,11 @@ export const LIVE2D_LAYERS_IMPORT_PSD_ID = 'live2d.layers.import_psd'
 export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
 
 /** 图层功能区七个定义共用同一个版本号，升级时整区一起走。 */
-export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '5.0.0'
+export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '6.0.0'
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.3.0'
+export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.4.0'
 
 export const LIVE2D_LAYERS_ANALYSIS_PROPOSAL_SCHEMA = 'live2d-layer-analysis/2'
 
@@ -91,7 +94,8 @@ export const LAYER_SCRIPT_TOOL_IDS = [
   LAYER_ASSET_GENERATE_TOOL_ID,
   LAYER_INTERSECT_MASK_TOOL_ID,
   LAYER_SPLIT_BY_COLOR_TOOL_ID,
-  LAYER_SPLIT_BY_OCCLUSION_TOOL_ID
+  LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
+  LAYER_SPLIT_BY_PATH_TOOL_ID
 ] as const
 
 const analysisFindingSchema = z
@@ -190,6 +194,7 @@ interface LayerAgentSnapshotView {
   documentId: string | null
   documentKind: string | null
   intent: string | null
+  cutPath: Live2DLayerCutPath | null
   selectionMaskAssetId: string | null
   selectionLayerId: string | null
   /** 分层用原画：与原图层同画布，是选区对齐唯一可用的像素锚点。 */
@@ -223,6 +228,12 @@ function stringsOf(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string' && item.length > 0)
 }
 
+function cutPathOf(record: Record<string, unknown> | null): Live2DLayerCutPath | null {
+  if (record === null) return null
+  const parsed = live2dLayerCutPathSchema.safeParse(record.cutPath)
+  return parsed.success ? parsed.data : null
+}
+
 function viewOf(snapshot: unknown): LayerAgentSnapshotView {
   const record = recordOf(snapshot)
   const documents = record === null ? null : recordOf(record.documents)
@@ -233,6 +244,7 @@ function viewOf(snapshot: unknown): LayerAgentSnapshotView {
     documentId: record === null ? null : stringOf(record.documentId),
     documentKind: record === null ? null : stringOf(record.documentKind),
     intent: record === null ? null : stringOf(record.intent),
+    cutPath: cutPathOf(record),
     selectionMaskAssetId: record === null ? null : stringOf(record.selectionMaskAssetId),
     selectionLayerId: record === null ? null : stringOf(record.selectionLayerId),
     sourceArtAssetId: record === null ? null : stringOf(record.sourceArtAssetId),
@@ -268,6 +280,8 @@ function taskSection(view: LayerAgentSnapshotView): ContextSection {
             ? 'document_selection_mask'
             : 'layer_selection_mask'
       }`,
+      // 路径模式只暴露存在性与目标层；切分线点列留在冻结快照，不进入模型上下文。
+      `cutPath=${view.cutPath === null ? NOT_AVAILABLE : `user-provided targetLayerId=${view.cutPath.targetLayerId}`}`,
       // 原画缺失时明说，调用方不必再猜 layer.locate 为何没有叠加图。
       `sourceArtAssetId=${view.sourceArtAssetId ?? NOT_AVAILABLE}`,
       // 子 run 专属的 task/label 放最后，兄弟 run 的稳定段保持相同前缀。
@@ -376,6 +390,7 @@ const ANALYZE_SYSTEM_POLICY = [
   'Report verifiable findings covering structure, visual discrepancy and selection coverage. Never invent layer ids or asset ids.',
   'For each target layer that must be split against another layer, answer: who is in front (relation), which side of the reference contour is the front piece (frontRegion: overlap = target pixels inside the reference layer opaque contour, outside = target pixels outside it), whether occluded pixels are missing (missingPixels: none | generated | absent), and the contour evidence.',
   'The boundary is derived from the reference layer opaque alpha contour; never output pixel coordinates.',
+  'When a cut path is provided for a target layer (cutPath in the task context), the user owns that layer boundary: do not infer its occlusion boundary or frontRegion; report structure, order and facts for other layers only.',
   'If the original artwork is unavailable, reason from the layer previews and state lower confidence.',
   'Do not write pixels or modify the document.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-layer-analysis/2","findings":[{"layerId":"...","category":"layer|visual|selection|other","detail":"...","confidence":0.0}],"occlusions":[{"targetLayerId":"...","referenceLayerId":"...","relation":"target_front_of_reference|target_behind_reference|crossing","frontRegion":"overlap|outside","missingPixels":"none|generated|absent","confidence":0.0,"evidence":"..."}],"summary":"..."}.'
@@ -387,6 +402,9 @@ const SCRIPT_SYSTEM_POLICY = [
   'Use document.read, selection.inspect, layer.locate, layer.reference and layer.crop to inspect the frozen layer document, the user selection, the original artwork and the target layers.',
   'When occlusion notes provide a boundary conclusion (relation, frontRegion, missingPixels), split the target layer with layer.split_by_occlusion using the reported referenceLayerId and frontRegion; the operator derives the boundary from the reference layer alpha contour, so never pass guessed pixel coordinates.',
   'The user selection is a guide anchor, not a cut boundary: extensions beyond the selection are allowed when they follow the reference layer contour and are recorded in boundaryBasis (targetLayerId, referenceLayerId, frontRegion, basis).',
+  'When a cut path is provided for the target layer, it is the authoritative boundary: call layer.split_by_path with documentId and that layerId once; do not call layer.split_by_color or layer.split_by_occlusion for that layer, and never pass coordinates.',
+  'layer.split_by_path returns two same-canvas fragments: a = front piece (user-chosen side), b = back piece. Map a to replace_layer_pixels on the original layer (width/height equal the original layer bbox size, using the a pixelAssetId and previewAssetId) and b to add_layer as a complete layer item (new id, role other, bbox equal to the original layer bbox, copied visible/opacity/blendMode, locked false, preview/pixel assets from b, no selectionMaskAssetId), then reorder_layer so the original front layer sits immediately above the new back layer.',
+  'For cut path runs boundaryBasis is not required; if layer.split_by_path returns CUT_PATH_REQUIRED, CUT_PATH_TARGET_MISMATCH, CUT_PATH_INVALID or NO_REGION, stop and return operations=[] with an evidence-based summary.',
   'If occlusion notes are unavailable, report missingPixels=absent or confidence is low, do not call layer.split_by_occlusion; fall back once to layer.intersect_mask with layer.split_by_color, or return operations=[] with an evidence-based summary.',
   'Use layer.intersect_mask only as guidance, or as the cut scope for the layer.split_by_color fallback; do not pass its maskAssetId to layer.split_by_occlusion.',
   'layer.split_by_occlusion returns two same-canvas fragments (a = front piece, b = back piece) with pixelAssetId, previewAssetId, maskAssetId, bbox, contentBbox and pixelCount. When missingPixels=generated, call asset.generate with width and height equal to the target layer bbox, then pass its assetId as generatedAssetId; if approval is rejected or generation fails, stop and return operations=[].',
@@ -409,6 +427,7 @@ const VERIFY_SYSTEM_POLICY = [
   'If selectionLayerId is null, the mask uses document coordinates and may intentionally span target layers.',
   'If the selection mask is unavailable, verify that every operation stays inside targetLayerIds; the selected target layers are the complete allowed scope.',
   'When occlusion notes are present, compare them with the candidate layer previews and crops: record occlusion_relation (the front piece stays in front of the reference and the back piece goes behind it), fragment_coverage (the two fragments together cover the original target pixels without transparent gaps or missing pieces; verify seams from the isolated previews, not from the flattened composite) and reference_contour_fit (the cut follows the reference layer contour, not the selection band or color). Mark these checks not_applicable when the occlusion conclusion is unavailable.',
+  'In cut path runs the host deterministically verified the seam, fragment coverage and front/back assignment: mark occlusion_relation, fragment_coverage and reference_contour_fit not_applicable for the cut path target layer, do not fail for contour differences, and verify layer order, naming, preview seam continuity and agreement with the user intent; boundaryBasis is not required.',
   'For occlusion-based splits, check that boundaryBasis entries match the occlusion conclusions; a mismatch must fail.',
   'Visual verification keeps changed area, edge continuity and absence of transparent exposure bands; semantic verification owns occlusion_relation, fragment_coverage and reference_contour_fit.',
   'For color split results, inspect both changed-layer previews and candidate crops and judge whether the split matches the user intent and visible occlusion; a split that cuts shading or ornaments instead of the requested parts must fail.',
@@ -436,6 +455,7 @@ function layerFrozenContext(view: LayerAgentSnapshotView): Record<string, unknow
     documentId: view.documentId,
     documentKind: view.documentKind,
     intent: view.intent,
+    ...(view.cutPath === null ? {} : { cutPath: view.cutPath }),
     selectionMaskAssetId: view.selectionMaskAssetId,
     selectionLayerId: view.selectionLayerId,
     targetLayerIds: view.targetLayerIds,
@@ -552,11 +572,13 @@ function layerProposalOf(input: {
 async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> {
   const view = viewOf(ctx.snapshot)
   const frozen = layerFrozenContext(view)
+  const cutPathNote =
+    view.cutPath === null ? '' : `\n用户已提供权威切分线：targetLayerId=${view.cutPath.targetLayerId}。`
   const analysisResult = await ctx.stage('analyze', () =>
     ctx.runAgent(LAYER_ANALYSIS_SLOT.slotId, {
       definitionId: LIVE2D_LAYERS_ANALYZE_ID,
       definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-      task: `${LAYER_ANALYSIS_SLOT.label}：${LAYER_ANALYSIS_SLOT.focus}。用户意图：${view.intent ?? ''}。目标图层：${view.targetLayerIds.join(', ') || '无'}。`,
+      task: `${LAYER_ANALYSIS_SLOT.label}：${LAYER_ANALYSIS_SLOT.focus}。用户意图：${view.intent ?? ''}。目标图层：${view.targetLayerIds.join(', ') || '无'}。${cutPathNote}`,
       context: frozen,
       label: LAYER_ANALYSIS_SLOT.label
     })
@@ -566,7 +588,7 @@ async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> 
     ctx.runAgent('script.author', {
       definitionId: LIVE2D_LAYERS_SCRIPT_ID,
       definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-      task: `生成图层操作候选。用户意图：${view.intent ?? ''}。\n分析结果：\n${analysisNotes}`,
+      task: `生成图层操作候选。用户意图：${view.intent ?? ''}。${cutPathNote}\n分析结果：\n${analysisNotes}`,
       context: frozen,
       label: '图层脚本'
     })
@@ -592,7 +614,7 @@ async function runLayerOptimizePipeline(ctx: PipelineContext): Promise<unknown> 
             ctx.runAgent(slot.slotId, {
               definitionId: LIVE2D_LAYERS_VERIFY_ID,
               definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-              task: `${slot.label}：${slot.focus}。待验证操作数：${scriptOutput.operations.length}。\n分析结果：\n${analysisNotes}`,
+              task: `${slot.label}：${slot.focus}。待验证操作数：${scriptOutput.operations.length}。${cutPathNote}\n分析结果：\n${analysisNotes}`,
               context: { ...frozen, operations: scriptOutput.operations },
               label: slot.label
             })

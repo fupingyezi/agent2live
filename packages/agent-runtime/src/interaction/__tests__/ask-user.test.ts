@@ -11,7 +11,8 @@ function context() {
     callId: 'call_1',
     signal: new AbortController().signal,
     clock: { now: () => 1000 },
-    budget: { remainingContextTokens: 16_000 }
+    budget: { remainingContextTokens: 16_000 },
+    snapshot: null
   }
 }
 

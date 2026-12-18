@@ -1,12 +1,15 @@
 import type Database from 'better-sqlite3'
 import {
   applyLayerOperations,
+  cutPathFragmentModelRef,
+  cutPathHashOf,
   layerOperationsSchema,
   live2dLayerDocumentStateSchema,
   validateLayerOperations,
   type LayerOperation,
   type LayerOperationActor,
   type LayerOperationBlocker,
+  type Live2DLayerCutPath,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
@@ -27,6 +30,8 @@ export interface LayerOperationAssetFacts {
   height: number | null
   /** 同一内容多次入库时保留的完整来源链；预览等派生写入不会覆盖运行来源。 */
   sourceRefs: readonly (string | null)[]
+  /** 同一内容多次入库时保留的完整模型用途链，用于核对路径拆分产物。 */
+  modelRefs: readonly (string | null)[]
 }
 
 export interface KnownLayerImageAsset {
@@ -35,6 +40,7 @@ export interface KnownLayerImageAsset {
   width?: number | null
   height?: number | null
   sourceRef?: string | null
+  modelRefs?: readonly (string | null)[]
 }
 
 export type LayerOperationAssetLookup = (assetId: string) => LayerOperationAssetFacts | null
@@ -52,6 +58,8 @@ export interface ApplyLayerOperationBatchInput {
   actor?: LayerOperationActor
   run?: LayerOperationRunScope
   lookupAsset: LayerOperationAssetLookup
+  /** 本运行冻结的用户切分线；给出时强制操作消费路径拆分产物。 */
+  cutPath?: Live2DLayerCutPath | null
 }
 
 function invalid(reason: string): AppError {
@@ -65,7 +73,7 @@ function invalid(reason: string): AppError {
 export function createLayerOperationAssetLookup(db: Database.Database): LayerOperationAssetLookup {
   const assetStatement = db.prepare('select media_type, width, height from assets where id = ?')
   const provenanceStatement = db.prepare(
-    `select source_ref from asset_provenance
+    `select source_ref, model_ref from asset_provenance
      where asset_id = ?
      order by created_at asc, id asc`
   )
@@ -74,12 +82,16 @@ export function createLayerOperationAssetLookup(db: Database.Database): LayerOpe
       | { media_type?: unknown; width?: unknown; height?: unknown }
       | undefined
     if (row === undefined || typeof row.media_type !== 'string') return null
-    const provenance = provenanceStatement.all(assetId) as Array<{ source_ref?: unknown }>
+    const provenance = provenanceStatement.all(assetId) as Array<{
+      source_ref?: unknown
+      model_ref?: unknown
+    }>
     return {
       mediaType: row.media_type,
       width: typeof row.width === 'number' ? row.width : null,
       height: typeof row.height === 'number' ? row.height : null,
-      sourceRefs: provenance.map((item) => (typeof item.source_ref === 'string' ? item.source_ref : null))
+      sourceRefs: provenance.map((item) => (typeof item.source_ref === 'string' ? item.source_ref : null)),
+      modelRefs: provenance.map((item) => (typeof item.model_ref === 'string' ? item.model_ref : null))
     }
   }
 }
@@ -91,14 +103,21 @@ export function createKnownImageAssetLookup(
   const known = new Map<string, LayerOperationAssetFacts>()
   for (const asset of assets) {
     if (typeof asset === 'string') {
-      known.set(asset, { mediaType: PNG_MEDIA_TYPE, width: null, height: null, sourceRefs: [null] })
+      known.set(asset, {
+        mediaType: PNG_MEDIA_TYPE,
+        width: null,
+        height: null,
+        sourceRefs: [null],
+        modelRefs: [null]
+      })
       continue
     }
     known.set(asset.id, {
       mediaType: asset.mediaType ?? PNG_MEDIA_TYPE,
       width: asset.width ?? null,
       height: asset.height ?? null,
-      sourceRefs: [asset.sourceRef ?? null]
+      sourceRefs: [asset.sourceRef ?? null],
+      modelRefs: asset.modelRefs ?? [null]
     })
   }
   return (assetId) => known.get(assetId) ?? null
@@ -316,6 +335,99 @@ function describeBlocker(blocker: LayerOperationBlocker | undefined): string {
   return `${blocker.code}${target}: ${blocker.message}`.slice(0, REQUEST_REASON_LIMIT)
 }
 
+interface CutPathRequirement {
+  backLayerId: string
+}
+
+/**
+ * 路径模式下候选操作必须精确消费冻结切分线产出的前/后片段：
+ * 前片写回原目标层，后片作为新层加入；资产用途标记与切分线 hash 绑定，模型无法替换切缝。
+ */
+function hasSlotMarker(
+  assetId: string | undefined,
+  marker: string,
+  lookupAsset: LayerOperationAssetLookup
+): boolean {
+  if (assetId === undefined) return false
+  const facts = lookupAsset(assetId)
+  return facts !== null && facts.mediaType === PNG_MEDIA_TYPE && facts.modelRefs.includes(marker)
+}
+
+function validateCutPathOperations(input: {
+  operations: readonly LayerOperation[]
+  state: Live2DLayerDocumentState
+  cutPath: Live2DLayerCutPath
+  lookupAsset: LayerOperationAssetLookup
+}): CutPathRequirement {
+  const { operations, state, cutPath, lookupAsset } = input
+  const target = state.items.find((item) => item.id === cutPath.targetLayerId)
+  if (target === undefined) {
+    throw invalid(`cut path target layer is not in the document: ${cutPath.targetLayerId}`)
+  }
+  const width = target.bbox[2] - target.bbox[0]
+  const height = target.bbox[3] - target.bbox[1]
+  const cutPathHash = cutPathHashOf(cutPath)
+  const requireSlotAsset = (assetId: string, slot: 'a' | 'b', purpose: string): void => {
+    const facts = factsOf(assetId, lookupAsset, true)
+    const expected = cutPathFragmentModelRef({ width, height, slot, cutPathHash })
+    if (!facts.modelRefs.includes(expected)) {
+      throw invalid(`cut path ${purpose} asset was not generated by the frozen cut path: ${assetId}`)
+    }
+    requireExactDimensions(assetId, facts, width, height, purpose)
+  }
+  const replacements = operations.filter(
+    (operation): operation is Extract<LayerOperation, { type: 'replace_layer_pixels' }> =>
+      operation.type === 'replace_layer_pixels' && operation.layerId === cutPath.targetLayerId
+  )
+  if (replacements.length !== 1) {
+    throw invalid('cut path mode requires exactly one replace_layer_pixels on the target layer')
+  }
+  const replacement = replacements[0]!
+  requireSlotAsset(replacement.assetId, 'a', 'front pixel')
+  if (replacement.previewAssetId !== undefined) {
+    requireSlotAsset(replacement.previewAssetId, 'a', 'front preview')
+  }
+  const additions = operations.filter(
+    (operation): operation is Extract<LayerOperation, { type: 'add_layer' }> => operation.type === 'add_layer'
+  )
+  const backMarker = cutPathFragmentModelRef({ width, height, slot: 'b', cutPathHash })
+  const backAdditions = additions.filter((operation) => {
+    const candidates = [operation.layer.pixelAssetId, operation.layer.previewAssetId]
+    return candidates.some((assetId) => hasSlotMarker(assetId, backMarker, lookupAsset))
+  })
+  if (backAdditions.length !== 1) {
+    throw invalid('cut path mode requires exactly one add_layer for the back fragment')
+  }
+  const back = backAdditions[0]!.layer
+  if (back.id === target.id) throw invalid('cut path back layer must use a new layer id')
+  if (back.role !== 'other') throw invalid('cut path back layer must use role other')
+  if (back.bbox.some((value, index) => value !== target.bbox[index])) {
+    throw invalid('cut path back layer bbox must equal the target layer bbox')
+  }
+  if (back.selectionMaskAssetId !== undefined && back.selectionMaskAssetId !== null) {
+    throw invalid('cut path back layer must not carry a selection mask')
+  }
+  if (back.pixelAssetId === undefined) {
+    throw invalid('cut path back layer requires a pixel asset')
+  }
+  requireSlotAsset(back.pixelAssetId, 'b', 'back pixel')
+  requireSlotAsset(back.previewAssetId, 'b', 'back preview')
+  return { backLayerId: back.id }
+}
+
+/** 候选状态里前片（原目标层）必须紧邻位于后片之上。 */
+function validateCutPathOrder(
+  state: Live2DLayerDocumentState,
+  cutPath: Live2DLayerCutPath,
+  requirement: CutPathRequirement
+): void {
+  const frontIndex = state.items.findIndex((item) => item.id === cutPath.targetLayerId)
+  const backIndex = state.items.findIndex((item) => item.id === requirement.backLayerId)
+  if (frontIndex < 0 || backIndex < 0 || frontIndex !== backIndex + 1) {
+    throw invalid('cut path front layer must sit immediately above the back layer')
+  }
+}
+
 /**
  * 批次入口先解析存储文档和操作，再核对引用资产的类型、尺寸与来源，最后按 actor 规则应用。
  * 文档状态与操作都来自不可信输入，任何不匹配都收敛为 REQUEST_INVALID。
@@ -333,6 +445,16 @@ export function applyLayerOperationBatch(input: ApplyLayerOperationBatchInput): 
     )
   }
   const actor = input.actor ?? 'user'
+  const cutPath = input.cutPath ?? null
+  const cutPathRequirement =
+    cutPath === null
+      ? null
+      : validateCutPathOperations({
+          operations: operations.data,
+          state: state.data,
+          cutPath,
+          lookupAsset: input.lookupAsset
+        })
   validateReferencedAssets(operations.data, state.data, {
     actor,
     ...(input.run === undefined ? {} : { run: input.run }),
@@ -342,5 +464,9 @@ export function applyLayerOperationBatch(input: ApplyLayerOperationBatchInput): 
   if (!validation.valid) {
     throw invalid(describeBlocker(validation.blockers[0]))
   }
-  return applyLayerOperations(state.data, operations.data, { actor })
+  const next = applyLayerOperations(state.data, operations.data, { actor })
+  if (cutPath !== null && cutPathRequirement !== null) {
+    validateCutPathOrder(next, cutPath, cutPathRequirement)
+  }
+  return next
 }

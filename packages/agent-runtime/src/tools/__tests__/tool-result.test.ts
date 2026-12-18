@@ -8,7 +8,8 @@ function context() {
     callId: 'call_read',
     signal: new AbortController().signal,
     clock: { now: () => 1000 },
-    budget: { remainingContextTokens: 100_000 }
+    budget: { remainingContextTokens: 100_000 },
+    snapshot: null
   }
 }
 

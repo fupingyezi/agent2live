@@ -11,11 +11,17 @@ import {
   layerSplitByColorResultSchema,
   layerSplitByOcclusionInputSchema,
   layerSplitByOcclusionResultSchema,
+  layerSplitByPathInputSchema,
+  layerSplitResultSchema,
+  live2dLayerCutPathSchema,
   live2dLayerDocumentStateSchema,
   validateLayerOperations,
   type LayerOperation,
   type LayerReferenceInput,
   type LayerReferenceResult,
+  type LayerSplitByPathInput,
+  type LayerSplitResult,
+  type Live2DLayerCutPath,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
@@ -38,7 +44,12 @@ import { locateLayerOnArtwork, layerLocateInputSchema, layerLocateResultSchema }
 import type { LayerPreviewService } from './preview-service'
 import { generateValidatedImages } from '../../../application/agent/image-provider'
 import { sourceArtAssetIdOf } from '../preparation/layer-art'
-import { intersectLayerMask, splitLayerByColor, splitLayerByOcclusion } from './split-operator'
+import {
+  intersectLayerMask,
+  splitLayerByColor,
+  splitLayerByOcclusion,
+  splitLayerByPath
+} from './split-operator'
 
 export const LIVE2D_LAYER_AGENT_TOOL_VERSION = '1.0.0'
 
@@ -61,6 +72,8 @@ export const LAYER_INTERSECT_MASK_TOOL_ID = 'layer.intersect_mask'
 export const LAYER_SPLIT_BY_COLOR_TOOL_ID = 'layer.split_by_color'
 
 export const LAYER_SPLIT_BY_OCCLUSION_TOOL_ID = 'layer.split_by_occlusion'
+
+export const LAYER_SPLIT_BY_PATH_TOOL_ID = 'layer.split_by_path'
 
 const entityIdSchema = z.string().min(1).max(64)
 
@@ -843,6 +856,69 @@ function createSplitByOcclusionTool(input: LayerAgentToolDeps): ToolHandle {
   )
 }
 
+function recordValue(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null
+}
+
+/** 切分线只从 run 冻结快照读取；模型传参中没有坐标或路径资产入口。 */
+export function cutPathFromSnapshot(snapshot: unknown): Live2DLayerCutPath | null {
+  const record = recordValue(snapshot)
+  if (record === null) return null
+  const parsed = live2dLayerCutPathSchema.safeParse(record['cutPath'])
+  return parsed.success ? parsed.data : null
+}
+
+/** 路径拆分工具入口：校验冻结切分线的存在性与目标层绑定后转交宿主算子。 */
+export async function splitLayerByPathFromRun(
+  input: LayerAgentToolDeps,
+  value: LayerSplitByPathInput,
+  snapshot: unknown,
+  context: { runId: string }
+): Promise<LayerSplitResult> {
+  const cutPath = cutPathFromSnapshot(snapshot)
+  if (cutPath === null) {
+    throw new AgentRuntimeError('CUT_PATH_REQUIRED', { detail: 'run has no frozen cut path' })
+  }
+  if (cutPath.targetLayerId !== value.layerId) {
+    throw new AgentRuntimeError('CUT_PATH_TARGET_MISMATCH', {
+      detail: `cut path targets ${cutPath.targetLayerId}, not ${value.layerId}`
+    })
+  }
+  return splitLayerByPath(input, { ...value, cutPath }, context)
+}
+
+function createSplitByPathTool(input: LayerAgentToolDeps): ToolHandle {
+  return defineTool(
+    {
+      id: LAYER_SPLIT_BY_PATH_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description:
+        '按本次运行冻结的用户切分线把目标图层拆成前片（a）与后片（b）两个同画布片段；只接受 documentId 与 layerId，不接收坐标。',
+      inputSchema: layerSplitByPathInputSchema,
+      outputSchema: layerSplitResultSchema,
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_SPLIT_BY_PATH_TOOL_ID),
+      timeoutMs: 120_000,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = layerSplitResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        return parsed.data.fragments.map((fragment) => ({
+          assetId: fragment.previewAssetId,
+          mimeType: 'image/png' as const,
+          label: fragment.slot === 'a' ? '前片' : '后片'
+        }))
+      }
+    },
+    async (value, context: ToolContext) =>
+      splitLayerByPathFromRun(input, value, context.snapshot, { runId: context.runId })
+  )
+}
+
 function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
   const intersectMask = defineTool(
     {
@@ -900,7 +976,9 @@ function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly Too
     async (value, context: ToolContext) => splitLayerByColor(input, value, { runId: context.runId })
   )
 
-  return [intersectMask, splitByColor, createSplitByOcclusionTool(input)]
+  const splitByPath = createSplitByPathTool(input)
+
+  return [intersectMask, splitByColor, splitByPath, createSplitByOcclusionTool(input)]
 }
 
 /**

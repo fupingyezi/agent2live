@@ -1,6 +1,8 @@
 import {
   REQUIRED_LAYER_ROLES,
   live2dLayerDocumentStateSchema,
+  type LayerCutPathPoint,
+  type Live2DLayerCutPath,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState,
   type RequiredLive2DLayerRole
@@ -292,6 +294,23 @@ export interface SelectionSummary {
   pixels: number
   /** 图层局部坐标的闭区间包围盒；没有选中像素时为 null。 */
   bounds: SelectionBounds | null
+}
+
+/** 把选区局部包围盒换算到文档坐标；无选区或选区图层缺失时返回 null。 */
+export function selectionDocumentBounds(
+  selection: PsdSelection | null,
+  summaryBounds: SelectionBounds | null,
+  selectionLayer: Live2DLayerDocumentItem | null
+): SelectionBounds | null {
+  if (selection === null || summaryBounds === null) return null
+  if (selection.layerId === null) return summaryBounds
+  if (selectionLayer === null) return null
+  return {
+    left: selectionLayer.bbox[0] + summaryBounds.left,
+    top: selectionLayer.bbox[1] + summaryBounds.top,
+    right: selectionLayer.bbox[0] + summaryBounds.right,
+    bottom: selectionLayer.bbox[1] + summaryBounds.bottom
+  }
 }
 
 export function selectionSummary(selection: PsdSelection | null): SelectionSummary {
@@ -647,4 +666,74 @@ export function layerCandidateComparison(
   const removed = diff.changes.filter((change) => change.kind === 'removed').map((change) => change.name)
   if (originals.length === 0 && products.length === 0) return null
   return { originals, products, removed }
+}
+
+/** 画布上正在编辑的用户切分线；frontPoint 为空表示等待用户点选前片一侧。 */
+export interface PsdCutPathDraft {
+  targetLayerId: string
+  points: LayerCutPathPoint[]
+  frontPoint: LayerCutPathPoint | null
+}
+
+export const CUT_PATH_MAX_POINTS = 256
+
+/** 把切分线几何校验结果转成用户能据以重画的短提示。 */
+export function cutPathFailureMessage(detail: string): string {
+  if (detail === 'front point must not lie on the cut path') return '请点击切分线一侧'
+  if (detail === 'front point must be strictly inside the target layer bounds') {
+    return '请点击目标图层范围内的一侧'
+  }
+  if (detail.includes('closed loop')) return '切分线不能首尾闭合'
+  if (detail.includes('folds back') || detail.includes('intersects itself')) {
+    return '切分线不能折返或自交'
+  }
+  if (detail.includes('touches the layer boundary')) return '切分线中间不能碰到图层边缘'
+  if (detail.includes('meet at the same boundary point')) return '切分线两端重合，请重新绘制'
+  return '切分线无效，请重新绘制'
+}
+
+/** 只有前片一侧已点选后才形成可提交的冻结切分线。 */
+export function cutPathRequestOf(draft: PsdCutPathDraft): Live2DLayerCutPath | null {
+  if (draft.frontPoint === null) return null
+  return {
+    targetLayerId: draft.targetLayerId,
+    points: draft.points.map((point) => ({ x: point.x, y: point.y })),
+    frontPoint: { x: draft.frontPoint.x, y: draft.frontPoint.y }
+  }
+}
+
+export function clampCutPathPoint(
+  point: LayerCutPathPoint,
+  bbox: readonly [number, number, number, number]
+): LayerCutPathPoint {
+  return {
+    x: Math.min(bbox[2], Math.max(bbox[0], point.x)),
+    y: Math.min(bbox[3], Math.max(bbox[1], point.y))
+  }
+}
+
+/** 自由描线按最小间距抽稀，超限时均匀采样并保留首尾端点。 */
+export function decimateCutPathPoints(
+  points: readonly LayerCutPathPoint[],
+  limit = CUT_PATH_MAX_POINTS
+): LayerCutPathPoint[] {
+  const compact: LayerCutPathPoint[] = []
+  for (const point of points) {
+    const previous = compact.at(-1)
+    if (previous !== undefined && Math.hypot(point.x - previous.x, point.y - previous.y) < 0.5) {
+      continue
+    }
+    compact.push({ x: point.x, y: point.y })
+  }
+  if (compact.length <= limit) return compact
+  const sampled: LayerCutPathPoint[] = []
+  for (let index = 0; index < limit; index += 1) {
+    const sourceIndex = Math.round((index * (compact.length - 1)) / (limit - 1))
+    const point = compact[sourceIndex]!
+    const previous = sampled.at(-1)
+    if (previous === undefined || previous.x !== point.x || previous.y !== point.y) {
+      sampled.push({ x: point.x, y: point.y })
+    }
+  }
+  return sampled
 }

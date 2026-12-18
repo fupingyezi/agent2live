@@ -27,7 +27,8 @@ const context = {
   callId: 'call_1',
   signal: new AbortController().signal,
   clock: { now: () => 1000 },
-  budget: { remainingContextTokens: 1000 }
+  budget: { remainingContextTokens: 1000 },
+  snapshot: null
 }
 
 describe('artifact.read', () => {

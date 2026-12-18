@@ -10,6 +10,8 @@ export interface ToolContext {
   signal: AbortSignal
   clock: Clock
   budget: { remainingContextTokens: number }
+  /** run 创建时冻结的快照；只供宿主工具读取，不进入模型上下文。 */
+  snapshot: unknown
 }
 
 export type ToolSideEffect = 'none' | 'read' | 'proposal' | 'workspace-write' | 'external'

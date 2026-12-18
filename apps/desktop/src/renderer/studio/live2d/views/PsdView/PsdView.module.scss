@@ -169,6 +169,7 @@
   top: var(--a2l-space-2);
   left: 50%;
   z-index: 1;
+  pointer-events: none;
   padding: var(--a2l-space-1) var(--a2l-space-2);
   color: var(--a2l-color-text);
   font-size: var(--a2l-text-caption-size);

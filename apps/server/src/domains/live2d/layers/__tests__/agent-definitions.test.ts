@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { hashCanonical, live2dLayerAgentProposalSchema } from '@agent2live/contracts'
 import type { PipelineChildResult, PipelineContext, PipelineAgentRequest } from '@agent2live/agent-runtime'
 import {
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   live2dLayerAnalyzeDefinition,
   live2dLayerOptimizeDefinition,
   live2dLayerScriptDefinition,
@@ -126,9 +127,9 @@ describe('live2d layer pipeline definition', () => {
       outputSchema: live2dLayerAgentProposalSchema,
       limits: { tokenBudget: 500_000 },
       allowedChildren: [
-        { definitionId: 'live2d.layers.analyze', definitionVersion: '5.0.0' },
-        { definitionId: 'live2d.layers.script', definitionVersion: '5.0.0' },
-        { definitionId: 'live2d.layers.verify', definitionVersion: '5.0.0' }
+        { definitionId: 'live2d.layers.analyze', definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
+        { definitionId: 'live2d.layers.script', definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION },
+        { definitionId: 'live2d.layers.verify', definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION }
       ]
     })
     expect('orchestration' in live2dLayerOptimizeDefinition).toBe(false)
@@ -311,5 +312,45 @@ describe('layer child projection', () => {
     const pinned = sections.find((section) => section.id === 'pinned')?.text ?? ''
     expect(pinned).toContain('保留发丝边界')
     expect(pinned).toContain('edit_1')
+  })
+})
+
+describe('live2d layer cut path projection', () => {
+  const cutPath = {
+    targetLayerId: 'l_face',
+    points: [
+      { x: 1, y: 1 },
+      { x: 2, y: 2 }
+    ],
+    frontPoint: { x: 1, y: 2 }
+  }
+
+  it('projects only cut path presence and target layer, never coordinates', () => {
+    const sections = live2dLayerScriptDefinition.projection!.project({
+      steers: [],
+      injected: [],
+      snapshot: { ...layerSnapshot(), cutPath }
+    })
+    const task = sections.find((section) => section.id === 'task')?.text ?? ''
+    expect(task).toContain('cutPath=user-provided targetLayerId=l_face')
+    expect(task).not.toContain('frontPoint')
+    expect(task).not.toContain('points=')
+    expect(task).not.toContain('1,1')
+  })
+
+  it('freezes the cut path into child run context and task notes', async () => {
+    const operations = [{ type: 'rename_layer', layerId: 'l_face', name: 'AI 优化图层' }]
+    const { ctx, calls } = pipelineContextOf({ ...layerSnapshot(), cutPath }, (slotId, request) => {
+      if (slotId === 'analyze.inspect') return childResultOf(slotId, request, 'completed', analysisPayload())
+      if (slotId === 'script.author')
+        return childResultOf(slotId, request, 'completed', scriptPayload(operations))
+      return childResultOf(slotId, request, 'completed', verificationPayload())
+    })
+    await live2dLayerOptimizeDefinition.pipeline(ctx)
+    expect(calls).toHaveLength(4)
+    for (const call of calls) {
+      expect(call.request.context).toMatchObject({ cutPath })
+      expect(call.request.task).toContain('用户已提供权威切分线：targetLayerId=l_face')
+    }
   })
 })

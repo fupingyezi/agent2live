@@ -4,10 +4,12 @@ import { live2dLayerDocumentStateSchema, sha256Hex } from '@agent2live/contracts
 import {
   createLayerAssetGenerateCallback,
   cropLayerImage,
+  cutPathFromSnapshot,
   inspectSelectionMask,
   layerSelectionInspectInputSchema,
   readLayerDocumentSummary,
   referenceArtImage,
+  splitLayerByPathFromRun,
   type LayerAgentToolDeps,
   type LayerAssetGenerateCallbackDeps
 } from '../agent-tools'
@@ -515,3 +517,116 @@ async function referenceSourceDeps(options: { boardArt?: string | null } = {}) {
   } as unknown as LayerAgentToolDeps['assets']
   return { deps: { documents, assets }, ingested }
 }
+
+async function pathDeps() {
+  const pixels = await sharp({
+    create: { width: 4, height: 4, channels: 4, background: { r: 100, g: 120, b: 140, alpha: 1 } }
+  })
+    .png()
+    .toBuffer()
+  const state = live2dLayerDocumentStateSchema.parse({
+    schema: 'live2d-layer-document/1',
+    sourceKind: 'psd_import',
+    width: 4,
+    height: 4,
+    bindingReadyPsdAssetId: 'ast_binding',
+    previewSpace: 'layer',
+    items: [
+      {
+        id: 'l_skirt',
+        name: 'skirt',
+        role: 'clothes',
+        bbox: [0, 0, 4, 4],
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        previewAssetId: 'ast_pixels',
+        pixelAssetId: 'ast_pixels',
+        locked: false
+      }
+    ],
+    validation: { passed: true, blockers: [], warnings: [] }
+  })
+  const assets = new Map<string, { bytes: Buffer; width: number; height: number }>([
+    ['ast_pixels', { bytes: pixels, width: 4, height: 4 }]
+  ])
+  let seq = 0
+  const deps = {
+    documents: {
+      get() {
+        return { id: 'doc_layers', kind: 'layers', live2dProjectVersionId: 'ver_1', state }
+      }
+    },
+    assets: {
+      getAsset(assetId: string) {
+        const asset = assets.get(assetId)
+        if (!asset) throw new Error(`missing asset ${assetId}`)
+        return { id: assetId, mediaType: 'image/png', width: asset.width, height: asset.height }
+      },
+      openContent(assetId: string) {
+        const asset = assets.get(assetId)
+        if (!asset) throw new Error(`missing asset ${assetId}`)
+        return {
+          asset: { id: assetId, mediaType: 'image/png', width: asset.width, height: asset.height },
+          bytes: asset.bytes
+        }
+      },
+      async ingestGenerated(input: { bytes: Buffer; mimeType: string }) {
+        seq += 1
+        const id = `ast_path_${seq}`
+        const metadata = await sharp(input.bytes).metadata()
+        assets.set(id, { bytes: input.bytes, width: metadata.width ?? 0, height: metadata.height ?? 0 })
+        return { asset: { id, mediaType: input.mimeType, width: metadata.width, height: metadata.height } }
+      }
+    },
+    previews: {
+      async render() {
+        throw new Error('previews are not rendered in this test')
+      }
+    },
+    async generateAsset() {
+      throw new Error('asset.generate is not used in this test')
+    }
+  } as unknown as LayerAgentToolDeps
+  return deps
+}
+
+describe('layer.split_by_path tool input', () => {
+  it('reads the cut path only from the frozen run snapshot', async () => {
+    const deps = await pathDeps()
+    const cutPath = {
+      targetLayerId: 'l_skirt',
+      points: [
+        { x: 0, y: 2 },
+        { x: 4, y: 2 }
+      ],
+      frontPoint: { x: 2, y: 1 }
+    }
+    expect(cutPathFromSnapshot({ cutPath })).toEqual(cutPath)
+    expect(cutPathFromSnapshot(null)).toBeNull()
+    expect(cutPathFromSnapshot({ cutPath: { targetLayerId: 'l_skirt' } })).toBeNull()
+    await expect(
+      splitLayerByPathFromRun(
+        deps,
+        { documentId: 'doc_layers', layerId: 'l_skirt' },
+        {},
+        { runId: 'arun_path' }
+      )
+    ).rejects.toMatchObject({ code: 'CUT_PATH_REQUIRED' })
+    await expect(
+      splitLayerByPathFromRun(
+        deps,
+        { documentId: 'doc_layers', layerId: 'l_skirt' },
+        { cutPath: { ...cutPath, targetLayerId: 'l_other' } },
+        { runId: 'arun_path' }
+      )
+    ).rejects.toMatchObject({ code: 'CUT_PATH_TARGET_MISMATCH' })
+    const result = await splitLayerByPathFromRun(
+      deps,
+      { documentId: 'doc_layers', layerId: 'l_skirt' },
+      { cutPath },
+      { runId: 'arun_path' }
+    )
+    expect(result.fragments.map((fragment) => fragment.slot)).toEqual(['a', 'b'])
+  })
+})

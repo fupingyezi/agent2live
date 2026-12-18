@@ -554,7 +554,8 @@ export async function executeSlot(input: LoopInput, slot: ExecutableSlot): Promi
     callId: slot.call.id,
     signal: input.signal,
     clock: input.clock,
-    budget: { remainingContextTokens: slot.remainingContextTokens }
+    budget: { remainingContextTokens: slot.remainingContextTokens },
+    snapshot: input.snapshot
   })
   slot.outcome = outcome
   return outcome

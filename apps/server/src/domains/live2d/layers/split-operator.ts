@@ -1,6 +1,9 @@
 import sharp from 'sharp'
 import {
+  cutPathFragmentModelRef,
+  cutPathFrontMask,
   LAYER_OCCLUSION_SPLIT_DEFAULTS,
+  LAYER_PATH_SPLIT_DEFAULTS,
   LAYER_SPLIT_DEFAULTS,
   LAYER_SPLIT_LIMITS,
   live2dLayerDocumentStateSchema,
@@ -11,7 +14,10 @@ import {
   type LayerSplitByColorResult,
   type LayerSplitByOcclusionInput,
   type LayerSplitByOcclusionResult,
+  type LayerSplitByPathInput,
   type LayerSplitFragment,
+  type LayerSplitResult,
+  type Live2DLayerCutPath,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
@@ -851,7 +857,8 @@ async function ingestFragment(
   context: LayerSplitOperatorContext,
   layer: LayerSplitLayer,
   slot: 'a' | 'b',
-  fragment: { data: Uint8Array; pixelCount: number; bbox: [number, number, number, number] }
+  fragment: { data: Uint8Array; pixelCount: number; bbox: [number, number, number, number] },
+  modelRefTag?: string
 ): Promise<LayerSplitFragment> {
   const width = layer.width
   const height = layer.height
@@ -861,19 +868,19 @@ async function ingestFragment(
     deps,
     pixelImage,
     `${ASSET_PREFIX}:${context.runId}`,
-    `live2d-layer-split@${width}x${height}`
+    modelRefTag ?? `live2d-layer-split@${width}x${height}`
   )
   const previewAssetId = await ingestPng(
     deps,
     pixelImage,
     `${ASSET_PREFIX}:${context.runId}`,
-    `live2d-layer-split-preview@${width}x${height}`
+    modelRefTag ?? `live2d-layer-split-preview@${width}x${height}`
   )
   const maskAssetId = await ingestPng(
     deps,
     maskImageOf(width, height, fragment.data),
     `${MASK_PREFIX}:${context.runId}`,
-    `${MASK_PREFIX}@${width}x${height}`
+    modelRefTag ?? `${MASK_PREFIX}@${width}x${height}`
   )
   const local = fragment.bbox
   return {
@@ -1149,6 +1156,89 @@ export async function splitLayerByOcclusion(
   }
   const first = await ingestFragment(deps, context, layer, 'a', front)
   const second = await ingestFragment(deps, context, layer, 'b', back)
+  return {
+    schemaVersion: 'live2d-layer-split/1',
+    documentId: input.documentId,
+    layerId: item.id,
+    width: layer.width,
+    height: layer.height,
+    fragments: [first, second]
+  }
+}
+
+/**
+ * 按用户冻结切分线把目标层拆成前片（slot a）与后片（slot b）：
+ * 切分线与 frontPoint 决定像素归属；两侧按 source-over 互补拆分，不做小连通域修正。
+ */
+export async function splitLayerByPath(
+  deps: LayerSplitOperatorDeps,
+  input: LayerSplitByPathInput & { cutPath: Live2DLayerCutPath },
+  context: LayerSplitOperatorContext
+): Promise<LayerSplitResult> {
+  const state = layerStateOf(deps.documents, input.documentId)
+  const item = targetLayerOf(state, input.layerId)
+  if (input.cutPath.targetLayerId !== item.id) {
+    splitFail('CUT_PATH_TARGET_MISMATCH', `cut path targets ${input.cutPath.targetLayerId}, not ${item.id}`)
+  }
+  const geometry = layerGeometry(item)
+  const layer: LayerSplitLayer = { state, item, ...geometry }
+  const layerPixels = await openLayerPixels(deps, layer)
+  const maskResult = cutPathFrontMask({
+    path: input.cutPath,
+    bbox: [item.bbox[0], item.bbox[1], item.bbox[2], item.bbox[3]]
+  })
+  if (!maskResult.ok) splitFail('CUT_PATH_INVALID', maskResult.detail)
+  if (maskResult.width !== layer.width || maskResult.height !== layer.height) {
+    splitFail('CUT_PATH_INVALID', 'cut path mask does not match the target layer size')
+  }
+  const grid = new Uint8Array(layer.width * layer.height)
+  let frontOpaque = 0
+  let backOpaque = 0
+  for (let index = 0; index < grid.length; index += 1) {
+    const alpha = layerPixels.data[index * 4 + 3] ?? 0
+    if (alpha === 0) continue
+    const front = maskResult.frontMask[index] === 1
+    grid[index] = front ? 0 : 1
+    if (front) frontOpaque += 1
+    else backOpaque += 1
+  }
+  if (frontOpaque === 0) splitFail('NO_REGION', 'front side has no opaque target layer pixels')
+  if (backOpaque === 0) splitFail('NO_REGION', 'back side has no opaque target layer pixels')
+  const weights = boxBlurWeights(
+    grid,
+    layerPixels,
+    layer.width,
+    layer.height,
+    LAYER_PATH_SPLIT_DEFAULTS.featherRadius
+  )
+  const front = paintFragment(layerPixels, weights, 'a')
+  const back = paintFragment(layerPixels, weights, 'b')
+  const first = await ingestFragment(
+    deps,
+    context,
+    layer,
+    'a',
+    front,
+    cutPathFragmentModelRef({
+      width: layer.width,
+      height: layer.height,
+      slot: 'a',
+      cutPathHash: maskResult.cutPathHash
+    })
+  )
+  const second = await ingestFragment(
+    deps,
+    context,
+    layer,
+    'b',
+    back,
+    cutPathFragmentModelRef({
+      width: layer.width,
+      height: layer.height,
+      slot: 'b',
+      cutPathHash: maskResult.cutPathHash
+    })
+  )
   return {
     schemaVersion: 'live2d-layer-split/1',
     documentId: input.documentId,

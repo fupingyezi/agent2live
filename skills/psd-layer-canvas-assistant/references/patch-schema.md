@@ -23,10 +23,16 @@
   `strategy`（`ciede2000` | `luma`）以及可缺省的 `threshold`、`initCluster`、
   `minRegionArea`、`featherRadius`。`luma` 策略拒绝 `initCluster`；`ciede2000` threshold ≤100，
   `luma` threshold ≤255。默认值来自本地实测常量表。
+- `layer.split_by_path`：路径模式唯一允许的拆分方式。输入只有 `documentId`、`layerId`；边界与
+  前片一侧来自本次运行冻结的用户切分线，不接受坐标或路径资产 ID。返回 `live2d-layer-split/1`：
+  `fragments[0]`（slot `a`）为前片、`fragments[1]`（slot `b`）为后片；片段 `modelRef` 带
+  `live2d-layer-cut-path@<w>x<h>:<a|b>:<cutPathHash>`。路径模式下最终操作必须是前片替换原目标层、
+  后片以 `role: other` 新层加入且原层紧邻位于后片之上，否则宿主校验拒绝。
 - 所有拆分算子返回 `live2d-layer-split/1`：`width`、`height` 与两个 `a/b` 片段；所有片段
   资产画布固定为原图层 bbox 尺寸并透明补边，`maskAssetId` 使用目标图层本地尺寸。
 - 像素/预览来源为 `live2d-layer-asset:<runId>`，mask 来源为 `live2d-layer-mask:<runId>`。
-- 算子失败码：`NO_REFERENCE_CONTOUR`、`BOUNDARY_INVALID`、`MISSING_PIXELS_UNSUPPORTED`、
+- 算子失败码：`CUT_PATH_REQUIRED`、`CUT_PATH_TARGET_MISMATCH`、`CUT_PATH_INVALID`、
+  `NO_REFERENCE_CONTOUR`、`BOUNDARY_INVALID`、`MISSING_PIXELS_UNSUPPORTED`、
   `LAYER_SPLIT_UNSUPPORTED`、`NO_REGION`、`MASK_OUTSIDE`、`ASSET_INVALID`、
   `LAYER_OPERATION_INVALID`；失败时返回 `operations: []` 并说明原因。
 
@@ -35,7 +41,8 @@
 脚本子 run 输出 `live2d-layer-script/3`：`operations`、`previewAssetIds`、可选的
 `boundaryBasis` 与 `summary`。`boundaryBasis` 每项记录 `targetLayerId`、`referenceLayerId`、
 `frontRegion` 与 `basis`（参照轮廓依据）；使用 `layer.split_by_occlusion` 时必须填写，验证
-阶段会与分析结论中的遮挡关系核对，超出选区的变化也要靠它说明依据。
+阶段会与分析结论中的遮挡关系核对，超出选区的变化也要靠它说明依据。路径模式不需要
+`boundaryBasis`，但必须消费 `layer.split_by_path` 的前/后片段并满足前片紧邻位于后片之上。
 
 ## 修改提案
 

@@ -3671,7 +3671,8 @@ describe('prepared tool call gate', () => {
       callId: 'call_forged',
       signal: new AbortController().signal,
       clock: { now: () => 1000 },
-      budget: { remainingContextTokens: 1024 }
+      budget: { remainingContextTokens: 1024 },
+      snapshot: null
     })
     expect(outcome).toEqual({ ok: false, code: 'TOOL_PREPARED_INVALID' })
     expect(executions).toBe(0)

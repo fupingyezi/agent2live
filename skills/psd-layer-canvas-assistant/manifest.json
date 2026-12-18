@@ -1,7 +1,7 @@
 {
   "schemaVersion": "skill-manifest/1",
   "id": "psd-layer-canvas-assistant",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "title": "PSD 图层画布助手",
   "description": "约束图层候选生成、像素修改与预览证据。",
   "instructions": "instructions.md",
@@ -19,7 +19,8 @@
     "asset.generate",
     "layer.intersect_mask",
     "layer.split_by_color",
-    "layer.split_by_occlusion"
+    "layer.split_by_occlusion",
+    "layer.split_by_path"
   ],
   "limits": {
     "maxReferenceBytes": 262144,

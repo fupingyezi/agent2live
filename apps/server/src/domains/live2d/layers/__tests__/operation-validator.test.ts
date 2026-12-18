@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import {
+  cutPathFragmentModelRef,
+  cutPathHashOf,
   LIVE2D_LAYER_DOCUMENT_SCHEMA,
+  type Live2DLayerCutPath,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
@@ -528,17 +531,266 @@ describe('createLayerOperationAssetLookup', () => {
           'live2d-layer-asset:arun_one',
           'live2d-layer-asset:arun_two',
           'live2d-layer-preview:l2ddoc_one'
-        ]
+        ],
+        modelRefs: [null, null, null]
       })
       expect(lookup('ast_text')).toEqual({
         mediaType: 'text/plain',
         width: null,
         height: null,
-        sourceRefs: []
+        sourceRefs: [],
+        modelRefs: []
       })
       expect(lookup('ast_missing')).toBeNull()
     } finally {
       db.close()
     }
+  })
+})
+
+const GATE_CUT_PATH: Live2DLayerCutPath = {
+  targetLayerId: 'l1',
+  points: [
+    { x: 50, y: 0 },
+    { x: 50, y: 200 }
+  ],
+  frontPoint: { x: 25, y: 100 }
+}
+const GATE_HASH = cutPathHashOf(GATE_CUT_PATH)
+const gateMarker = (slot: 'a' | 'b', hash = GATE_HASH) =>
+  cutPathFragmentModelRef({ width: 100, height: 200, slot, cutPathHash: hash })
+
+function gateCutPathAssets(): LayerOperationAssetLookup {
+  return createKnownImageAssetLookup([
+    {
+      id: 'ast_front_px',
+      width: 100,
+      height: 200,
+      sourceRef: `live2d-layer-asset:${RUN_ID}`,
+      modelRefs: [gateMarker('a')]
+    },
+    {
+      id: 'ast_front_preview',
+      width: 100,
+      height: 200,
+      sourceRef: `live2d-layer-asset:${RUN_ID}`,
+      modelRefs: [gateMarker('a')]
+    },
+    {
+      id: 'ast_back_px',
+      width: 100,
+      height: 200,
+      sourceRef: `live2d-layer-asset:${RUN_ID}`,
+      modelRefs: [gateMarker('b')]
+    },
+    {
+      id: 'ast_back_preview',
+      width: 100,
+      height: 200,
+      sourceRef: `live2d-layer-asset:${RUN_ID}`,
+      modelRefs: [gateMarker('b')]
+    },
+    {
+      id: 'ast_other_hash_px',
+      width: 100,
+      height: 200,
+      sourceRef: `live2d-layer-asset:${RUN_ID}`,
+      modelRefs: [gateMarker('a', 'f'.repeat(64))]
+    },
+    {
+      id: 'ast_split_by_color_px',
+      width: 100,
+      height: 200,
+      sourceRef: `live2d-layer-asset:${RUN_ID}`,
+      modelRefs: ['live2d-layer-split@100x200']
+    }
+  ])
+}
+
+function gateBackLayer(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: 'l1_back',
+    name: 'body back',
+    role: 'other',
+    bbox: [0, 0, 100, 200],
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal',
+    previewAssetId: 'ast_back_preview',
+    pixelAssetId: 'ast_back_px',
+    locked: false,
+    ...overrides
+  }
+}
+
+function gateValidOperations(): Array<Record<string, unknown>> {
+  return [
+    {
+      type: 'replace_layer_pixels',
+      layerId: 'l1',
+      assetId: 'ast_front_px',
+      previewAssetId: 'ast_front_preview',
+      width: 100,
+      height: 200
+    },
+    { type: 'add_layer', layer: gateBackLayer() },
+    { type: 'reorder_layer', layerId: 'l1_back', toIndex: 0 }
+  ]
+}
+
+function applyGateCutPath(operations: unknown[], cutPath: Live2DLayerCutPath = GATE_CUT_PATH) {
+  return applyLayerOperationBatch({
+    storedState: layerDocument(),
+    actor: 'ai',
+    run: AI_RUN,
+    cutPath,
+    lookupAsset: gateCutPathAssets(),
+    operations
+  })
+}
+
+describe('cut path operation gate', () => {
+  it('accepts the deterministic front/back mapping with the back layer adjacent below', () => {
+    const next = applyGateCutPath(gateValidOperations())
+    expect(next.items.map((item) => item.id)).toEqual(['l1_back', 'l1', 'l2', 'l3', 'l4'])
+    expect(next.items[1]).toMatchObject({
+      pixelAssetId: 'ast_front_px',
+      previewAssetId: 'ast_front_preview'
+    })
+    expect(next.items[0]).toMatchObject({
+      id: 'l1_back',
+      role: 'other',
+      pixelAssetId: 'ast_back_px',
+      previewAssetId: 'ast_back_preview'
+    })
+  })
+
+  it('rejects assets not produced by the frozen cut path or with swapped slots', () => {
+    for (const assetId of ['ast_split_by_color_px', 'ast_other_hash_px']) {
+      const error = captureAppError(() =>
+        applyGateCutPath([
+          {
+            type: 'replace_layer_pixels',
+            layerId: 'l1',
+            assetId,
+            width: 100,
+            height: 200
+          },
+          { type: 'add_layer', layer: gateBackLayer() },
+          { type: 'reorder_layer', layerId: 'l1_back', toIndex: 0 }
+        ])
+      )
+      expect(error.code).toBe('REQUEST_INVALID')
+      expect(String(error.details.reason)).toContain('cut path')
+    }
+    const swapped = captureAppError(() =>
+      applyGateCutPath([
+        {
+          type: 'replace_layer_pixels',
+          layerId: 'l1',
+          assetId: 'ast_back_px',
+          width: 100,
+          height: 200
+        },
+        { type: 'add_layer', layer: gateBackLayer({ pixelAssetId: 'ast_front_px' }) },
+        { type: 'reorder_layer', layerId: 'l1_back', toIndex: 0 }
+      ])
+    )
+    expect(swapped.code).toBe('REQUEST_INVALID')
+  })
+})
+
+describe('cut path operation gate shape rejections', () => {
+  it('rejects missing pieces, wrong back layer shape and wrong ordering', () => {
+    const noReplace = captureAppError(() =>
+      applyGateCutPath([
+        { type: 'add_layer', layer: gateBackLayer() },
+        { type: 'reorder_layer', layerId: 'l1_back', toIndex: 0 }
+      ])
+    )
+    expect(noReplace.code).toBe('REQUEST_INVALID')
+    const noAdd = captureAppError(() =>
+      applyGateCutPath([
+        {
+          type: 'replace_layer_pixels',
+          layerId: 'l1',
+          assetId: 'ast_front_px',
+          width: 100,
+          height: 200
+        }
+      ])
+    )
+    expect(noAdd.code).toBe('REQUEST_INVALID')
+    const wrongBbox = captureAppError(() =>
+      applyGateCutPath([
+        ...gateValidOperations().slice(0, 2),
+        { type: 'add_layer', layer: gateBackLayer({ bbox: [0, 0, 50, 200] }) },
+        { type: 'reorder_layer', layerId: 'l1_back', toIndex: 0 }
+      ])
+    )
+    expect(wrongBbox.code).toBe('REQUEST_INVALID')
+    const wrongRole = captureAppError(() =>
+      applyGateCutPath([
+        ...gateValidOperations().slice(0, 2),
+        { type: 'add_layer', layer: gateBackLayer({ role: 'body' }) },
+        { type: 'reorder_layer', layerId: 'l1_back', toIndex: 0 }
+      ])
+    )
+    expect(wrongRole.code).toBe('REQUEST_INVALID')
+    const wrongOrder = captureAppError(() =>
+      applyGateCutPath([
+        {
+          type: 'replace_layer_pixels',
+          layerId: 'l1',
+          assetId: 'ast_front_px',
+          width: 100,
+          height: 200
+        },
+        { type: 'add_layer', layer: gateBackLayer() }
+      ])
+    )
+    expect(wrongOrder.code).toBe('REQUEST_INVALID')
+    expect(String(wrongOrder.details.reason)).toContain('above')
+  })
+})
+
+describe('cut path operation gate bypass', () => {
+  it('leaves non-cut-path batches unchanged', () => {
+    const next = applyLayerOperationBatch({
+      storedState: layerDocument(),
+      actor: 'ai',
+      run: AI_RUN,
+      lookupAsset: knownAssets(),
+      operations: [replaceOperation()]
+    })
+    expect(next.items[0]?.pixelAssetId).toBe('ast_pixels')
+  })
+})
+
+describe('cut path gate coexisting operations', () => {
+  it('keeps unrelated target-layer add_layer operations alongside the back fragment', () => {
+    const next = applyGateCutPath([
+      {
+        type: 'replace_layer_pixels',
+        layerId: 'l1',
+        assetId: 'ast_front_px',
+        width: 100,
+        height: 200
+      },
+      {
+        type: 'add_layer',
+        layer: gateBackLayer({
+          id: 'l_extra',
+          name: 'other target split',
+          pixelAssetId: 'ast_split_by_color_px',
+          previewAssetId: 'ast_split_by_color_px'
+        })
+      },
+      { type: 'add_layer', layer: gateBackLayer() },
+      { type: 'reorder_layer', layerId: 'l1_back', toIndex: 0 }
+    ])
+    const ids = next.items.map((item) => item.id)
+    expect(ids.indexOf('l1')).toBe(ids.indexOf('l1_back') + 1)
+    expect(ids).toContain('l_extra')
   })
 })

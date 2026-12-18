@@ -4,6 +4,7 @@ import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
 import {
   LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
+  cutPathHashOf,
   hashCanonical,
   isTerminalRunStatus,
   live2dLayerAgentProposalSchema,
@@ -2079,6 +2080,279 @@ describe('live2d layer occlusion pipeline', () => {
         expect.arrayContaining(['layer.reference', 'layer.split_by_occlusion', 'layer.preview'])
       )
       expect(children.filter((child) => child.definitionId === LIVE2D_LAYERS_VERIFY_ID)).toHaveLength(2)
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+const FACE_CUT_PATH = {
+  targetLayerId: 'l_face',
+  points: [
+    { x: 160, y: 0 },
+    { x: 160, y: 480 }
+  ],
+  frontPoint: { x: 80, y: 240 }
+}
+
+function cutPathScriptGenerate(fixture: Fixture): ChatGenerate {
+  let seq = 0
+  return (request) => {
+    const messages = toolMessages(request)
+    if (messages.length === 0) {
+      seq += 1
+      return chatResult('', [
+        toolCall(`cut-script-${String(seq)}`, 'layer.split_by_path', {
+          documentId: fixture.documentId,
+          layerId: 'l_face'
+        })
+      ])
+    }
+    const split = messages[0]?.value
+    const splitOutput =
+      split?.ok === true && split.output !== null && typeof split.output === 'object'
+        ? (split.output as Record<string, unknown>)
+        : null
+    if (splitOutput === null) return chatResult('路径拆分失败，返回空操作')
+    const fragments = Array.isArray(splitOutput.fragments)
+      ? (splitOutput.fragments as Array<Record<string, unknown>>)
+      : []
+    const [front, back] = fragments
+    if (!front || !back) return chatResult('路径拆分结果无效，返回空操作')
+    const face = fixture.state.items.find((item) => item.id === 'l_face')!
+    const operations: LayerOperation[] = [
+      {
+        type: 'replace_layer_pixels',
+        layerId: 'l_face',
+        assetId: String(front.pixelAssetId),
+        previewAssetId: String(front.previewAssetId),
+        width: face.bbox[2] - face.bbox[0],
+        height: face.bbox[3] - face.bbox[1]
+      },
+      {
+        type: 'add_layer',
+        layer: {
+          id: 'l_face_split_b',
+          name: 'l_face split b',
+          role: 'other',
+          bbox: face.bbox,
+          visible: face.visible,
+          opacity: face.opacity,
+          blendMode: face.blendMode,
+          previewAssetId: String(back.previewAssetId),
+          pixelAssetId: String(back.pixelAssetId),
+          locked: false
+        }
+      },
+      { type: 'reorder_layer', layerId: 'l_face_split_b', toIndex: 1 }
+    ]
+    if (messages.length === 1) {
+      seq += 1
+      return chatResult('', [
+        toolCall(`cut-script-${String(seq)}`, 'layer.preview', {
+          documentId: fixture.documentId,
+          operations
+        })
+      ])
+    }
+    const preview = messages[1]?.value
+    const previewOutput =
+      preview?.ok === true && preview.output !== null && typeof preview.output === 'object'
+        ? (preview.output as Record<string, unknown>)
+        : null
+    return chatResult(
+      JSON.stringify({
+        schemaVersion: 'live2d-layer-script/3',
+        operations,
+        previewAssetIds:
+          previewOutput === null
+            ? []
+            : [String(previewOutput.beforeAssetId), String(previewOutput.afterAssetId)],
+        summary: '按用户切分线拆分完成'
+      })
+    )
+  }
+}
+
+describe('live2d layer cut path input', () => {
+  it('freezes a valid cut path into the run context and rejects invalid requests', async () => {
+    const app = await layerTestApp()
+    const seed = await seedLive2DM0(app)
+    const fixture = await seedLayerDocument(app, seed)
+    installProvider(app, blockingGenerate())
+    try {
+      const response = await app.app.inject({
+        method: 'POST',
+        url: `/api/v1/live2d-documents/${fixture.documentId}/layer-agent-runs`,
+        headers: { ...app.auth, 'idempotency-key': 'layer-agent-cut-path-valid' },
+        payload: {
+          intent: '按切分线拆分',
+          selectionMaskAssetId: null,
+          selectionLayerId: null,
+          cutPath: FACE_CUT_PATH,
+          targetLayerIds: fixture.targetLayerIds,
+          expectedDocumentRowVersion: fixture.rowVersion
+        }
+      })
+      expect(response.statusCode).toBe(202)
+      const started = response.json<{ agentRunId: string }>()
+      const run = await app.services.agent.harness.getRun(started.agentRunId)
+      expect(run?.context).toMatchObject({ cutPath: FACE_CUT_PATH })
+      await app.services.agent.harness.interrupt(started.agentRunId)
+      const settled = await terminalRun(app, started.agentRunId)
+      expect(settled.status).toBe('cancelled')
+
+      const invalidPaths = [
+        {
+          ...FACE_CUT_PATH,
+          points: [
+            { x: -1, y: 0 },
+            { x: 160, y: 480 }
+          ]
+        },
+        { ...FACE_CUT_PATH, targetLayerId: 'l_body' },
+        { ...FACE_CUT_PATH, targetLayerId: fixture.lockedLayerId },
+        { ...FACE_CUT_PATH, frontPoint: { x: 400, y: 240 } },
+        {
+          ...FACE_CUT_PATH,
+          points: [
+            { x: 100, y: 100 },
+            { x: 200, y: 200 },
+            { x: 200, y: 100 },
+            { x: 100, y: 200 }
+          ],
+          frontPoint: { x: 150, y: 300 }
+        }
+      ]
+      for (const [index, cutPath] of invalidPaths.entries()) {
+        const bad = await app.app.inject({
+          method: 'POST',
+          url: `/api/v1/live2d-documents/${fixture.documentId}/layer-agent-runs`,
+          headers: { ...app.auth, 'idempotency-key': `layer-agent-cut-path-bad-${String(index)}` },
+          payload: {
+            intent: '按切分线拆分',
+            selectionMaskAssetId: null,
+            selectionLayerId: null,
+            cutPath,
+            targetLayerIds: fixture.targetLayerIds,
+            expectedDocumentRowVersion: fixture.rowVersion
+          }
+        })
+        expect(bad.statusCode).toBe(400)
+        expect(bad.json()).toMatchObject({ error: { code: 'REQUEST_INVALID' } })
+      }
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+describe('live2d layer cut path pipeline', () => {
+  it('splits via the frozen cut path and records a candidate with front on top', async () => {
+    const app = await layerTestApp()
+    const seed = await seedLive2DM0(app)
+    const fixture = await seedLayerDocument(app, seed)
+    installProvider(
+      app,
+      routedGenerate({
+        analyze: analyzeGenerate(),
+        script: cutPathScriptGenerate(fixture),
+        verify: verifyGenerate()
+      })
+    )
+    try {
+      const response = await app.app.inject({
+        method: 'POST',
+        url: `/api/v1/live2d-documents/${fixture.documentId}/layer-agent-runs`,
+        headers: { ...app.auth, 'idempotency-key': 'layer-agent-cut-path-flow' },
+        payload: {
+          intent: '按切分线拆分',
+          selectionMaskAssetId: null,
+          selectionLayerId: null,
+          cutPath: FACE_CUT_PATH,
+          targetLayerIds: ['l_face'],
+          expectedDocumentRowVersion: fixture.rowVersion
+        }
+      })
+      expect(response.statusCode).toBe(202)
+      const started = response.json<{ agentRunId: string }>()
+      const settled = await terminalRun(app, started.agentRunId)
+      expect(settled.status).toBe('completed')
+      const candidate = await waitFor(() => app.services.live2dEditRuns.findByAgentRunId(started.agentRunId))
+      expect(candidate.status).toBe('preview_ready')
+      expect(candidate.context).toMatchObject({
+        cutPathTargetLayerId: 'l_face',
+        cutPathHash: cutPathHashOf(FACE_CUT_PATH)
+      })
+      const candidateState = live2dLayerDocumentStateSchema.parse(candidate.candidateState)
+      const ids = candidateState.items.map((item) => item.id)
+      const frontIndex = ids.indexOf('l_face')
+      const backIndex = ids.indexOf('l_face_split_b')
+      expect(frontIndex).toBe(backIndex + 1)
+      expect(candidateState.items[backIndex]).toMatchObject({ role: 'other' })
+      const children = await app.services.agent.store.listChildRuns(started.agentRunId)
+      const scriptRun = children.find((child) => child.definitionId === LIVE2D_LAYERS_SCRIPT_ID)!
+      const requestedTools = (await app.services.agent.store.readEvents(scriptRun.id, 0))
+        .filter((event) => event.kind === 'tool.call.requested')
+        .map((event) => (event.payload as { call?: { name?: string } }).call?.name ?? '')
+      expect(requestedTools).toContain('layer.split_by_path')
+      expect(requestedTools).not.toContain('layer.split_by_color')
+      expect(requestedTools).not.toContain('layer.split_by_occlusion')
+    } finally {
+      await app.close()
+    }
+  })
+})
+
+describe('live2d layer cut path pipeline rejection', () => {
+  it('blocks a proposal that ignores the frozen cut path', async () => {
+    const app = await layerTestApp()
+    const seed = await seedLive2DM0(app)
+    const fixture = await seedLayerDocument(app, seed)
+    installProvider(
+      app,
+      routedGenerate({
+        analyze: analyzeGenerate(),
+        script: () =>
+          chatResult(
+            JSON.stringify({
+              schemaVersion: 'live2d-layer-script/3',
+              operations: [{ type: 'rename_layer', layerId: 'l_face', name: 'ignored path' }],
+              previewAssetIds: [],
+              summary: '忽略了用户切分线'
+            })
+          ),
+        verify: verifyGenerate()
+      })
+    )
+    try {
+      const response = await app.app.inject({
+        method: 'POST',
+        url: `/api/v1/live2d-documents/${fixture.documentId}/layer-agent-runs`,
+        headers: { ...app.auth, 'idempotency-key': 'layer-agent-cut-path-ignored' },
+        payload: {
+          intent: '按切分线拆分',
+          selectionMaskAssetId: null,
+          selectionLayerId: null,
+          cutPath: FACE_CUT_PATH,
+          targetLayerIds: ['l_face'],
+          expectedDocumentRowVersion: fixture.rowVersion
+        }
+      })
+      expect(response.statusCode).toBe(202)
+      const started = response.json<{ agentRunId: string }>()
+      const settled = await terminalRun(app, started.agentRunId)
+      expect(settled.status).toBe('completed')
+      expect(settled.output).toMatchObject({
+        kind: 'proposal',
+        payload: {
+          operations: [],
+          evidence: { summary: expect.stringContaining('确定性校验未通过') }
+        }
+      })
+      const children = await app.services.agent.store.listChildRuns(started.agentRunId)
+      expect(children.some((child) => child.definitionId === LIVE2D_LAYERS_VERIFY_ID)).toBe(false)
+      expect(app.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
     } finally {
       await app.close()
     }

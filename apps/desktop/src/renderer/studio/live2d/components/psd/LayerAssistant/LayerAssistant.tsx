@@ -18,7 +18,7 @@ import {
 import { interruptAgentRun, queryKeys, steerAgentRun, uploadAsset } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { failureText } from '@studio/components'
-import { Image as ImageIcon, Layers } from 'lucide-react'
+import { Image as ImageIcon, Layers, Scissors } from 'lucide-react'
 import {
   AgentChat,
   AgentModelSelect,
@@ -36,13 +36,15 @@ import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
   cssTokenColor,
+  cutPathRequestOf,
   formatPixelCount,
   layerCandidateComparison,
   layerCandidateReview,
   maskPngBlob,
   readLayerDocumentState,
   selectionSummary,
-  type LayerCandidateReview
+  type LayerCandidateReview,
+  type PsdCutPathDraft
 } from '../../../views/PsdView/psd-view'
 import styles from '../../../views/PsdView/PsdView.module.scss'
 
@@ -51,6 +53,7 @@ export interface LayerAssistantProps {
   state: Live2DLayerDocumentState
   selectedLayerIds: readonly string[]
   selection: PsdSelection | null
+  cutPath: PsdCutPathDraft | null
   dirty: boolean
   busy: boolean
   onPreviewCandidate(candidate: Live2DEditRunDto): void
@@ -59,6 +62,7 @@ export interface LayerAssistantProps {
   onActiveCandidateChange(candidate: Live2DEditRunDto | null): void
   onClearSelection?(): void
   onRemoveLayerSelection?(layerId: string): void
+  onClearCutPath?(): void
 }
 
 interface CandidatePreviewProps {
@@ -394,11 +398,101 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
   )
 }
 
+interface LayerAssistantChipsProps {
+  state: Live2DLayerDocumentState
+  targetLayers: readonly Live2DLayerDocumentState['items'][number][]
+  cutPath: PsdCutPathDraft | null
+  selection: PsdSelection | null
+  selectionPixels: number
+  onRemoveLayerSelection?(layerId: string): void
+  onClearCutPath?(): void
+  onClearSelection?(): void
+}
+
+const LayerAssistantChips: React.FC<LayerAssistantChipsProps> = ({
+  state,
+  targetLayers,
+  cutPath,
+  selection,
+  selectionPixels,
+  onRemoveLayerSelection,
+  onClearCutPath,
+  onClearSelection
+}) => (
+  <>
+    {targetLayers.map((item) => (
+      <AssistantChip
+        key={item.id}
+        icon={<Layers size={12} aria-hidden="true" />}
+        {...(onRemoveLayerSelection === undefined
+          ? {}
+          : {
+              removeLabel: `取消选择图层 ${item.name}`,
+              onRemove: () => onRemoveLayerSelection(item.id)
+            })}
+      >
+        图层 {item.name}
+      </AssistantChip>
+    ))}
+    {cutPath !== null ? (
+      <AssistantChip
+        icon={<Scissors size={12} aria-hidden="true" />}
+        {...(onClearCutPath === undefined ? {} : { onRemove: onClearCutPath, removeLabel: '清除切分线' })}
+      >
+        切分线 ·{' '}
+        {state.items.find((item) => item.id === cutPath.targetLayerId)?.name ?? cutPath.targetLayerId}
+        {cutPath.frontPoint === null ? ' · 待选前片' : ' · 前片已选'}
+      </AssistantChip>
+    ) : null}
+    {selection !== null ? (
+      <AssistantChip
+        icon={<ImageIcon size={12} aria-hidden="true" />}
+        {...(onClearSelection === undefined
+          ? {}
+          : { onRemove: onClearSelection, removeLabel: '清空选区上下文' })}
+      >
+        选区 {formatPixelCount(selectionPixels)} px
+      </AssistantChip>
+    ) : null}
+  </>
+)
+
+interface AssistantLineInput {
+  selected: boolean
+  cutPathPending: boolean
+  cutPathTargetMissing: boolean
+  selectionPixels: number | null
+  targetLayerCount: number
+}
+
+function assistantLineOf(input: AssistantLineInput): string {
+  if (input.selected) return '改动已就绪，可进入审查。'
+  if (input.cutPathPending) return '在画布上点击前片一侧。'
+  if (input.cutPathTargetMissing) return '切分线目标图层未选中。'
+  if (input.selectionPixels !== null) {
+    return `当前选区共 ${formatPixelCount(input.selectionPixels)} px，描述调整需求。`
+  }
+  if (input.targetLayerCount > 0) return '选定图层已就绪，描述调整需求。'
+  return '在选定图层或选区内描述调整需求。'
+}
+
+function cutPathFlagsOf(
+  cutPath: PsdCutPathDraft | null,
+  targetLayerIds: readonly string[]
+): { pending: boolean; targetMissing: boolean } {
+  if (cutPath === null) return { pending: false, targetMissing: false }
+  return {
+    pending: cutPath.frontPoint === null,
+    targetMissing: !targetLayerIds.includes(cutPath.targetLayerId)
+  }
+}
+
 export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   document,
   state,
   selectedLayerIds,
   selection,
+  cutPath,
   dirty,
   busy,
   onPreviewCandidate,
@@ -406,7 +500,8 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   onRejectCandidate,
   onActiveCandidateChange,
   onClearSelection,
-  onRemoveLayerSelection
+  onRemoveLayerSelection,
+  onClearCutPath
 }) => {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -493,6 +588,8 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const start = (intentText = chat.draft): void => {
     const intent = intentText.trim()
     if (intent.length === 0 || targetLayerIds.length === 0) return
+    if (cutPathPending || cutPathTargetMissing) return
+    const readyCutPath = cutPath === null ? null : cutPathRequestOf(cutPath)
     void runAction('start', async () => {
       const maskAssetId =
         selection === null
@@ -506,6 +603,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         intent,
         selectionMaskAssetId: maskAssetId,
         selectionLayerId: selection?.layerId ?? null,
+        ...(readyCutPath === null ? {} : { cutPath: readyCutPath }),
         targetLayerIds,
         expectedDocumentRowVersion: document.rowVersion,
         ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
@@ -515,6 +613,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       setRunId(started.agentRunId)
       setRunStatus('queued')
       setSubmittedIntent(intent)
+      onClearCutPath?.()
       await queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) })
     })
   }
@@ -541,6 +640,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     setRunId(null)
     setRunStatus(null)
     setSubmittedIntent(null)
+    onClearCutPath?.()
   }
 
   const selectSession = (id: string): void => {
@@ -568,47 +668,27 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const targetLayers = targetLayerIds
     .map((layerId) => state.items.find((item) => item.id === layerId))
     .filter((item): item is Live2DLayerDocumentState['items'][number] => item !== undefined)
+  const { pending: cutPathPending, targetMissing: cutPathTargetMissing } = cutPathFlagsOf(
+    cutPath,
+    targetLayerIds
+  )
   const startDisabled =
-    busy || busyAction !== null || dirty || chat.draft.trim().length === 0 || targetLayerIds.length === 0
-  const assistantLine =
-    selectedCandidate !== null
-      ? '改动已就绪，可进入审查。'
-      : selection !== null
-        ? `当前选区共 ${formatPixelCount(selectionSummaryValue.pixels)} px，描述调整需求。`
-        : targetLayers.length > 0
-          ? '选定图层已就绪，描述调整需求。'
-          : '在选定图层或选区内描述调整需求。'
+    busy ||
+    busyAction !== null ||
+    dirty ||
+    chat.draft.trim().length === 0 ||
+    targetLayerIds.length === 0 ||
+    cutPathPending ||
+    cutPathTargetMissing
+  const assistantLine = assistantLineOf({
+    selected: selectedCandidate !== null,
+    cutPathPending,
+    cutPathTargetMissing,
+    selectionPixels: selection === null ? null : selectionSummaryValue.pixels,
+    targetLayerCount: targetLayers.length
+  })
 
   const chatIntent = selectedCandidate?.intent ?? submittedIntent
-
-  const chips = (
-    <>
-      {targetLayers.map((item) => (
-        <AssistantChip
-          key={item.id}
-          icon={<Layers size={12} aria-hidden="true" />}
-          {...(onRemoveLayerSelection === undefined
-            ? {}
-            : {
-                removeLabel: `取消选择图层 ${item.name}`,
-                onRemove: () => onRemoveLayerSelection(item.id)
-              })}
-        >
-          图层 {item.name}
-        </AssistantChip>
-      ))}
-      {selection !== null ? (
-        <AssistantChip
-          icon={<ImageIcon size={12} aria-hidden="true" />}
-          {...(onClearSelection === undefined
-            ? {}
-            : { onRemove: onClearSelection, removeLabel: '清空选区上下文' })}
-        >
-          选区 {formatPixelCount(selectionSummaryValue.pixels)} px
-        </AssistantChip>
-      ) : null}
-    </>
-  )
 
   const runActive = runId !== null && (runStatus === null || !isTerminalRunStatus(runStatus))
   const projection = projectAgentMessages(chat.messages, {
@@ -657,7 +737,19 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       dock={
         candidatesQuery.isError ? <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice> : null
       }
-      composerReferences={chips}
+      composerReferences={
+        <LayerAssistantChips
+          state={state}
+          targetLayers={targetLayers}
+          cutPath={cutPath}
+          selection={selection}
+          selectionPixels={selectionSummaryValue.pixels}
+          {...(onRemoveLayerSelection === undefined ? {} : { onRemoveLayerSelection })}
+          {...(onClearCutPath === undefined ? {} : { onClearCutPath })}
+          {...(onClearSelection === undefined ? {} : { onClearSelection })}
+        />
+      }
+      {...(cutPathPending ? { composerHint: '点击画布选择前片一侧' } : {})}
       modelSelect={() => (
         <AgentModelSelect
           providers={chat.providers}

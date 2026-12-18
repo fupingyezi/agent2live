@@ -127,11 +127,15 @@ interface CanvasProps {
   selectedLayerIds?: string[]
   activeLayerId?: string | null
   readOnly?: boolean
+  cutPathBounds?: readonly [number, number, number, number] | null
+  awaitingCutPathFront?: boolean
 }
 
 function renderCanvas(props: CanvasProps = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const onMaskResult = vi.fn<(selection: PsdSelection) => void>()
+  const onCutPathPoints = vi.fn()
+  const onCutPathFrontPick = vi.fn()
   const handlers = {
     onNudgeSelection: vi.fn(),
     onCommitSelectionMove: vi.fn(),
@@ -149,12 +153,16 @@ function renderCanvas(props: CanvasProps = {}) {
         tolerance={24}
         contiguous
         readOnly={props.readOnly ?? false}
+        cutPathBounds={props.cutPathBounds ?? null}
+        awaitingCutPathFront={props.awaitingCutPathFront ?? false}
+        onCutPathPoints={onCutPathPoints}
+        onCutPathFrontPick={onCutPathFrontPick}
         onMaskResult={onMaskResult}
         {...handlers}
       />
     </QueryClientProvider>
   )
-  return { ...view, onMaskResult, ...handlers }
+  return { ...view, onMaskResult, onCutPathPoints, onCutPathFrontPick, ...handlers }
 }
 
 function drag(canvas: HTMLElement, from: [number, number], to: [number, number]): void {
@@ -307,5 +315,41 @@ describe('PsdCanvas selected layer bounds', () => {
     expect(canvasContext.lineWidth).toBe(2)
     expect(strokeRect).toHaveBeenCalledWith(1, 1, 30, 30)
     expect(strokeRect).toHaveBeenCalledWith(11, 21, 6, 2)
+  })
+})
+
+describe('PsdCanvas cut path line tool', () => {
+  it('emits an open path clamped to the target bbox without producing a selection mask', () => {
+    const { onMaskResult, onCutPathPoints } = renderCanvas({
+      tool: 'line',
+      activeLayerId: 'face',
+      cutPathBounds: [10, 20, 18, 24]
+    })
+    const canvas = screen.getByTestId('psd-canvas')
+
+    drag(canvas, [0, 0], [31, 31])
+
+    expect(onMaskResult).not.toHaveBeenCalled()
+    expect(onCutPathPoints).toHaveBeenCalledWith([
+      { x: 10, y: 20 },
+      { x: 18, y: 24 }
+    ])
+  })
+
+  it('routes a canvas click to the front-side picker while awaiting the front side', () => {
+    const { onMaskResult, onCutPathPoints, onCutPathFrontPick } = renderCanvas({
+      tool: 'line',
+      activeLayerId: 'face',
+      cutPathBounds: [10, 20, 18, 24],
+      awaitingCutPathFront: true
+    })
+    const canvas = screen.getByTestId('psd-canvas')
+
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 5, clientY: 5, pointerId: 1 })
+    fireEvent.pointerUp(canvas, { pointerId: 1 })
+
+    expect(onCutPathFrontPick).toHaveBeenCalledWith({ x: 5, y: 5 })
+    expect(onCutPathPoints).not.toHaveBeenCalled()
+    expect(onMaskResult).not.toHaveBeenCalled()
   })
 })

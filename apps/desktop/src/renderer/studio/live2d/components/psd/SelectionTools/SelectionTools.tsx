@@ -17,6 +17,8 @@ export interface SelectionToolsProps {
   onContiguousChange(contiguous: boolean): void
   hasSelection: boolean
   canSelect: boolean
+  /** 没有可锁定目标层时禁用切分线工具。 */
+  canCutLine?: boolean
   moving: boolean
   onSelectAll(): void
   onClear(): void
@@ -35,6 +37,7 @@ export interface SelectionToolsComponentProps extends SelectionToolsProps {
 
 interface ToolGroupProps {
   tool: SelectionTool
+  canCutLine: boolean
   onToolChange(tool: SelectionTool): void
 }
 
@@ -74,7 +77,8 @@ const TOOL_ENTRIES: ReadonlyArray<{ tool: SelectionTool; label: string }> = [
   { tool: 'wand', label: '魔棒' },
   { tool: 'lasso', label: '套索' },
   { tool: 'polygon', label: '多边形' },
-  { tool: 'rect', label: '矩形' }
+  { tool: 'rect', label: '矩形' },
+  { tool: 'line', label: '切分线' }
 ]
 
 const BOOLEAN_ENTRIES: ReadonlyArray<{ op: MaskBooleanOperation; label: string }> = [
@@ -95,7 +99,8 @@ export const SELECTION_TOOL_LABELS: Record<SelectionTool, string> = {
   wand: '魔棒',
   lasso: '套索',
   polygon: '多边形',
-  rect: '矩形'
+  rect: '矩形',
+  line: '切分线'
 }
 
 export const SELECTION_BOOLEAN_LABELS: Record<MaskBooleanOperation, string> = {
@@ -117,13 +122,14 @@ function editableTarget(target: EventTarget | null): boolean {
   )
 }
 
-const ToolGroup: React.FC<ToolGroupProps> = ({ tool, onToolChange }) => {
+const ToolGroup: React.FC<ToolGroupProps> = ({ tool, canCutLine, onToolChange }) => {
   return (
     <div className={styles.controlGroup} role="group" aria-label="选区方式">
       {TOOL_ENTRIES.map((entry) => (
         <Toggle
           key={entry.tool}
           pressed={tool === entry.tool}
+          disabled={entry.tool === 'line' && !canCutLine}
           className={styles.toolChip!}
           onPressedChange={() => onToolChange(entry.tool)}
         >
@@ -265,6 +271,17 @@ const SelectionActions: React.FC<SelectionActionsProps> = ({
   )
 }
 
+function handleToolbarKeyDown(
+  event: React.KeyboardEvent<HTMLElement>,
+  onToolChange: (tool: SelectionTool) => void
+): void {
+  if (event.ctrlKey || event.metaKey || event.altKey || editableTarget(event.target)) return
+  const tool = TOOL_SHORTCUTS[event.key.toLowerCase()]
+  if (tool === undefined) return
+  event.preventDefault()
+  onToolChange(tool)
+}
+
 export const SelectionTools: React.FC<SelectionToolsComponentProps> = ({
   layout = 'toolbar',
   disabled = false,
@@ -273,22 +290,18 @@ export const SelectionTools: React.FC<SelectionToolsComponentProps> = ({
   const [radiusText, setRadiusText] = React.useState('1')
   const radius = Math.max(0, Math.trunc(Number(radiusText)) || 0)
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
-    if (event.ctrlKey || event.metaKey || event.altKey || editableTarget(event.target)) return
-    const tool = TOOL_SHORTCUTS[event.key.toLowerCase()]
-    if (tool === undefined) return
-    event.preventDefault()
-    props.onToolChange(tool)
-  }
-
   const toolbar = (
     <section
       className={styles.selectionToolbar}
       role="toolbar"
       aria-label="选区工具"
-      onKeyDown={handleKeyDown}
+      onKeyDown={(event) => handleToolbarKeyDown(event, props.onToolChange)}
     >
-      <ToolGroup tool={props.tool} onToolChange={props.onToolChange} />
+      <ToolGroup
+        tool={props.tool}
+        canCutLine={props.canCutLine ?? props.canSelect}
+        onToolChange={props.onToolChange}
+      />
       <span className={styles.toolbarDivider} aria-hidden="true" />
       <BooleanGroup
         booleanOp={props.booleanOp}
