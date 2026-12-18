@@ -316,6 +316,121 @@ describe('layer pixel access', () => {
   })
 })
 
+async function candidateLayerDeps(): Promise<{
+  documents: LayerAgentToolDeps['documents']
+  assets: LayerAgentToolDeps['assets']
+}> {
+  const red = await sharp({
+    create: { width: 20, height: 20, channels: 4, background: { r: 200, g: 20, b: 20, alpha: 1 } }
+  })
+    .png()
+    .toBuffer()
+  const blue = await sharp({
+    create: { width: 20, height: 20, channels: 4, background: { r: 20, g: 20, b: 200, alpha: 1 } }
+  })
+    .png()
+    .toBuffer()
+  const green = await sharp({
+    create: { width: 10, height: 10, channels: 4, background: { r: 20, g: 200, b: 20, alpha: 1 } }
+  })
+    .png()
+    .toBuffer()
+  const stored = new Map<string, { bytes: Buffer; width: number; height: number }>([
+    ['ast_red', { bytes: red, width: 20, height: 20 }],
+    ['ast_blue', { bytes: blue, width: 20, height: 20 }],
+    ['ast_green', { bytes: green, width: 10, height: 10 }]
+  ])
+  const assets = {
+    getAsset(assetId: string) {
+      const asset = stored.get(assetId)
+      if (!asset) throw new Error(`missing asset ${assetId}`)
+      return { id: assetId, mediaType: 'image/png', width: asset.width, height: asset.height }
+    },
+    openContent(assetId: string) {
+      const asset = stored.get(assetId)
+      if (!asset) throw new Error(`missing asset ${assetId}`)
+      return {
+        asset: { id: assetId, mediaType: 'image/png', width: asset.width, height: asset.height },
+        bytes: asset.bytes
+      }
+    },
+    async ingestGenerated(input: { bytes: Buffer; mimeType: string }) {
+      return { asset: { id: 'ast_crop', mediaType: input.mimeType, width: 1, height: 1 } }
+    }
+  } as unknown as LayerAgentToolDeps['assets']
+  const state = layerState()
+  state.items[0] = { ...state.items[0]!, pixelAssetId: 'ast_red' }
+  const documents = {
+    get() {
+      return { id: 'doc_layers', kind: 'layers', live2dProjectVersionId: 'ver_1', state }
+    }
+  } as unknown as LayerAgentToolDeps['documents']
+  return { documents, assets }
+}
+
+function candidateOperations() {
+  return [
+    {
+      type: 'replace_layer_pixels' as const,
+      layerId: 'l_arm',
+      assetId: 'ast_blue',
+      width: 20,
+      height: 20
+    },
+    {
+      type: 'add_layer' as const,
+      layer: {
+        id: 'l_new',
+        name: 'new layer',
+        role: 'other' as const,
+        bbox: [0, 0, 10, 10] as [number, number, number, number],
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal' as const,
+        previewAssetId: 'ast_green',
+        pixelAssetId: 'ast_green',
+        locked: false
+      }
+    }
+  ]
+}
+
+describe('candidate layer operations', () => {
+  it('reads and crops candidate layers that are not persisted in the document', async () => {
+    const { documents, assets } = await candidateLayerDeps()
+    const operations = candidateOperations()
+    const baseSummary = readLayerDocumentSummary(documents, { documentId: 'doc_layers' })
+    expect(baseSummary.items.map((item) => item.id)).toEqual(['l_arm'])
+    const candidate = readLayerDocumentSummary(documents, {
+      documentId: 'doc_layers',
+      operations
+    })
+    expect(candidate.items.find((item) => item.id === 'l_arm')?.pixelAssetId).toBe('ast_blue')
+    expect(candidate.items.find((item) => item.id === 'l_new')).toMatchObject({
+      bbox: [0, 0, 10, 10],
+      hasPixelAsset: true,
+      pixelAssetId: 'ast_green'
+    })
+    const replacedCrop = await cropLayerImage(
+      { documents, assets },
+      { documentId: 'doc_layers', layerId: 'l_arm', operations, region: [0, 0, 20, 20] }
+    )
+    expect(replacedCrop).toMatchObject({ sourceAssetId: 'ast_blue', sourceWidth: 20, sourceHeight: 20 })
+    const addedCrop = await cropLayerImage(
+      { documents, assets },
+      { documentId: 'doc_layers', layerId: 'l_new', operations, region: [2, 2, 8, 8] }
+    )
+    expect(addedCrop).toMatchObject({
+      schemaVersion: 'live2d-layer-crop/1',
+      sourceAssetId: 'ast_green',
+      sourceWidth: 10,
+      sourceHeight: 10,
+      width: 6,
+      height: 6
+    })
+  })
+})
+
 describe('referenceArtImage', () => {
   it('crops the original artwork into a bounded reference asset', async () => {
     const { deps, ingested } = await referenceSourceDeps()

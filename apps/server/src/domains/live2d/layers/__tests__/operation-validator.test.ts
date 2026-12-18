@@ -497,7 +497,7 @@ describe('layer evidence assets', () => {
 })
 
 describe('createLayerOperationAssetLookup', () => {
-  it('reads media type, dimensions and the latest provenance source', () => {
+  it('reads media type, dimensions and the full provenance source chain', () => {
     const db = new Database(':memory:')
     try {
       db.exec(
@@ -518,18 +518,23 @@ describe('createLayerOperationAssetLookup', () => {
       )
       insertProvenance.run('p1', 'ast_png', 'live2d-layer-asset:arun_one', 1)
       insertProvenance.run('p2', 'ast_png', 'live2d-layer-asset:arun_two', 2)
+      insertProvenance.run('p3', 'ast_png', 'live2d-layer-preview:l2ddoc_one', 3)
       const lookup = createLayerOperationAssetLookup(db)
       expect(lookup('ast_png')).toEqual({
         mediaType: 'image/png',
         width: 100,
         height: 200,
-        sourceRef: 'live2d-layer-asset:arun_two'
+        sourceRefs: [
+          'live2d-layer-asset:arun_one',
+          'live2d-layer-asset:arun_two',
+          'live2d-layer-preview:l2ddoc_one'
+        ]
       })
       expect(lookup('ast_text')).toEqual({
         mediaType: 'text/plain',
         width: null,
         height: null,
-        sourceRef: null
+        sourceRefs: []
       })
       expect(lookup('ast_missing')).toBeNull()
     } finally {

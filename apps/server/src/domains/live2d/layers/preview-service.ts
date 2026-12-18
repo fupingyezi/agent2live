@@ -3,6 +3,7 @@ import {
   applyLayerOperations,
   LayerOperationError,
   type LayerOperation,
+  type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
@@ -26,11 +27,17 @@ export interface PreviewRenderInput {
   operations: readonly LayerOperation[] | null
 }
 
+export interface PreviewLayerAsset {
+  layerId: string
+  assetId: string
+}
+
 export interface PreviewRenderResult {
   beforeAssetId: string
   afterAssetId: string
   width: number
   height: number
+  layerPreviews: PreviewLayerAsset[]
 }
 
 export interface LayerPreviewServiceDeps {
@@ -49,6 +56,21 @@ function previewGeometry(width: number, height: number): PreviewGeometry {
   const previewHeight = Math.max(1, Math.round(height * fit))
   const scale = Math.min(previewWidth / width, previewHeight / height)
   return { width: previewWidth, height: previewHeight, scale }
+}
+
+/** 仅替换像素和新增图层会改变单个图层的可见内容；拆分产物合成后纹理相同，需要单独查看。 */
+function changedLayerIds(operations: readonly LayerOperation[]): string[] {
+  const ids: string[] = []
+  for (const operation of operations) {
+    const layerId =
+      operation.type === 'replace_layer_pixels'
+        ? operation.layerId
+        : operation.type === 'add_layer'
+          ? operation.layer.id
+          : null
+    if (layerId !== null && !ids.includes(layerId)) ids.push(layerId)
+  }
+  return ids.slice(0, 2)
 }
 
 function scaledLayerSize(
@@ -104,17 +126,40 @@ export class LayerPreviewService {
     const after = await this.composite(afterState, geometry)
     const beforeAsset = await this.ingest(input.documentId, before, geometry)
     const afterAsset = await this.ingest(input.documentId, after, geometry)
+    const layerPreviews = await this.renderLayerPreviews(input, afterState, geometry)
     return {
       beforeAssetId: beforeAsset,
       afterAssetId: afterAsset,
       width: geometry.width,
-      height: geometry.height
+      height: geometry.height,
+      layerPreviews
     }
   }
 
-  private async composite(state: Live2DLayerDocumentState, geometry: PreviewGeometry): Promise<Buffer> {
+  private async renderLayerPreviews(
+    input: PreviewRenderInput,
+    afterState: Live2DLayerDocumentState,
+    geometry: PreviewGeometry
+  ): Promise<PreviewLayerAsset[]> {
+    if (input.operations === null) return []
+    const previews: PreviewLayerAsset[] = []
+    for (const layerId of changedLayerIds(input.operations)) {
+      const item = afterState.items.find((candidate) => candidate.id === layerId)
+      if (item === undefined) continue
+      const isolated = { ...item, visible: true, opacity: 1 }
+      const bytes = await this.composite(afterState, geometry, [isolated])
+      previews.push({ layerId, assetId: await this.ingest(input.documentId, bytes, geometry) })
+    }
+    return previews
+  }
+
+  private async composite(
+    state: Live2DLayerDocumentState,
+    geometry: PreviewGeometry,
+    items: readonly Live2DLayerDocumentItem[] = state.items
+  ): Promise<Buffer> {
     const layers: CompositeLayer[] = []
-    for (const item of state.items) {
+    for (const item of items) {
       if (!item.visible || item.opacity <= 0) continue
       const layerSized = item.pixelAssetId !== undefined || state.previewSpace === 'layer'
       const sourceAssetId = item.pixelAssetId ?? item.previewAssetId

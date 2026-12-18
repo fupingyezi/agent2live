@@ -183,14 +183,14 @@ describe('projectRunNodes budget and stage details', () => {
     })
   })
 
-  it('summarizes failed children on completed pipeline stages', () => {
+  it('marks pipeline stages with failed children as failed', () => {
     const nodes = projectRunNodes([
       durable(
         'pipeline.stage.completed',
         {
           kind: 'pipeline.stage.completed',
           stageId: 'verify',
-          status: 'completed',
+          status: 'failed',
           children: [
             {
               slotId: 'verify.visual',
@@ -219,6 +219,7 @@ describe('projectRunNodes budget and stage details', () => {
     expect(nodes[0]).toMatchObject({
       key: 'stage:verify',
       kind: 'stage',
+      phase: 'failed',
       detail: '2 个子任务（1 完成 / 1 失败）'
     })
   })

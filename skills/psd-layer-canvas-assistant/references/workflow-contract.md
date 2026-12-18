@@ -51,6 +51,9 @@ preview_ready -> accepted | rejected
 - `layer.split_by_color` 是颜色/亮度逃生舱，输出两个同画布片段及各自 mask、预览资产；来源
   绑定本次运行。
 - 操作作者只组合声明式 LayerOperation，不拥有资产写入或脚本执行通道。
+- 预览工具返回前后合成图与变更图层的独立预览；完整拆分的前后合成可能一致，独立预览
+  用于核对片段覆盖与接缝。验证工具通过候选 `operations` 读取文档、裁剪与定位尚未落库的
+  新增或替换图层。
 - 运行终态（accepted、rejected、failed、stale 或 blocked）后保留候选证据，不保留临时文件。
 
 ## 重试规则

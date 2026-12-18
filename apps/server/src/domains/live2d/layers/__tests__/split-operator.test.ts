@@ -308,6 +308,76 @@ describe('layer.split_by_color', () => {
   })
 })
 
+describe('layer split alpha recombination', () => {
+  it('recombines feathered color fragments into original alpha and color', async () => {
+    const { deps, assets } = await fixture([0, 0, 8, 4], (x) =>
+      x < 4 ? [230, 230, 230, 255] : [30, 30, 30, 255]
+    )
+    const original = await rawRgba(assets.get('ast_pixel')!.bytes)
+    const result = await splitLayerByColor(
+      deps,
+      {
+        documentId: 'doc_layers',
+        layerId: 'l_layer',
+        maskAssetId: null,
+        strategy: 'luma',
+        threshold: 32,
+        featherRadius: 1,
+        minRegionArea: 0
+      },
+      { runId: 'arun_feather' }
+    )
+    const front = await rawRgba(assets.get(result.fragments[0]!.pixelAssetId)!.bytes)
+    const back = await rawRgba(assets.get(result.fragments[1]!.pixelAssetId)!.bytes)
+    for (let offset = 0; offset < original.data.length; offset += 4) {
+      assertRecombinedPixel(original, front, back, offset)
+    }
+  })
+
+  it('recombines feathered occlusion fragments without a transparent seam', async () => {
+    const { deps, assets } = await occlusionFixture({
+      targetBbox: [0, 0, 8, 4],
+      referenceBbox: [0, 0, 4, 4],
+      targetPaint: opaque,
+      referencePaint: opaque
+    })
+    const original = await rawRgba(assets.get('ast_pixel')!.bytes)
+    const result = await splitLayerByOcclusion(deps, occlusionInput({ featherRadius: 1 }), {
+      runId: 'arun_occlusion_feather'
+    })
+    const front = await rawRgba(assets.get(result.fragments[0]!.pixelAssetId)!.bytes)
+    const back = await rawRgba(assets.get(result.fragments[1]!.pixelAssetId)!.bytes)
+    for (let offset = 0; offset < original.data.length; offset += 4) {
+      assertRecombinedPixel(original, front, back, offset)
+    }
+  })
+})
+
+function assertRecombinedPixel(
+  original: { data: Buffer },
+  front: { data: Buffer },
+  back: { data: Buffer },
+  offset: number
+): void {
+  const frontAlpha = front.data[offset + 3] ?? 0
+  const backAlpha = back.data[offset + 3] ?? 0
+  const outAlpha = frontAlpha + backAlpha * (1 - frontAlpha / 255)
+  expect(Math.abs(outAlpha - (original.data[offset + 3] ?? 0))).toBeLessThanOrEqual(1)
+  if (outAlpha <= 0) return
+  for (let channel = 0; channel < 3; channel += 1) {
+    const value =
+      ((front.data[offset + channel] ?? 0) * frontAlpha +
+        (back.data[offset + channel] ?? 0) * backAlpha * (1 - frontAlpha / 255)) /
+      outAlpha
+    expect(Math.abs(value - (original.data[offset + channel] ?? 0))).toBeLessThanOrEqual(2)
+  }
+}
+
+async function rawRgba(bytes: Buffer): Promise<{ data: Buffer; width: number; height: number }> {
+  const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  return { data, width: info.width, height: info.height }
+}
+
 describe('layer.split_by_color validation', () => {
   it('validates strategy parameters and unsupported single-color regions', async () => {
     const { deps, assets } = await fixture([0, 0, 2, 2], () => [80, 80, 80, 255])

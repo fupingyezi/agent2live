@@ -5,11 +5,12 @@
  */
 import sharp from 'sharp'
 import { z } from 'zod'
-import { live2dLayerDocumentStateSchema } from '@agent2live/contracts'
+import { layerOperationsSchema, live2dLayerDocumentStateSchema } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
 import type { Live2DDocumentService } from '../documents'
 import { sourceArtAssetIdOf } from '../preparation/layer-art'
+import { candidateLayerState } from './candidate-state'
 
 /** 叠加图为模型看到的定位证据；1024 已能分辨边缘，单张 PNG 仍在几百 KB 量级。 */
 export const LOCATE_MAX_EDGE = 1024
@@ -23,6 +24,7 @@ export const layerLocateInputSchema = z
   .object({
     documentId: entityIdSchema,
     layerIds: z.array(entityIdSchema).min(1).max(8).optional(),
+    operations: layerOperationsSchema.optional(),
     maskAssetId: entityIdSchema.optional(),
     /** 旧版图层局部 mask 的所属图层；null 表示 mask 已使用文档坐标。 */
     selectionLayerId: entityIdSchema.nullable().optional()
@@ -252,7 +254,7 @@ export async function locateLayerOnArtwork(
   if (!parsed.success) {
     throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
   }
-  const state = parsed.data
+  const state = candidateLayerState(parsed.data, input.operations, 'layer.locate')
   const byId = new Map(state.items.map((item) => [item.id, item]))
   const requested = input.layerIds ?? []
   const unknown = requested.filter((layerId) => !byId.has(layerId))

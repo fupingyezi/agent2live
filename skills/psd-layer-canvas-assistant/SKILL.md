@@ -70,7 +70,9 @@ skill。
 5. 后片新增为完整图层：`add_layer` 携带完整条目（新 id、`role: other`、原 bbox、复制
    visible/opacity/blendMode、`locked: false`、片段 preview/pixel 资产、省略 selectionMaskAssetId），
    再用 `reorder_layer` 放到目标相对位置。
-6. 调用 `layer.preview` 生成前后对比图，并把返回的 before/after 资产 id 写入 `previewAssetIds`。
+6. 调用 `layer.preview` 生成前后对比图与变更图层独立预览，并把返回的 before/after 资产 id
+   写入 `previewAssetIds`；前后合成图可能相同（完整拆分重组后纹理不变），拆分质量以独立
+   图层预览为准。
 
 构造声明式操作前阅读 [references/patch-schema.md](references/patch-schema.md)，任务状态和
 停止条件见 [references/workflow-contract.md](references/workflow-contract.md)。
@@ -98,7 +100,8 @@ skill。
   依据，并写入 `boundaryBasis`。
 - 锁定图层的可见性、顺序与像素未变化。
 - 输出资产与目标层的尺寸、原点一致。
-- 合成预览只在预期区域变化；图层重排等明确改变合成关系的操作除外。
+- 合成预览的合成差异与变更图层独立预览都符合预期；完整拆分重组后合成图可以不变，
+  此时以独立图层预览与候选裁剪为准，图层重排等明确改变合成关系的操作除外。
 - 没有依赖未声明的外部副作用。
 
 最终返回 `{"schemaVersion":"live2d-layer-script/3","operations":[...],"previewAssetIds":[...],"boundaryBasis":[...],"summary":"..."}`。

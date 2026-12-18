@@ -243,3 +243,30 @@ describe('locateLayerOnArtwork', () => {
     })
   })
 })
+
+describe('locateLayerOnArtwork candidate operations', () => {
+  it('locates a new layer id supplied by candidate operations', async () => {
+    const { deps } = depsWith({ preparation: null })
+    const result = await locateLayerOnArtwork(deps, {
+      documentId: 'doc_layers',
+      layerIds: ['l_new'],
+      operations: [
+        {
+          type: 'add_layer',
+          layer: {
+            id: 'l_new',
+            name: 'new layer',
+            role: 'other',
+            bbox: [10, 10, 20, 20],
+            visible: true,
+            opacity: 1,
+            blendMode: 'normal',
+            previewAssetId: 'ast_thumb_new',
+            locked: false
+          }
+        }
+      ]
+    })
+    expect(result.layers).toEqual([{ layerId: 'l_new', bbox: [10, 10, 20, 20], canvasRatio: 0.01 }])
+  })
+})

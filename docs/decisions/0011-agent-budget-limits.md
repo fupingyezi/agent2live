@@ -35,7 +35,7 @@ Harness 早期把预算实现为 `maxSteps` 与 `maxToolCalls` 两组硬闸门�
 - 预算状态/通知载荷携带 `scope` 与 `ledger`：`remainingTokens` 按触发维度计算（共享账本触发取共享账本剩余，本 run 触发取本 run 剩余）。
 - 摘要压缩（`compactionStrategy: 'summary'`）的 provider usage 计入同一账本，并写入 `context.summarized` 事件的 `usage` 字段；摘要结果必须小于被替换片段，否则按 `CONTEXT_BUDGET_EXCEEDED`（`reason: summary_not_smaller`）计入连续失败。
 - 定义级无效开关已删除：`maxOutputContinuations`、`maxApiRetries`、`apiRetryBaseMs`、`runtimeMediaMaxSteps`、`toolResultModelVisibleBytes`、`maxBudgetUsd`；Provider 能力开关 `supportsStructuredOutputs`、`supportsPromptCache`、`supportsContextManagement` 与 `provider-native` 压缩策略已删除，模型统一使用 `json` 输出模式 + 输出契约文本。`toolResultModelVisibleBytes` 删除后由全局 `AGENT_TOOL_OUTPUT_LIMIT`（40,000 字节）统一约束模型可见工具结果，超限返回头尾 JSON 占位并保留 durable `tool.result` 与 `agent.tool_result.read` 回读。
-- `pipeline.stage.completed` 保留 `status` 契约并附加 `childrenSummary`（completed/failed/cancelled/unknownOutcome）；子 run 失败不改变 stage 的 pending/completed 状态判定，也不改写根 run 的错误归因。
+- `pipeline.stage.completed` 保留 `status` 契约并附加 `childrenSummary`（completed/failed/cancelled/unknownOutcome）；stage 的 `status` 由子 run 终态推导（任一失败或结果未知为 `failed`，否则任一取消为 `cancelled`，否则 `completed`），子 run 失败仍作为数据进入 `degradedBy`，不改写根 run 的错误归因。
 - Provider 调用审计表 `provider_invocations` 记录 `cached_input_units`，供离线核对缓存命中口径。
 - 步数与工具调用继续写入检查点与事件，只用于审计与 UI，不作为终止条件。
 - `warning` 只注入提醒文本，不改变工具可见性；工具冻结开关已删除。

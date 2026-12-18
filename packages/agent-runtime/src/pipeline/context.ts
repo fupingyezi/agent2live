@@ -121,6 +121,17 @@ function childrenSummaryOf(children: readonly PipelineStageCompletedChild[]): Pi
   return summary
 }
 
+/** 阶段状态由子 run 终态推导：任何子 run 失败或结果未知都不能把阶段报成完成。 */
+function stageStatusOf(
+  children: readonly PipelineStageCompletedChild[]
+): 'completed' | 'failed' | 'cancelled' {
+  if (children.some((child) => child.status === 'failed' || child.status === 'unknown_outcome')) {
+    return 'failed'
+  }
+  if (children.some((child) => child.status === 'cancelled')) return 'cancelled'
+  return 'completed'
+}
+
 function sameSummary(left: PipelineChildrenSummary, right: PipelineChildrenSummary): boolean {
   return (
     left.completed === right.completed &&
@@ -419,9 +430,10 @@ class PipelineExecutionContext implements PipelineContext {
   ): Promise<T> {
     const children = summariesOf(stageState)
     const childrenSummary = childrenSummaryOf(children)
+    const status = stageStatusOf(children)
     if (entry.completed !== null) {
       if (
-        entry.completed.status !== 'completed' ||
+        entry.completed.status !== status ||
         !sameChildren(entry.completed.children, children) ||
         (entry.completed.childrenSummary !== undefined &&
           !sameSummary(entry.completed.childrenSummary, childrenSummary))
@@ -435,7 +447,7 @@ class PipelineExecutionContext implements PipelineContext {
     await this.emitter.emit({
       kind: 'pipeline.stage.completed',
       stageId: stageState.stageId,
-      status: 'completed',
+      status,
       children,
       childrenSummary
     })

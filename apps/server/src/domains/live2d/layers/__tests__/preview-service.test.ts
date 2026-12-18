@@ -114,3 +114,43 @@ describe('LayerPreviewService compositing', () => {
     expect(await centerPixel(fake.state.captured[1]!)).toEqual({ r: 220, g: 20, b: 20 })
   })
 })
+
+describe('LayerPreviewService changed-layer previews', () => {
+  it('renders isolated previews for replaced and added candidate layers', async () => {
+    const contents = new Map<string, Buffer>([
+      ['ast_red', await solidPng({ r: 220, g: 20, b: 20 })],
+      ['ast_blue', await solidPng({ r: 20, g: 20, b: 220 })],
+      ['ast_green', await solidPng({ r: 20, g: 220, b: 20 })]
+    ])
+    const fake = fakeAssets(contents)
+    const service = new LayerPreviewService({ assets: fake.assets })
+    const added: Live2DLayerDocumentItem = {
+      ...layer('top', 'face', 'ast_green'),
+      visible: true,
+      opacity: 1,
+      locked: false
+    }
+    const result = await service.render({
+      documentId: 'l2ddoc_preview',
+      state: stateOf([layer('bottom', 'body', 'ast_red')]),
+      operations: [
+        {
+          type: 'replace_layer_pixels',
+          layerId: 'bottom',
+          assetId: 'ast_blue',
+          previewAssetId: 'ast_blue',
+          width: 4,
+          height: 4
+        },
+        { type: 'add_layer', layer: added }
+      ]
+    })
+    expect(result.layerPreviews).toEqual([
+      { layerId: 'bottom', assetId: 'ast_preview_3' },
+      { layerId: 'top', assetId: 'ast_preview_4' }
+    ])
+    expect(await centerPixel(fake.state.captured[1]!)).toEqual({ r: 20, g: 220, b: 20 })
+    expect(await centerPixel(fake.state.captured[2]!)).toEqual({ r: 20, g: 20, b: 220 })
+    expect(await centerPixel(fake.state.captured[3]!)).toEqual({ r: 20, g: 220, b: 20 })
+  })
+})

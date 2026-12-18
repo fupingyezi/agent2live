@@ -25,7 +25,8 @@ export interface LayerOperationAssetFacts {
   mediaType: string
   width: number | null
   height: number | null
-  sourceRef: string | null
+  /** 同一内容多次入库时保留的完整来源链；预览等派生写入不会覆盖运行来源。 */
+  sourceRefs: readonly (string | null)[]
 }
 
 export interface KnownLayerImageAsset {
@@ -57,31 +58,28 @@ function invalid(reason: string): AppError {
   return new AppError('REQUEST_INVALID', { reason: reason.slice(0, REQUEST_REASON_LIMIT) })
 }
 
-/** 最新一条 provenance 决定资产来源；同一内容多次入库时仍保留最新调用写入的来源。 */
+/**
+ * 资产按内容寻址去重，同一字节可能先后由运行算子、预览工具或用户上传登记；
+ * 查询返回完整 provenance 来源链，由调用方按用途匹配，避免后写入的预览来源覆盖运行归属。
+ */
 export function createLayerOperationAssetLookup(db: Database.Database): LayerOperationAssetLookup {
-  const statement = db.prepare(
-    `select a.media_type, a.width, a.height,
-       (select p.source_ref from asset_provenance p
-        where p.asset_id = a.id
-        order by p.created_at desc, p.id desc
-        limit 1) as source_ref
-     from assets a where a.id = ?`
+  const assetStatement = db.prepare('select media_type, width, height from assets where id = ?')
+  const provenanceStatement = db.prepare(
+    `select source_ref from asset_provenance
+     where asset_id = ?
+     order by created_at asc, id asc`
   )
   return (assetId) => {
-    const row = statement.get(assetId) as
-      | {
-          media_type?: unknown
-          width?: unknown
-          height?: unknown
-          source_ref?: unknown
-        }
+    const row = assetStatement.get(assetId) as
+      | { media_type?: unknown; width?: unknown; height?: unknown }
       | undefined
     if (row === undefined || typeof row.media_type !== 'string') return null
+    const provenance = provenanceStatement.all(assetId) as Array<{ source_ref?: unknown }>
     return {
       mediaType: row.media_type,
       width: typeof row.width === 'number' ? row.width : null,
       height: typeof row.height === 'number' ? row.height : null,
-      sourceRef: typeof row.source_ref === 'string' ? row.source_ref : null
+      sourceRefs: provenance.map((item) => (typeof item.source_ref === 'string' ? item.source_ref : null))
     }
   }
 }
@@ -93,14 +91,14 @@ export function createKnownImageAssetLookup(
   const known = new Map<string, LayerOperationAssetFacts>()
   for (const asset of assets) {
     if (typeof asset === 'string') {
-      known.set(asset, { mediaType: PNG_MEDIA_TYPE, width: null, height: null, sourceRef: null })
+      known.set(asset, { mediaType: PNG_MEDIA_TYPE, width: null, height: null, sourceRefs: [null] })
       continue
     }
     known.set(asset.id, {
       mediaType: asset.mediaType ?? PNG_MEDIA_TYPE,
       width: asset.width ?? null,
       height: asset.height ?? null,
-      sourceRef: asset.sourceRef ?? null
+      sourceRefs: [asset.sourceRef ?? null]
     })
   }
   return (assetId) => known.get(assetId) ?? null
@@ -150,12 +148,14 @@ function requireExactDimensions(
 }
 
 function isRunGenerated(facts: LayerOperationAssetFacts, run: LayerOperationRunScope): boolean {
-  if (facts.sourceRef === null) return false
   const runIds = new Set([run.id, ...(run.assetRunIds ?? [])])
-  for (const runId of runIds) {
-    if (facts.sourceRef === `${AI_LAYER_ASSET_PREFIX}${runId}`) return true
-  }
-  return false
+  return facts.sourceRefs.some((sourceRef) => {
+    if (sourceRef === null) return false
+    for (const runId of runIds) {
+      if (sourceRef === `${AI_LAYER_ASSET_PREFIX}${runId}`) return true
+    }
+    return false
+  })
 }
 
 /** AI 只能引用基底已登记资产或本次运行生成的新资产；其它文档的预览与普通上传都不可用。 */
@@ -177,7 +177,7 @@ function requireUserSelectionAsset(
   actor: LayerOperationActor
 ): void {
   if (actor !== 'ai') return
-  if (facts.sourceRef !== null) {
+  if (facts.sourceRefs.some((sourceRef) => sourceRef !== null)) {
     throw invalid(`AI selection mask must be user-provided: ${assetId}`)
   }
 }
@@ -290,8 +290,7 @@ export function validateLayerEvidenceAssets(
 ): void {
   for (const assetId of assetIds) {
     const facts = factsOf(assetId, lookupAsset, true)
-    const source = facts.sourceRef
-    const previewVerified = source === `${AI_PREVIEW_ASSET_PREFIX}${scope.documentId}`
+    const previewVerified = facts.sourceRefs.includes(`${AI_PREVIEW_ASSET_PREFIX}${scope.documentId}`)
     const runGenerated = scope.run !== undefined && isRunGenerated(facts, scope.run)
     if (!previewVerified && !runGenerated) {
       throw invalid(`AI layer evidence asset is not verified for this run: ${assetId}`)

@@ -778,6 +778,22 @@ function boxBlurWeights(
   return weights
 }
 
+function clampUnit(value: number): number {
+  return Math.min(1, Math.max(0, value))
+}
+
+/**
+ * 上片（前片）按权重取 alpha，下片按 source-over 反解 alpha，使前片盖回下片后
+ * 合成 alpha 等于原像素；两片各自按权重取整会在羽化边缘留下透明缝。
+ */
+function splitAlphaPair(alpha: number, frontWeight: number): { front: number; back: number } {
+  const front = Math.min(alpha, Math.max(0, Math.round(alpha * clampUnit(frontWeight))))
+  if (front >= alpha) return { front: alpha, back: 0 }
+  if (front <= 0) return { front: 0, back: alpha }
+  const back = Math.min(255, Math.ceil((alpha - front) / (1 - front / 255) - 1e-9))
+  return { front, back }
+}
+
 function paintFragment(
   layerPixels: RgbaImage,
   weights: Float32Array,
@@ -796,8 +812,8 @@ function paintFragment(
       const offset = index * 4
       const alpha = layerPixels.data[offset + 3] ?? 0
       if (alpha === 0) continue
-      const weight = which === 'a' ? weights[index]! : 1 - weights[index]!
-      const nextAlpha = Math.round(alpha * weight)
+      const pair = splitAlphaPair(alpha, weights[index]!)
+      const nextAlpha = which === 'a' ? pair.front : pair.back
       if (nextAlpha <= 0) continue
       data.set(layerPixels.data.subarray(offset, offset + 3), offset)
       data[offset + 3] = nextAlpha
@@ -1037,24 +1053,29 @@ async function readGeneratedFill(
   return image
 }
 
-/** 目标层原像素优先；只有后片在原像素透明处才回落到生成补全资产。 */
-function occlusionPixelOf(
+function occlusionFragmentPixel(
   target: RgbaImage,
   generated: RgbaImage | null,
-  offset: number,
+  weights: Float32Array,
+  index: number,
   back: boolean
-): { source: RgbaImage; alpha: number } | null {
+): { source: Uint8Array; offset: number; alpha: number } | null {
+  const offset = index * 4
   const targetAlpha = target.data[offset + 3] ?? 0
-  if (targetAlpha > 0) return { source: target, alpha: targetAlpha }
+  if (targetAlpha > 0) {
+    const pair = splitAlphaPair(targetAlpha, weights[index]!)
+    const alpha = back ? pair.back : pair.front
+    return alpha > 0 ? { source: target.data, offset, alpha } : null
+  }
   if (!back || generated === null) return null
   const generatedAlpha = generated.data[offset + 3] ?? 0
-  if (generatedAlpha === 0) return null
-  return { source: generated, alpha: generatedAlpha }
+  const alpha = Math.round(generatedAlpha * (1 - clampUnit(weights[index]!)))
+  return alpha > 0 ? { source: generated.data, offset, alpha } : null
 }
 
 /**
  * 前片只取目标层原像素；后片取目标层原像素，原像素透明处由生成补全资产按同一权重填补，
- * 两片 alpha 在原始像素上互补，合成不会出现透明缝。
+ * 原像素上两片 alpha 按 source-over 互补，合成不会出现透明缝或变淡的接缝。
  */
 function paintOcclusionFragment(
   target: RgbaImage,
@@ -1072,15 +1093,10 @@ function paintOcclusionFragment(
   let maxY = -1
   for (let y = 0; y < height; y += 1) {
     for (let x = 0; x < width; x += 1) {
-      const index = y * width + x
-      const offset = index * 4
-      const pixel = occlusionPixelOf(target, generated, offset, back)
+      const pixel = occlusionFragmentPixel(target, generated, weights, y * width + x, back)
       if (pixel === null) continue
-      const frontWeight = weights[index]!
-      const nextAlpha = Math.round(pixel.alpha * (back ? 1 - frontWeight : frontWeight))
-      if (nextAlpha <= 0) continue
-      data.set(pixel.source.data.subarray(offset, offset + 3), offset)
-      data[offset + 3] = nextAlpha
+      data.set(pixel.source.subarray(pixel.offset, pixel.offset + 3), pixel.offset)
+      data[pixel.offset + 3] = pixel.alpha
       pixelCount += 1
       minX = Math.min(minX, x)
       minY = Math.min(minY, y)

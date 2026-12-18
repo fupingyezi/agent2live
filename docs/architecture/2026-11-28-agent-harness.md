@@ -304,8 +304,10 @@ PipelineAgentDefinition
   必须是 `kind: 'child'`，不能创建下一层子 run。
 - 阶段以 durable 事件 `pipeline.stage.started` / `pipeline.stage.completed` 记录，完成事件携带
   `status` 与 `children`（`slotId`、`childRunId`、子定义版本、终态、结果 hash 与错误码），并附加
-  `childrenSummary`（completed/failed/cancelled/unknownOutcome）；子 run 失败不改变 stage 的
-  `status` 契约，也不改写根 run 错误归因。恢复时重跑 `pipeline(ctx)`，按
+  `childrenSummary`（completed/failed/cancelled/unknownOutcome）；stage 的 `status` 由子 run
+  终态推导：任一子 run `failed`/`unknown_outcome` 记为 `failed`，否则任一 `cancelled` 记为
+  `cancelled`，否则 `completed`；子 run 失败仍作为数据进入 `degradedBy`，不改写根 run 错误
+  归因。恢复时重跑 `pipeline(ctx)`，按
   `slotId` 复用子 run、按 `stageId` 去重阶段事件；请求或阶段结果不一致以
   `AGENT_PIPELINE_REPLAY_MISMATCH` 失败。旧 `orchestration.dispatch`、阶段守卫、`childBarrier` 与
   `child.settled` 已删除。

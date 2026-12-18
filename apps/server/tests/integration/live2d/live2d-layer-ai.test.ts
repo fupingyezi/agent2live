@@ -1263,7 +1263,13 @@ describe('live2d layer optimize runtime', () => {
         assets: ctx.services.assets,
         previews: {
           async render() {
-            return { beforeAssetId: 'ast_before', afterAssetId: 'ast_after', width: 1, height: 1 }
+            return {
+              beforeAssetId: 'ast_before',
+              afterAssetId: 'ast_after',
+              width: 1,
+              height: 1,
+              layerPreviews: []
+            }
           }
         },
         async generateAsset() {

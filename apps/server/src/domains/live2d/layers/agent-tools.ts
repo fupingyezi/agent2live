@@ -33,6 +33,7 @@ import type { ProviderRegistry } from '../../provider'
 import type { Live2DDocumentService } from '../documents'
 import { requireImageSelection } from '../image-selection'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
+import { candidateLayerState } from './candidate-state'
 import { locateLayerOnArtwork, layerLocateInputSchema, layerLocateResultSchema } from './locate'
 import type { LayerPreviewService } from './preview-service'
 import { generateValidatedImages } from '../../../application/agent/image-provider'
@@ -88,7 +89,9 @@ const REFERENCE_MAX_EDGE = 1024
 /** 选区 mask 是选区图层的本地像素；4096² 已覆盖常见立绘尺寸，更大的资产不进入逐像素扫描。 */
 const MAX_MASK_PIXELS = 16_777_216
 
-export const layerDocumentReadInputSchema = z.object({ documentId: entityIdSchema }).strict()
+export const layerDocumentReadInputSchema = z
+  .object({ documentId: entityIdSchema, operations: layerOperationsSchema.optional() })
+  .strict()
 
 export type LayerDocumentReadInput = z.infer<typeof layerDocumentReadInputSchema>
 
@@ -209,7 +212,11 @@ export const layerPreviewResultSchema = z
     beforeAssetId: entityIdSchema,
     afterAssetId: entityIdSchema,
     width: z.number().int().positive(),
-    height: z.number().int().positive()
+    height: z.number().int().positive(),
+    layerPreviews: z
+      .array(z.object({ layerId: entityIdSchema, assetId: entityIdSchema }).strict())
+      .max(2)
+      .optional()
   })
   .strict()
 
@@ -231,6 +238,7 @@ export const layerCropInputSchema = z
   .object({
     documentId: entityIdSchema,
     layerId: entityIdSchema,
+    operations: layerOperationsSchema.optional(),
     region: z
       .tuple([
         z.number().int().nonnegative(),
@@ -279,7 +287,8 @@ export async function cropLayerImage(
   if (!parsed.success) {
     throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
   }
-  const item = parsed.data.items.find((candidate) => candidate.id === input.layerId)
+  const state = candidateLayerState(parsed.data, input.operations, LAYER_CROP_TOOL_ID)
+  const item = state.items.find((candidate) => candidate.id === input.layerId)
   if (item === undefined) {
     throw new AppError('REQUEST_INVALID', { reason: `layer id is not in the document: ${input.layerId}` })
   }
@@ -642,7 +651,8 @@ export function readLayerDocumentSummary(
   if (document.kind !== 'layers') {
     throw new AppError('REQUEST_INVALID', { reason: 'document.read requires a layers document' })
   }
-  const state = parseLayersState(document.state)
+  const baseState = parseLayersState(document.state)
+  const state = candidateLayerState(baseState, input.operations, LAYER_DOCUMENT_READ_TOOL_ID)
   const items: LayerDocumentSummaryItem[] = state.items.map((item) => ({
     id: item.id,
     name: item.name,
@@ -752,7 +762,8 @@ function createCropLayerTool(input: LayerAgentToolDeps): ToolHandle {
     {
       id: LAYER_CROP_TOOL_ID,
       version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description: '按可选区域裁剪目标图层的原生像素或预览图，返回可查看的裁剪资产与原始尺寸。',
+      description:
+        '按可选区域裁剪目标图层的原生像素或预览图，返回可查看的裁剪资产与原始尺寸；region 使用图层本地坐标，传 operations 可裁剪候选新增或替换后的图层。',
       inputSchema: layerCropInputSchema,
       outputSchema: layerCropResultSchema,
       sideEffect: 'proposal',
@@ -760,7 +771,9 @@ function createCropLayerTool(input: LayerAgentToolDeps): ToolHandle {
       scope: layersDocumentScope(input.documents, LAYER_CROP_TOOL_ID, {
         validate: (state, value) => {
           const parsed = layerCropInputSchema.safeParse(value)
-          if (parsed.success) requireKnownLayerIds(state, [parsed.data.layerId], LAYER_CROP_TOOL_ID)
+          if (!parsed.success) return
+          const candidate = candidateLayerState(state, parsed.data.operations, LAYER_CROP_TOOL_ID)
+          requireKnownLayerIds(candidate, [parsed.data.layerId], LAYER_CROP_TOOL_ID)
         }
       }),
       timeoutMs: previewTimeoutMs,
@@ -900,7 +913,8 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     {
       id: LAYER_DOCUMENT_READ_TOOL_ID,
       version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description: '读取当前图层文档的图层索引、包围盒、锁定与可见性摘要，以及少量缩略图引用。',
+      description:
+        '读取当前图层文档的图层索引、包围盒、锁定与可见性摘要，以及少量缩略图引用；传 operations 可查看套用候选操作后的候选状态。',
       inputSchema: layerDocumentReadInputSchema,
       outputSchema: layerDocumentSummarySchema,
       sideEffect: 'read',
@@ -935,13 +949,20 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       id: LAYER_LOCATE_TOOL_ID,
       version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
       description:
-        '在原画上叠加目标图层包围盒与选区遮罩，返回合成图以及选区落在目标层内外的比例；mask 是 selectionLayerId 图层的本地坐标。',
+        '在原画上叠加目标图层包围盒与选区遮罩，返回合成图以及选区落在目标层内外的比例；mask 是 selectionLayerId 图层的本地坐标，传 operations 可定位候选新增或移动后的图层。',
       inputSchema: layerLocateInputSchema,
       outputSchema: layerLocateResultSchema,
       // 只登记一张证据图，不改文档；与预览同属候选类副作用。
       sideEffect: 'proposal',
       approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_LOCATE_TOOL_ID),
+      scope: layersDocumentScope(input.documents, LAYER_LOCATE_TOOL_ID, {
+        validate: (state, value) => {
+          const parsed = layerLocateInputSchema.safeParse(value)
+          if (!parsed.success || parsed.data.layerIds === undefined) return
+          const candidate = candidateLayerState(state, parsed.data.operations, LAYER_LOCATE_TOOL_ID)
+          requireKnownLayerIds(candidate, parsed.data.layerIds, LAYER_LOCATE_TOOL_ID)
+        }
+      }),
       timeoutMs: previewTimeoutMs,
       maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
       concurrency: 'safe',
@@ -964,7 +985,8 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     {
       id: LAYER_PREVIEW_TOOL_ID,
       version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description: '按声明式操作渲染修改前后的合成预览并登记为内容寻址资产。',
+      description:
+        '按声明式操作渲染修改前后的合成预览并登记为内容寻址资产，同时输出替换像素或新增图层的独立图层预览，便于核对合成后不可见的拆分结果。',
       inputSchema: layerPreviewInputSchema,
       outputSchema: layerPreviewResultSchema,
       sideEffect: 'proposal',
@@ -979,7 +1001,12 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
         if (!parsed.success) return []
         return [
           { assetId: parsed.data.beforeAssetId, mimeType: 'image/png', label: '修改前' },
-          { assetId: parsed.data.afterAssetId, mimeType: 'image/png', label: '修改后' }
+          { assetId: parsed.data.afterAssetId, mimeType: 'image/png', label: '修改后' },
+          ...(parsed.data.layerPreviews ?? []).map((preview) => ({
+            assetId: preview.assetId,
+            mimeType: 'image/png' as const,
+            label: `图层 ${preview.layerId}`
+          }))
         ]
       }
     },
@@ -1003,7 +1030,8 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
         beforeAssetId: rendered.beforeAssetId,
         afterAssetId: rendered.afterAssetId,
         width: rendered.width,
-        height: rendered.height
+        height: rendered.height,
+        ...(rendered.layerPreviews.length === 0 ? {} : { layerPreviews: rendered.layerPreviews })
       }
     }
   )

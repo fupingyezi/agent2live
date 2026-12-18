@@ -171,7 +171,7 @@ describe('runPipeline stage execution', () => {
 })
 
 describe('runPipeline child result statuses', () => {
-  it('runs parallel stage children and keeps failed child statuses as data', async () => {
+  it('runs parallel stage children and marks the stage failed while keeping failed child statuses as data', async () => {
     const events: PersistedAgentEvent[] = []
     const childRuntime = runtimeOf((input) => {
       if (input.slotId === 'analyze.bad') return childResultOf(input, 'failed')
@@ -223,7 +223,7 @@ describe('runPipeline child result statuses', () => {
     const completedStage = events.find((event) => event.kind === 'pipeline.stage.completed')
     expect(completedStage?.payload).toMatchObject({
       stageId: 'analyze',
-      status: 'completed',
+      status: 'failed',
       childrenSummary: { completed: 1, failed: 1, cancelled: 0, unknownOutcome: 0 },
       children: [
         { slotId: 'analyze.ok', status: 'completed', resultHash: hashCanonical({ ok: true }) },
