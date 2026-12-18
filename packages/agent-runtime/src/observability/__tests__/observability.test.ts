@@ -82,7 +82,7 @@ function inputOf(overrides: Partial<ObservabilityInput> = {}): ObservabilityInpu
     events: [],
     invocations: [],
     approvals: [],
-    limits: { maxWallTimeMs: 60_000, tokenBudget: 10_000 },
+    limits: { tokenBudget: 10_000 },
     sideEffectOf: () => 'read',
     ...overrides
   }
@@ -227,8 +227,7 @@ describe('projectRun tool lifecycle', () => {
       inputTokens: 100,
       outputTokens: 20,
       elapsedMs: 200,
-      tokenBudget: 10_000,
-      maxWallTimeMs: 60_000
+      tokenBudget: 10_000
     })
     expect(projection.actionLog[2]!.decision).toEqual({
       callId: 'call_1',
@@ -580,8 +579,7 @@ describe('session report aggregation', () => {
       inputTokens: 9000,
       outputTokens: 100,
       elapsedMs: 3000,
-      tokenBudget: null,
-      maxWallTimeMs: null
+      tokenBudget: null
     })
     expect(report.anomalies).toHaveLength(2)
     expect(agentRunReplayBundleSchema.parse(bundles[0]!)).toEqual(bundles[0])

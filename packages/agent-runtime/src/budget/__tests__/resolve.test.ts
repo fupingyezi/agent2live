@@ -4,7 +4,7 @@ import { resolveMessageBudget, resolveTokenBudget } from '../resolve'
 describe('resolveMessageBudget', () => {
   it('falls back to the conservative default when the model window is unknown', () => {
     const resolved = resolveMessageBudget({
-      definitionLimits: { maxWallTimeMs: 60_000 },
+      definitionLimits: {},
       capabilities: null
     })
     expect(resolved).toMatchObject({
@@ -17,7 +17,7 @@ describe('resolveMessageBudget', () => {
 
   it('derives the message budget from the model window minus the reserved completion', () => {
     const resolved = resolveMessageBudget({
-      definitionLimits: { maxWallTimeMs: 60_000, maxOutputTokens: 65_536 },
+      definitionLimits: { maxOutputTokens: 65_536 },
       capabilities: { contextWindowTokens: 1_000_000 }
     })
     expect(resolved).toMatchObject({
@@ -31,7 +31,7 @@ describe('resolveMessageBudget', () => {
 
   it('keeps an explicit context cap when it is below the window ceiling', () => {
     const resolved = resolveMessageBudget({
-      definitionLimits: { maxWallTimeMs: 60_000, contextBudgetTokens: 96_000 },
+      definitionLimits: { contextBudgetTokens: 96_000 },
       capabilities: { contextWindowTokens: 1_000_000, maxOutputTokens: 65_536 }
     })
     expect(resolved).toMatchObject({
@@ -43,7 +43,7 @@ describe('resolveMessageBudget', () => {
 
   it('clamps an explicit cap that exceeds the model window and records the clamp', () => {
     const resolved = resolveMessageBudget({
-      definitionLimits: { maxWallTimeMs: 60_000, contextBudgetTokens: 1_200_000 },
+      definitionLimits: { contextBudgetTokens: 1_200_000 },
       capabilities: { contextWindowTokens: 1_000_000, maxOutputTokens: 65_536 }
     })
     expect(resolved).toMatchObject({
@@ -55,7 +55,7 @@ describe('resolveMessageBudget', () => {
 
   it('uses the provider output cap when the definition leaves max output open', () => {
     const resolved = resolveMessageBudget({
-      definitionLimits: { maxWallTimeMs: 60_000 },
+      definitionLimits: {},
       capabilities: { contextWindowTokens: 200_000, maxOutputTokens: 8_000 }
     })
     expect(resolved).toMatchObject({

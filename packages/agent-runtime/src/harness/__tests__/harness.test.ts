@@ -69,7 +69,7 @@ const definition: SingleAgentDefinition = {
   proposalSchema: 'test-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 const workflowDefinition: AgentDefinition = {
@@ -91,7 +91,7 @@ const sessionSummaryDefinition: AgentDefinition = {
     version: '1.0.0',
     project: ({ snapshot }) => [{ id: 'summary-input', kind: 'summary', text: JSON.stringify(snapshot) }]
   },
-  limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 96_000 }
+  limits: { contextBudgetTokens: 96_000 }
 }
 
 function memoryStore(now: () => number = () => 1000) {
@@ -488,7 +488,7 @@ describe('createAgentHarness', () => {
       id: 'test.mcp.workflow',
       allowedTools: [mcpTool.id],
       toolWorkflow: [{ toolId: mcpTool.id, input: {} }],
-      limits: { maxWallTimeMs: 60_000 }
+      limits: {}
     }
     const harness = createAgentHarness(
       deps({
@@ -657,7 +657,6 @@ const compactParentDefinition: AgentDefinition = {
   ...definition,
   id: 'test.session.compact-parent',
   limits: {
-    maxWallTimeMs: 60_000,
     contextBudgetTokens: 100
   }
 }
@@ -1130,7 +1129,7 @@ describe('bounded session history', () => {
           }
         ]
       },
-      limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 14_000 }
+      limits: { contextBudgetTokens: 14_000 }
     }
     const { harness, runs, store } = harnessWith({
       definitions: [definition, currentMediaDefinition],
@@ -1275,7 +1274,7 @@ describe('bounded session history', () => {
     const compactingDefinition: AgentDefinition = {
       ...definition,
       id: 'test.session.compact-budget',
-      limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 4_000 }
+      limits: { contextBudgetTokens: 4_000 }
     }
     const { harness, runs, store, events } = harnessWith({
       definitions: [definition, compactingDefinition, sessionSummaryDefinition],
@@ -1344,7 +1343,7 @@ describe('bounded session history', () => {
     const compactingDefinition: AgentDefinition = {
       ...definition,
       id: 'test.session.compact-fallback',
-      limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 4_500 }
+      limits: { contextBudgetTokens: 4_500 }
     }
     const { harness, runs, store, events } = harnessWith({
       definitions: [definition, compactingDefinition, sessionSummaryDefinition],
@@ -1454,7 +1453,6 @@ describe('bounded session history', () => {
       id: 'test.session.compact-current-only',
       allowedTools: [tool.id],
       limits: {
-        maxWallTimeMs: 60_000,
         contextBudgetTokens: 1_260
       }
     }
@@ -1619,7 +1617,7 @@ describe('tool invocation audit', () => {
       ...definition,
       id: 'test.echo',
       allowedTools: ['test.echo'],
-      limits: { maxWallTimeMs: 60_000 }
+      limits: {}
     }
     let turn = 0
     const gateway: AgentProviderGateway = {
@@ -1717,7 +1715,7 @@ const askDefinition: AgentDefinition = {
   id: 'test.ask',
   allowedTools: ['agent.ask_user'],
   ambiguityPolicy: 'ask',
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 function askGatewayOf(input: unknown, calls: ProviderChatInput[] = []): AgentProviderGateway {
@@ -1743,7 +1741,7 @@ const approvalDefinition: AgentDefinition = {
   ...definition,
   id: 'test.approval',
   allowedTools: ['test.always'],
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 function approvalGatewayOf(): AgentProviderGateway {
@@ -2470,7 +2468,7 @@ describe('loop outcome mapping', () => {
       ...definition,
       id: 'test.slow',
       allowedTools: ['test.slow'],
-      limits: { maxWallTimeMs: 60_000 }
+      limits: {}
     }
     const slowGateway: AgentProviderGateway = {
       async chat() {
@@ -2522,7 +2520,7 @@ describe('loop outcome mapping', () => {
       allowedTools: ['test.tool_timeout'],
       outputSchema: z.unknown(),
       toolWorkflow: [{ toolId: 'test.tool_timeout', input: {} }],
-      limits: { maxWallTimeMs: 30_000 }
+      limits: {}
     }
     const { harness } = harnessWith({
       definitions: [workflow],
@@ -3332,7 +3330,7 @@ describe('resume compaction continuity', () => {
     ...definition,
     id: 'test.compactionResume',
     allowedTools: ['test.blob'],
-    limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 1050 }
+    limits: { contextBudgetTokens: 1050 }
   }
 
   function resumeBlobTool(): ToolHandle {
@@ -3806,7 +3804,7 @@ function skillDefinitionOf(overrides: Partial<SingleAgentDefinition> = {}): Sing
     id: 'test.skill',
     allowedTools: ['layer.read'],
     skills: [skillRef],
-    limits: { maxWallTimeMs: 60_000 },
+    limits: {},
     ...overrides
   }
 }
@@ -3837,7 +3835,7 @@ const pipelineChildDefinition: ChildAgentDefinition = {
   kind: 'child',
   outputSchema: z.object({ value: z.string() }),
   proposalSchema: 'test-pipeline-child/1',
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 const pipelineOutputSchema = z.object({ answer: z.string(), count: z.number() })
@@ -3857,7 +3855,7 @@ function pipelineDefinitionOf(
     kind: 'pipeline',
     outputSchema: pipelineOutputSchema,
     proposalSchema: 'test-pipeline/1',
-    limits: { maxWallTimeMs: 60_000, tokenBudget: 100_000 },
+    limits: { tokenBudget: 100_000 },
     allowedChildren,
     pipeline
   }
@@ -4650,14 +4648,14 @@ describe('controlled resume of interrupted tool calls', () => {
     ...definition,
     id: 'test.read.agent',
     allowedTools: ['test.read'],
-    limits: { maxWallTimeMs: 60_000 }
+    limits: {}
   }
 
   const sideEffectAgentDefinition: AgentDefinition = {
     ...definition,
     id: 'test.side-effecting.agent',
     allowedTools: ['test.side.effecting'],
-    limits: { maxWallTimeMs: 60_000 }
+    limits: {}
   }
 
   function readingTool(onExecute: () => void) {
@@ -4964,7 +4962,7 @@ describe('artifact.read builtin', () => {
       allowedTools,
       outputSchema: z.unknown(),
       toolWorkflow: [{ toolId: 'artifact.read', input: { artifactId: ARTIFACT_ID } }],
-      limits: { maxWallTimeMs: 30_000 }
+      limits: {}
     }
   }
 
@@ -5218,7 +5216,7 @@ describe('bounded session history trimming', () => {
     const compactingDefinition: AgentDefinition = {
       ...definition,
       id: 'test.session.bounded_trim',
-      limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 400 }
+      limits: { contextBudgetTokens: 400 }
     }
     const { harness, runs, store, events } = harnessWith({
       definitions: [definition, compactingDefinition],

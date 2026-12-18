@@ -18,7 +18,7 @@ function definitionOf(pipeline: PipelineAgentDefinition['pipeline']): PipelineAg
     kind: 'pipeline',
     outputSchema,
     proposalSchema: 'test.proposal/1',
-    limits: { maxWallTimeMs: 60_000, tokenBudget: 100_000 },
+    limits: { tokenBudget: 100_000 },
     allowedChildren: [
       { definitionId: 'test.child', definitionVersion: '1.0.0' },
       { definitionId: 'test.other', definitionVersion: '1.0.0' }

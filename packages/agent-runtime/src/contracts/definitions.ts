@@ -13,12 +13,10 @@ export type ToolWorkflowStep =
   | { toolId: string; inputFromSnapshot: (snapshot: unknown) => unknown }
 
 /**
- * 运行边界：墙钟硬上限之外，token 预算到达上限时在记账边界中止 run。
- * 步数与工具调用只记账，不再作为终止条件。
+ * 运行预算项均为显式 opt-in：单 run 与共享账本的 token 预算到达上限时在记账边界中止 run；
+ * 不存在 run 级墙钟硬上限，步数与工具调用只记账，不作为终止条件。
  */
 export interface AgentDefinitionLimits {
-  /** 硬墙钟：越过即终止。 */
-  maxWallTimeMs: number
   /** 单 run 的累计 token 预算；与共享账本上限取最小，未配置时不判定。 */
   tokenBudget?: number
   /** 单次请求可用的输入上下文上限；受模型窗口天花板约束。 */

@@ -46,7 +46,7 @@ function definition(overrides: Record<string, unknown> = {}): NonPipelineAgentDe
     proposalSchema: 'test-proposal/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxWallTimeMs: 60_000 },
+    limits: {},
     ...overrides
   } as unknown as NonPipelineAgentDefinition
 }
@@ -154,7 +154,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
       clock,
       media,
       provider: { connectionId: 'conn_1', modelId: 'm' },
-      budget: createRunBudget(effectiveDefinition.limits, clock),
+      budget: createRunBudget(effectiveDefinition.limits),
       signal: new AbortController().signal,
       baseHashes: {},
       invocations: noopInvocations,
@@ -230,7 +230,7 @@ function fixtureTool(options: FixtureToolOptions, execute: () => Promise<Record<
 describe('createRunBudget', () => {
   it('charges the shared rolloutBudget and reports exhausted at the accounting boundary', () => {
     const rolloutBudget = createRolloutBudget({ tokens: 10 })
-    const budget = createRunBudget(definition().limits, clock, { rolloutBudget })
+    const budget = createRunBudget(definition().limits, { rolloutBudget })
     budget.chargeUsage({ inputTokens: 6, outputTokens: 6 })
     expect(rolloutBudget.snapshot().tokens).toBe(12)
     expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'rollout_budget' })
@@ -238,13 +238,13 @@ describe('createRunBudget', () => {
 
   it('warns before the shared rolloutBudget is exhausted', () => {
     const rolloutBudget = createRolloutBudget({ tokens: 100 })
-    const budget = createRunBudget(definition().limits, clock, { rolloutBudget })
+    const budget = createRunBudget(definition().limits, { rolloutBudget })
     budget.chargeUsage({ inputTokens: 80, outputTokens: 0 })
     expect(budget.status()).toMatchObject({ stage: 'warning', reason: 'rollout_budget' })
   })
 
   it('counts steps and tool calls without ever stopping the run', () => {
-    const budget = createRunBudget(definition().limits, clock)
+    const budget = createRunBudget(definition().limits)
     for (let index = 0; index < 50; index += 1) {
       budget.advanceStep()
       budget.advanceToolCall()
@@ -253,46 +253,34 @@ describe('createRunBudget', () => {
     expect(budget.snapshot()).toMatchObject({ steps: 50, toolCalls: 50 })
   })
 
-  it('continues from seeded counters without resetting the wall clock', () => {
-    let now = 50_000
-    const resumeClock = { now: () => now }
+  it('continues from seeded counters across restore', () => {
     const initial = { steps: 1, toolCalls: 1, inputTokens: 10, outputTokens: 5 }
-    const first = createRunBudget(definition().limits, resumeClock, { initial, startedAt: 0 })
+    const first = createRunBudget(definition().limits, { initial })
     expect(first.snapshot()).toEqual(initial)
     first.advanceStep()
     first.advanceToolCall()
     // 第二次恢复读取第一次恢复后记录的快照：计数继续累加而不是回到零。
-    const second = createRunBudget(definition().limits, resumeClock, {
-      initial: first.snapshot(),
-      startedAt: 0
-    })
+    const second = createRunBudget(definition().limits, { initial: first.snapshot() })
     expect(second.snapshot()).toMatchObject({ steps: 2, toolCalls: 2, inputTokens: 10, outputTokens: 5 })
-    now = 60_001
-    // 起算点仍是 run 创建时间；若恢复重置墙钟，这里只经过 10 秒，不会越过 60 秒上限。
-    expect(second.status()).toMatchObject({ stage: 'exhausted', reason: 'wall_time' })
+    expect(second.status()).toMatchObject({ stage: 'ok', reason: null })
   })
 
-  it('warns at 80% of the wall clock and exhausts when the wall clock passes the hard line', () => {
-    let now = 0
-    const testClock = { now: () => now }
-    const budget = createRunBudget({ maxWallTimeMs: 10_000 }, testClock, { startedAt: 0 })
-    now = 7_999
+  it('warns at 80% of the token budget and exhausts at the limit', () => {
+    const budget = createRunBudget({ tokenBudget: 10_000 })
+    budget.chargeUsage({ inputTokens: 7_999, outputTokens: 0 })
     expect(budget.status()).toMatchObject({ stage: 'ok', reason: null })
-    now = 8_000
-    expect(budget.status()).toMatchObject({ stage: 'warning', reason: 'wall_time' })
-    now = 10_001
-    expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'wall_time' })
+    budget.chargeUsage({ inputTokens: 1, outputTokens: 0 })
+    expect(budget.status()).toMatchObject({ stage: 'warning', reason: 'tokens' })
+    budget.chargeUsage({ inputTokens: 2_000, outputTokens: 0 })
+    expect(budget.status()).toMatchObject({ stage: 'exhausted', reason: 'tokens' })
   })
 
   it('restores consecutive compaction failures from a checkpoint', () => {
-    const limits = { maxWallTimeMs: 60_000 }
-    const budget = createRunBudget(limits, clock, { startedAt: clock.now() })
+    const limits = {}
+    const budget = createRunBudget(limits)
     expect(budget.recordCompactionFailure()).toBe(1)
     expect(budget.recordCompactionFailure()).toBe(2)
-    const restored = createRunBudget(limits, clock, {
-      initial: budget.snapshot(),
-      startedAt: clock.now()
-    })
+    const restored = createRunBudget(limits, { initial: budget.snapshot() })
     expect(restored.consecutiveCompactionFailures()).toBe(2)
     restored.resetCompactionFailures()
     expect(restored.snapshot().consecutiveCompactionFailures).toBeUndefined()
@@ -394,7 +382,7 @@ describe('createRunBudget', () => {
       registry,
       definition: definition({ allowedTools: ['test.ping'] })
     })
-    const budget = createRunBudget(definition().limits, clock, { rolloutBudget })
+    const budget = createRunBudget(definition().limits, { rolloutBudget })
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_ROLLOUT_BUDGET' })
     expect(calls).toHaveLength(2)
@@ -1571,7 +1559,7 @@ describe('runLoop', () => {
       registry,
       definition: definition({
         allowedTools: ['test.a', 'test.b', 'test.unknown', 'test.d', 'test.later'],
-        limits: { maxWallTimeMs: 60_000 }
+        limits: {}
       })
     })
     const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
@@ -1615,7 +1603,7 @@ describe('runLoop', () => {
       registry,
       definition: definition({
         allowedTools: ['test.safe'],
-        limits: { maxWallTimeMs: 60_000 }
+        limits: {}
       })
     })
     const run = runLoop({ ...(input as unknown as LoopInput), gateway })
@@ -2432,59 +2420,39 @@ describe('runLoop', () => {
     expect(calls).toHaveLength(6)
   })
 
-  it('warns once near the soft line and injects the remaining budget into the next request', async () => {
-    let now = 0
-    const testClock = { now: () => now }
-    const responses = [
+  it('warns once near the token budget and injects the remaining budget into the next request', async () => {
+    const { gateway, calls } = gatewayOf([
       {
         text: '',
         toolCalls: [{ id: 'c1', name: 'test.loop', argumentsJson: '{}' }],
-        usage: null,
+        usage: { inputTokens: 850, outputTokens: 0 },
         providerRequestId: null
       },
       { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
-    ]
-    const calls: ProviderChatInput[] = []
-    let round = 0
-    const gateway: AgentProviderGateway = {
-      async chat(input) {
-        calls.push(input)
-        round += 1
-        if (round === 1) now = 8_500
-        const next = responses.shift()
-        if (!next) throw new Error('no more mock responses')
-        return next
-      }
-    }
-    const limits = { maxWallTimeMs: 10_000 }
-    const budget = createRunBudget(limits, testClock, { startedAt: 0 })
+    ])
+    const limits = { tokenBudget: 1_000 }
+    const budget = createRunBudget(limits)
     const { input, durable } = baseInput({
       registry: loopToolRegistry(),
       definition: definition({ allowedTools: ['test.loop'], limits })
     })
-    const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
-      gateway,
-      clock: testClock,
-      budget
-    })
+    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
     expect(outcome.status).toBe('completed')
     expect(durable.filter((event) => event.kind === 'budget.warning')).toHaveLength(1)
     const serialized = JSON.stringify(calls[1]?.messages)
     expect(serialized).toContain('预算接近上限')
   })
 
-  it('hard-stops when the wall clock passes the hard line', async () => {
+  it('completes a long-running task regardless of elapsed wall time', async () => {
     let now = 0
     const testClock = { now: () => now }
     const gateway: AgentProviderGateway = {
       async chat() {
-        now = 11_000
+        now = 24 * 60 * 60 * 1000
         return { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
       }
     }
-    const limits = { maxWallTimeMs: 10_000 }
-    const budget = createRunBudget(limits, testClock, { startedAt: 0 })
+    const budget = createRunBudget({})
     const { input, durable } = baseInput()
     const outcome = await runLoop({
       ...(input as unknown as LoopInput),
@@ -2492,11 +2460,10 @@ describe('runLoop', () => {
       clock: testClock,
       budget
     })
-    expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_WALLTIME' })
-    expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
-      code: 'AGENT_BUDGET_WALLTIME',
-      retryable: false
-    })
+    expect(outcome.status).toBe('completed')
+    expect(durable.some((event) => event.kind === 'budget.warning')).toBe(false)
+    expect(durable.some((event) => event.kind === 'budget.exhausted')).toBe(false)
+    expect(durable.some((event) => event.kind === 'error')).toBe(false)
   })
 
   it('maps context assembly failures to a failed outcome with a durable error', async () => {
@@ -2559,7 +2526,6 @@ describe('runLoop', () => {
       definition: definition({
         projection: mediaProjection,
         limits: {
-          maxWallTimeMs: 60_000,
           contextBudgetTokens: 2000
         }
       })
@@ -3042,7 +3008,7 @@ const retryOk: ProviderChatResult = {
 }
 
 function retryDefinition() {
-  return definition({ limits: { maxWallTimeMs: 60_000 } })
+  return definition({ limits: {} })
 }
 
 describe('provider api retry', () => {
@@ -3199,7 +3165,7 @@ describe('budget warning reminder', () => {
     }
     const activeDefinition = definition({
       allowedTools: ['test.costly'],
-      limits: { maxWallTimeMs: 60_000, tokenBudget: 100 }
+      limits: { tokenBudget: 100 }
     })
     const { input } = baseInput({ registry, definition: activeDefinition })
 
@@ -3279,7 +3245,7 @@ describe('tool result model visibility', () => {
 describe('budget ledger warnings', () => {
   it('reports the shared ledger remaining tokens and ledger snapshot in warnings', () => {
     const rolloutBudget = createRolloutBudget({ tokens: 500_000 }, { tokens: 458_346 })
-    const budget = createRunBudget({ maxWallTimeMs: 60_000 }, clock, { rolloutBudget })
+    const budget = createRunBudget({}, { rolloutBudget })
     expect(budget.status()).toMatchObject({
       stage: 'warning',
       reason: 'rollout_budget',
@@ -3288,7 +3254,7 @@ describe('budget ledger warnings', () => {
       ledger: { usedTokens: 458_346, limitTokens: 500_000 }
     })
     const laterRollout = createRolloutBudget({ tokens: 500_000 }, { tokens: 401_463 })
-    const later = createRunBudget({ maxWallTimeMs: 60_000 }, clock, { rolloutBudget: laterRollout })
+    const later = createRunBudget({}, { rolloutBudget: laterRollout })
     expect(later.status()).toMatchObject({
       stage: 'warning',
       reason: 'rollout_budget',

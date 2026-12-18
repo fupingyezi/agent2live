@@ -69,7 +69,7 @@ function compactionInput(overrides: Partial<CompactionRunInput> = {}): {
   origins.set(tool, 3)
   origins.set(latest, 4)
   const { emitter, bodies } = fakeEmitter()
-  const budget = createRunBudget({ maxWallTimeMs: 60_000 }, { now: () => 1000 })
+  const budget = createRunBudget({})
   const { gateway } = summaryGateway(
     JSON.stringify({
       summary: '定位图层问题',
@@ -268,7 +268,7 @@ describe('summary compaction invariants', () => {
       fromIndex: 0,
       reason: 'overflow',
       emitter,
-      budget: createRunBudget({ maxWallTimeMs: 60_000 }, { now: () => 1000 }),
+      budget: createRunBudget({}),
       signal: new AbortController().signal,
       historyOrigins: origins,
       summary: {

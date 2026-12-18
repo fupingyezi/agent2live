@@ -40,7 +40,7 @@ function definition(overrides: Partial<SingleAgentDefinition> = {}): SingleAgent
     proposalSchema: 'test-proposal/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxWallTimeMs: 60_000 },
+    limits: {},
     ...overrides
   }
 }
@@ -153,7 +153,7 @@ function baseInput(
     clock,
     media,
     provider: { connectionId: 'conn_1', modelId: 'm' },
-    budget: createRunBudget(active.limits, clock),
+    budget: createRunBudget(active.limits),
     signal: new AbortController().signal,
     baseHashes: {},
     invocations: noopInvocations,
@@ -187,7 +187,7 @@ async function runCompactionScenario(contextBudgetTokens: number) {
   const { gateway, calls } = gatewayOf(eightResultResponses())
   const active = definition({
     allowedTools: ['test.blob'],
-    limits: { maxWallTimeMs: 60_000, contextBudgetTokens }
+    limits: { contextBudgetTokens }
   })
   const { input, durable } = baseInput(registry, active, gateway)
   const outcome = await runLoop({ ...input, gateway })

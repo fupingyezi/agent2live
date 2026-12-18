@@ -123,9 +123,6 @@ function summaryBudgetGuard(input: CompactionRunInput): void {
   if (status.stage === 'exhausted') {
     throw new AgentRuntimeError(budgetErrorCode(status.reason))
   }
-  if (status.remainingWallTimeMs <= 0) {
-    throw new AgentRuntimeError('AGENT_BUDGET_WALLTIME')
-  }
 }
 
 async function summarizeSegment(

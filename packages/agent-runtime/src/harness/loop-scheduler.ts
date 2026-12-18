@@ -490,11 +490,10 @@ export async function startLoop(
     const skillSections =
       activeSkills.length > 0 ? deps.host.skillRuntimeOf().contributeSections(activeSkills) : []
     const runRolloutBudget = await deps.host.rolloutBudgetFor(run, definition)
-    // 预算从最后检查点继续，墙钟始终从 run 创建时间起算：多次恢复不会重置任何上限。
-    const budget = createRunBudget(definition.limits, deps.clock, {
+    // 预算从最后检查点继续：token 计数多次恢复不会重置，检查点与共享账本保持一致。
+    const budget = createRunBudget(definition.limits, {
       ...(runRolloutBudget === undefined ? {} : { rolloutBudget: runRolloutBudget }),
-      ...(checkpointRecovery.budget === null ? {} : { initial: checkpointRecovery.budget }),
-      startedAt: run.createdAt
+      ...(checkpointRecovery.budget === null ? {} : { initial: checkpointRecovery.budget })
     })
     const loopInvocations = fencedRecorder(
       deps.state,

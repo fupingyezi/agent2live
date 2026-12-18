@@ -5,7 +5,6 @@ import type {
   AgentUsage,
   BudgetLedgerSnapshot,
   CheckpointBudget,
-  Clock,
   ContextSection,
   NonPipelineAgentDefinition
 } from '../contracts'
@@ -23,8 +22,6 @@ export type BudgetScope = 'run' | 'rollout'
 
 interface BudgetStatusFields {
   usage: CheckpointBudget
-  /** 距硬墙钟的剩余毫秒数；耗尽时为 0。 */
-  remainingWallTimeMs: number
   /** 距 token 预算的剩余量；触发共享账本时取共享额度，未配置时为 null。 */
   remainingTokens: number | null
   /** 当前判定所属维度：本 run 限额或共享账本。 */
@@ -50,11 +47,10 @@ export interface RunBudget {
   snapshot(): CheckpointBudget
 }
 
-/** 恢复参数：计数从最近检查点继续，墙钟始终从 run 创建时间起算。 */
+/** 恢复参数：累计 token 计数从最近检查点与共享账本继续。 */
 export interface RunBudgetOptions {
   rolloutBudget?: RolloutBudget
   initial?: CheckpointBudget
-  startedAt?: number
 }
 
 interface BudgetState {
@@ -67,10 +63,7 @@ interface BudgetState {
 }
 
 interface BudgetStatusInput {
-  limits: NonPipelineAgentDefinition['limits']
   state: BudgetState
-  clock: Clock
-  startedAt: number
   tokenBudget: number | undefined
   rolloutBudget: RolloutBudget | undefined
 }
@@ -124,16 +117,10 @@ function remainingTokensOf(input: {
 
 /** 先判定硬上限再判定 warning：exhausted 永远优先，warning 只产生提醒文本。 */
 function budgetStatusOf(input: BudgetStatusInput): BudgetStatus {
-  const { limits, state, clock, startedAt, tokenBudget, rolloutBudget } = input
-  const elapsed = clock.now() - startedAt
-  const remainingWallTimeMs = Math.max(0, limits.maxWallTimeMs - elapsed)
+  const { state, tokenBudget, rolloutBudget } = input
   const usage = snapshotOf(state)
   const usedTokens = usedBillableTokensOf(state)
-  const make = (
-    stage: BudgetStatus['stage'],
-    reason: AgentBudgetReason | null,
-    wallTimeMs = remainingWallTimeMs
-  ): BudgetStatus => {
+  const make = (stage: BudgetStatus['stage'], reason: AgentBudgetReason | null): BudgetStatus => {
     const scope: BudgetScope = reason === 'rollout_budget' ? 'rollout' : 'run'
     const rollout = rolloutBudget && scope === 'rollout' ? rolloutLedgerOf(rolloutBudget) : null
     const ledger = rollout ?? runLedgerOf(state, tokenBudget)
@@ -141,18 +128,15 @@ function budgetStatusOf(input: BudgetStatusInput): BudgetStatus {
       stage,
       reason,
       usage,
-      remainingWallTimeMs: wallTimeMs,
       remainingTokens: remainingTokensOf({ reason, tokenBudget, usedTokens, rolloutBudget }),
       scope,
       ledger
     } as BudgetStatus
   }
-  // 硬终止优先级固定为：墙钟 > 共享账本 > token；任意一项到达即停止继续判定。
-  if (elapsed > limits.maxWallTimeMs) return make('exhausted', 'wall_time', 0)
+  // 硬终止优先级固定为：共享账本 > 单 run token；任意一项到达即停止继续判定。
   if (rolloutBudget?.exhausted()) return make('exhausted', 'rollout_budget')
   if (tokenBudget !== undefined && usedTokens >= tokenBudget) return make('exhausted', 'tokens')
   if (rolloutBudget?.reminderDue(BUDGET_WARNING_RATIO)) return make('warning', 'rollout_budget')
-  if (elapsed >= limits.maxWallTimeMs * BUDGET_WARNING_RATIO) return make('warning', 'wall_time')
   if (tokenBudget !== undefined && usedTokens >= tokenBudget * BUDGET_WARNING_RATIO) {
     return make('warning', 'tokens')
   }
@@ -160,12 +144,11 @@ function budgetStatusOf(input: BudgetStatusInput): BudgetStatus {
 }
 
 /**
- * 预算以累计用量为边界：token 预算与共享 rollout 预算到达上限时标记 exhausted；
- * 墙钟越过 maxWallTimeMs 同样 exhausted；步数与工具调用只记账供审计展示。
+ * 预算以累计 billable token 为唯一硬边界：单 run token 预算与共享 rollout 预算到达上限时
+ * 标记 exhausted；步数与工具调用只记账供审计展示。
  */
 export function createRunBudget(
   limits: NonPipelineAgentDefinition['limits'],
-  clock: Clock,
   options: RunBudgetOptions = {}
 ): RunBudget {
   const state: BudgetState = {
@@ -176,7 +159,6 @@ export function createRunBudget(
     cachedInputTokens: options.initial?.cachedInputTokens ?? 0,
     consecutiveFailures: options.initial?.consecutiveCompactionFailures ?? 0
   }
-  const startedAt = options.startedAt ?? clock.now()
   const tokenBudget = resolveTokenBudget({
     tokenBudget: limits.tokenBudget,
     rolloutTokenLimit: options.rolloutBudget?.limitTokens()
@@ -197,10 +179,7 @@ export function createRunBudget(
     },
     status() {
       return budgetStatusOf({
-        limits,
         state,
-        clock,
-        startedAt,
         tokenBudget,
         rolloutBudget: options.rolloutBudget
       })
@@ -222,7 +201,6 @@ export function createRunBudget(
 }
 
 function budgetLabel(reason: AgentBudgetReason): string {
-  if (reason === 'wall_time') return '运行时间'
   if (reason === 'rollout_budget') return '共享预算'
   return '单 run token 预算'
 }
@@ -237,13 +215,12 @@ export function budgetReminderSection(input: { status: BudgetStatus }): ContextS
   return {
     id: 'budget',
     kind: 'summary',
-    text: `预算接近上限（${budgetLabel(input.status.reason)}）：剩余墙钟约 ${Math.ceil(input.status.remainingWallTimeMs / 1000)} 秒${tokenPart}。请收敛验证并尽快给出最终结果。`
+    text: `预算接近上限（${budgetLabel(input.status.reason)}）${tokenPart}。请收敛验证并尽快给出最终结果。`
   }
 }
 
-/** 预算原因到稳定错误码：预算耗尽或墙钟越过上限时使用。 */
+/** 预算原因到稳定错误码：预算耗尽时使用。 */
 export function budgetErrorCode(reason: AgentBudgetReason | null): string {
-  if (reason === 'wall_time') return 'AGENT_BUDGET_WALLTIME'
   if (reason === 'rollout_budget') return 'AGENT_BUDGET_ROLLOUT_BUDGET'
   if (reason === 'tokens') return 'AGENT_BUDGET_TOKENS'
   return 'AGENT_BUDGET_EXHAUSTED'

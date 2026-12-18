@@ -24,7 +24,7 @@ function definition(overrides: Record<string, unknown> = {}): AgentDefinition {
     proposalSchema: 'test-proposal/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxWallTimeMs: 60_000 },
+    limits: {},
     ...overrides
   } as unknown as AgentDefinition
 }
@@ -75,30 +75,28 @@ describe('validateAgentDefinition', () => {
     expect(errorCodes).toEqual([])
   })
 
-  it('rejects non-positive limits', () => {
-    expect(validateAgentDefinition(definition({ limits: { maxWallTimeMs: 0 } }))).toContain(
-      'LIMITS_NOT_POSITIVE'
-    )
+  it('accepts an empty limits object without requiring a wall-clock limit', () => {
+    expect(validateAgentDefinition(definition({ limits: {} }))).toEqual([])
   })
 
   it('rejects non-positive budget fields', () => {
-    expect(
-      validateAgentDefinition(definition({ limits: { maxWallTimeMs: 60_000, tokenBudget: 0 } }))
-    ).toContain('LIMITS_NOT_POSITIVE')
+    expect(validateAgentDefinition(definition({ limits: { tokenBudget: 0 } }))).toContain(
+      'LIMITS_NOT_POSITIVE'
+    )
   })
 
   it('rejects non-positive optional limits', () => {
     expect(
       validateAgentDefinition(
         definition({
-          limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 0 }
+          limits: { contextBudgetTokens: 0 }
         })
       )
     ).toContain('LIMITS_NOT_POSITIVE')
     expect(
       validateAgentDefinition(
         definition({
-          limits: { maxWallTimeMs: 60_000, approvalTimeoutMs: -1 }
+          limits: { approvalTimeoutMs: -1 }
         })
       )
     ).toContain('LIMITS_NOT_POSITIVE')
@@ -283,7 +281,7 @@ describe('pipeline definition validation', () => {
       kind: 'pipeline',
       outputSchema: z.object({ ok: z.boolean() }),
       proposalSchema: 'test-pipeline/1',
-      limits: { maxWallTimeMs: 60_000, tokenBudget: 1000 },
+      limits: { tokenBudget: 1000 },
       allowedChildren: [{ definitionId: 'test.child', definitionVersion: '1.0.0' }],
       pipeline: async () => ({ ok: true }),
       ...overrides
@@ -295,12 +293,8 @@ describe('pipeline definition validation', () => {
   })
 
   it('requires a token budget', () => {
-    expect(validateAgentDefinition(pipelineDefinition({ limits: { maxWallTimeMs: 60_000 } }))).toContain(
-      'PIPELINE_REQUIRES_BUDGET'
-    )
-    expect(
-      validateAgentDefinition(pipelineDefinition({ limits: { maxWallTimeMs: 60_000, tokenBudget: 1000 } }))
-    ).toEqual([])
+    expect(validateAgentDefinition(pipelineDefinition({ limits: {} }))).toContain('PIPELINE_REQUIRES_BUDGET')
+    expect(validateAgentDefinition(pipelineDefinition({ limits: { tokenBudget: 1000 } }))).toEqual([])
   })
 
   it('requires a non-empty unique child reference list', () => {

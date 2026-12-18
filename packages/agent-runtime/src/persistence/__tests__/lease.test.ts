@@ -43,7 +43,7 @@ const definition: AgentDefinition = {
   proposalSchema: 'test-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 const askDefinition: AgentDefinition = {
@@ -51,14 +51,14 @@ const askDefinition: AgentDefinition = {
   id: 'test.lease.ask',
   allowedTools: ['agent.ask_user'],
   ambiguityPolicy: 'ask',
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 const approvalDefinition: AgentDefinition = {
   ...definition,
   id: 'test.lease.approval',
   allowedTools: ['test.lease.write'],
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 const childDefinition: ChildAgentDefinition = {
@@ -73,7 +73,7 @@ const pipelineDefinition: PipelineAgentDefinition = {
   kind: 'pipeline',
   outputSchema: z.object({ ok: z.boolean() }),
   proposalSchema: 'test-proposal/1',
-  limits: { maxWallTimeMs: 60_000, tokenBudget: 100_000 },
+  limits: { tokenBudget: 100_000 },
   allowedChildren: [{ definitionId: childDefinition.id, definitionVersion: childDefinition.version }],
   pipeline: async (ctx) => {
     await ctx.stage('run', () =>
@@ -93,7 +93,7 @@ const slowWriteDefinition: AgentDefinition = {
   ...definition,
   id: 'test.lease.slow-write',
   allowedTools: ['test.lease.slow'],
-  limits: { maxWallTimeMs: 600_000 }
+  limits: {}
 }
 
 const writeTool = defineTool(

@@ -127,9 +127,6 @@ function highestUsageRatio(budget: AgentBudgetSnapshot): [string, number] | null
   if (budget.tokenBudget !== null && budget.tokenBudget > 0) {
     ratios.push(['tokens', billableUsedOf(budget) / budget.tokenBudget])
   }
-  if (budget.maxWallTimeMs !== null && budget.maxWallTimeMs > 0) {
-    ratios.push(['wall_time', budget.elapsedMs / budget.maxWallTimeMs])
-  }
   const over = ratios
     .filter(([, ratio]) => ratio >= AUDIT_BUDGET_WARNING_RATIO)
     .sort((left, right) => right[1] - left[1])
@@ -241,7 +238,7 @@ export function summarizeTools(actionLog: readonly AgentActionLogEntry[]): Agent
 
 function mergeBudgets(total: AgentBudgetSnapshot | null, next: AgentBudgetSnapshot): AgentBudgetSnapshot {
   if (total === null) {
-    return { ...next, tokenBudget: null, maxWallTimeMs: null }
+    return { ...next, tokenBudget: null }
   }
   return {
     stepsUsed: total.stepsUsed + next.stepsUsed,
@@ -250,8 +247,7 @@ function mergeBudgets(total: AgentBudgetSnapshot | null, next: AgentBudgetSnapsh
     outputTokens: total.outputTokens + next.outputTokens,
     cachedInputTokens: total.cachedInputTokens + next.cachedInputTokens,
     elapsedMs: total.elapsedMs + next.elapsedMs,
-    tokenBudget: null,
-    maxWallTimeMs: null
+    tokenBudget: null
   }
 }
 

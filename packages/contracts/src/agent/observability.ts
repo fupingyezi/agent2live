@@ -46,8 +46,7 @@ export const agentBudgetSnapshotSchema = z
     outputTokens: z.number().int().nonnegative(),
     cachedInputTokens: z.number().int().nonnegative(),
     elapsedMs: z.number().int().nonnegative(),
-    tokenBudget: z.number().int().nonnegative().nullable(),
-    maxWallTimeMs: z.number().int().nonnegative().nullable()
+    tokenBudget: z.number().int().nonnegative().nullable()
   })
   .strict()
 

@@ -41,7 +41,7 @@ const definition: AgentDefinition = {
   proposalSchema: 'test-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 1000 }
+  limits: {}
 }
 
 const encoder = new TextEncoder()

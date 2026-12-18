@@ -47,7 +47,7 @@ const definition: NonPipelineAgentDefinition = {
   proposalSchema: 'test-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection,
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 const modelInput = {

@@ -5,7 +5,6 @@ import type { ChunkEmitter } from '../events/emitter'
 import { budgetErrorCode, createRunBudget, type CompletionGuardResult } from '../loop/engine'
 import { applyDegradedBy, emitFinalChunk } from '../loop/final-output'
 import { createPipelineContext, readStageJournal, type PipelineContextRuntime } from './context'
-import { combineSignals } from './signals'
 import type { PipelineRunInput, PipelineRunResult } from './types'
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -20,7 +19,7 @@ async function emitBudgetFailure(
     ReturnType<ReturnType<typeof createRunBudget>['status']>,
     'reason' | 'usage' | 'scope' | 'ledger'
   >,
-  reason: AgentBudgetReason = status.reason ?? 'wall_time'
+  reason: AgentBudgetReason = status.reason ?? 'tokens'
 ): Promise<PipelineRunResult> {
   const code = budgetErrorCode(reason)
   await emitter.emit({
@@ -101,14 +100,9 @@ async function finalizeOutput(
 async function failureOutcome(input: {
   run: PipelineRunInput
   emitter: ChunkEmitter
-  budget: ReturnType<typeof createRunBudget>
-  deadlineExceeded: boolean
   error: unknown
 }): Promise<PipelineRunResult> {
-  const { run, emitter, budget, deadlineExceeded, error } = input
-  if (deadlineExceeded && !run.signal.aborted) {
-    return emitBudgetFailure(emitter, budget.status(), 'wall_time')
-  }
+  const { run, emitter, error } = input
   if (run.signal.aborted) return { status: 'cancelled' }
   if (error instanceof AgentRuntimeError) {
     if (error.code === 'AGENT_RUN_CANCELLED') return { status: 'cancelled' }
@@ -124,44 +118,23 @@ async function failureOutcome(input: {
   return { status: 'failed', code: 'SYS_INTERNAL' }
 }
 
-function startDeadline(remainingWallTimeMs: number): {
-  controller: AbortController
-  timer: ReturnType<typeof setTimeout>
-  exceeded: () => boolean
-} {
-  const controller = new AbortController()
-  let fired = false
-  const timer = setTimeout(
-    () => {
-      fired = true
-      controller.abort()
-    },
-    Math.max(0, remainingWallTimeMs)
-  )
-  ;(timer as { unref?: () => void }).unref?.()
-  return { controller, timer, exceeded: () => fired }
-}
-
 /** 运行一个 pipeline 定义：控制流由 pipeline 函数拥有，运行时负责阶段事件、等待、预算与取消。 */
 export async function runPipeline(input: PipelineRunInput): Promise<PipelineRunResult> {
   if (input.signal.aborted) return { status: 'cancelled' }
-  const { definition, run, emitter, clock } = input
-  const budget = createRunBudget(definition.limits, clock, {
-    ...(input.rolloutBudget ? { rolloutBudget: input.rolloutBudget } : {}),
-    startedAt: run.createdAt
+  const { definition, run, emitter } = input
+  const budget = createRunBudget(definition.limits, {
+    ...(input.rolloutBudget ? { rolloutBudget: input.rolloutBudget } : {})
   })
   const initialStatus = budget.status()
   if (initialStatus.stage === 'exhausted') {
     return emitBudgetFailure(emitter, initialStatus)
   }
-  const deadline = startDeadline(initialStatus.remainingWallTimeMs)
-  const combined = combineSignals([input.signal, deadline.controller.signal])
   try {
     const contextRuntime = createPipelineContext({
       runId: run.id,
       snapshot: input.snapshot,
       input: recordOf(run.context) ?? {},
-      signal: combined.signal,
+      signal: input.signal,
       emitter,
       definition,
       journal: readStageJournal(input.existingEvents),
@@ -169,23 +142,14 @@ export async function runPipeline(input: PipelineRunInput): Promise<PipelineRunR
       ...(input.host === undefined ? {} : { host: input.host })
     })
     const raw = await definition.pipeline(contextRuntime.context)
-    if (combined.signal.aborted) throw new AgentRuntimeError('AGENT_RUN_CANCELLED')
+    if (input.signal.aborted) throw new AgentRuntimeError('AGENT_RUN_CANCELLED')
     const finalBudget = budget.status()
     if (finalBudget.stage === 'exhausted') {
       return emitBudgetFailure(emitter, finalBudget)
     }
     return await finalizeOutput(input, contextRuntime, raw)
   } catch (error) {
-    return failureOutcome({
-      run: input,
-      emitter,
-      budget,
-      deadlineExceeded: deadline.exceeded(),
-      error
-    })
-  } finally {
-    clearTimeout(deadline.timer)
-    combined.dispose()
+    return failureOutcome({ run: input, emitter, error })
   }
 }
 

@@ -18,8 +18,8 @@ export interface PipelineStageCompletedChild {
   errorCode: string | null
 }
 
-/** 预算耗尽的触发维度：墙钟、单 run token 与共享账本。 */
-export const AGENT_BUDGET_REASONS = ['wall_time', 'tokens', 'rollout_budget'] as const
+/** 预算耗尽的触发维度：单 run token 与共享账本。 */
+export const AGENT_BUDGET_REASONS = ['tokens', 'rollout_budget'] as const
 
 export type AgentBudgetReason = (typeof AGENT_BUDGET_REASONS)[number]
 
@@ -119,7 +119,7 @@ export type AgentChunkBody =
       lastHash: string | null
       projection: { id: string; version: string } | null
       baseHashes: Record<string, string>
-      /** 边界处已累计的预算计数；恢复用它继续推进，不把限额与墙钟归零。 */
+      /** 边界处已累计的预算计数；恢复用它继续推进，不把累计用量归零。 */
       budget: CheckpointBudget
       /** 本边界模型实际读取的快照引用 hash；null 表示上下文内联在 run 行里。 */
       snapshotRefHash: string | null
@@ -147,7 +147,6 @@ export type AgentChunkBody =
   | {
       kind: 'budget.warning'
       reason: AgentBudgetReason
-      remainingWallTimeMs: number
       remainingTokens: number | null
       scope?: 'run' | 'rollout'
       ledger?: BudgetLedgerSnapshot

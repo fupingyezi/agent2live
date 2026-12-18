@@ -352,8 +352,7 @@ function budgetSnapshotOf(
     outputTokens: usage.outputTokens,
     cachedInputTokens: usage.cachedInputTokens ?? 0,
     elapsedMs: Math.max(0, atMs - input.run.createdAt),
-    tokenBudget: input.limits?.tokenBudget ?? null,
-    maxWallTimeMs: input.limits?.maxWallTimeMs ?? null
+    tokenBudget: input.limits?.tokenBudget ?? null
   }
 }
 

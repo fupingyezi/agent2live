@@ -13,7 +13,7 @@ const definition = {
   proposalSchema: 'test-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 1000 }
+  limits: {}
 } satisfies AgentDefinition
 
 const run: PolicyContext['run'] = {

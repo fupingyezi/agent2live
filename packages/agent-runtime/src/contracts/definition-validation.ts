@@ -45,9 +45,7 @@ function limitsErrorsOf(limits: AgentDefinitionLimits): string[] {
   ]
   const invalidOptionalLimit = optionalLimits.some((value) => value !== undefined && value <= 0)
   const errors: string[] = []
-  if (limits.maxWallTimeMs <= 0 || invalidOptionalLimit) {
-    errors.push('LIMITS_NOT_POSITIVE')
-  }
+  if (invalidOptionalLimit) errors.push('LIMITS_NOT_POSITIVE')
   errors.push(...compactionStrategyErrorsOf(limits))
   return errors
 }

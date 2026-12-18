@@ -1512,18 +1512,7 @@ export const ERROR_REGISTRY = {
     'errors.agentBudgetExhausted',
     'none',
     '运行预算已耗尽',
-    '步数、工具调用、时长或成本达到上限'
-  ),
-  AGENT_BUDGET_WALLTIME: def(
-    'AGENT_BUDGET_WALLTIME',
-    409,
-    'conflict',
-    false,
-    'warning',
-    'errors.agentBudgetWalltime',
-    'none',
-    '运行时长超限',
-    '运行墙钟超过定义允许的上限'
+    '单 run 或共享账本的 token 预算达到上限'
   ),
   AGENT_BUDGET_STEPS: def(
     'AGENT_BUDGET_STEPS',

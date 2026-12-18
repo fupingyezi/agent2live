@@ -42,14 +42,13 @@ async function nextChatAttempt(
     return { kind: 'done', result: { status: 'failed', code: info.code } }
   }
   const nextAttempt = attempt + 1
-  // 退避等待本身也消耗墙钟：先检查剩余预算，等待后再检查一次，避免睡过上限才报错。
+  // 退避前检查一次预算；等待后再检查一次，预算在等待期间耗尽时按同一边界收敛。
   const beforeDelay = input.budget.status()
-  if (beforeDelay.stage === 'exhausted' || beforeDelay.remainingWallTimeMs <= 0) {
-    const reason = beforeDelay.reason ?? 'wall_time'
-    const code = budgetErrorCode(reason)
+  if (beforeDelay.stage === 'exhausted') {
+    const code = budgetErrorCode(beforeDelay.reason)
     await input.emitter.emit({
       kind: 'budget.exhausted',
-      reason,
+      reason: beforeDelay.reason,
       usage: beforeDelay.usage,
       scope: beforeDelay.scope,
       ledger: beforeDelay.ledger
@@ -57,11 +56,7 @@ async function nextChatAttempt(
     await input.emitter.emit({ kind: 'error', code, retryable: false })
     return { kind: 'done', result: { status: 'failed', code } }
   }
-  // 退避不得越过剩余墙钟：否则会先睡过墙钟上限再补一次失败事件。
-  const delayMs = Math.min(
-    apiRetryDelay(baseMs, nextAttempt, info.retryAfterMs),
-    beforeDelay.remainingWallTimeMs
-  )
+  const delayMs = apiRetryDelay(baseMs, nextAttempt, info.retryAfterMs)
   await input.emitter.emit({
     kind: 'api.retry',
     code: info.code,

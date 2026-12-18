@@ -6,7 +6,6 @@ const toolSideEffectSchema = z.enum(['none', 'read', 'proposal', 'workspace-writ
 /** 调试展示的预算字段；只含可序列化的上限，不带运行时账本状态。 */
 const agentLimitsSchema = z
   .object({
-    maxWallTimeMs: z.number().int().positive(),
     tokenBudget: z.number().int().positive().optional(),
     contextBudgetTokens: z.number().int().positive().optional(),
     approvalTimeoutMs: z.number().int().positive().optional()

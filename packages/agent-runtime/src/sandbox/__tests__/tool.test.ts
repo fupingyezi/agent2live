@@ -73,7 +73,7 @@ const definition: AgentDefinition = {
   proposalSchema: 'sandbox-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 1000 }
+  limits: {}
 }
 
 describe('sandbox.execute_script', () => {

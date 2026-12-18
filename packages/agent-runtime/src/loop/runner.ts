@@ -153,7 +153,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
   return finalizeWorkflow(input, lastOutput)
 }
 
-/** 预算耗尽/墙钟越界的统一失败收敛：先落带账本快照的 budget.exhausted，再落 error。 */
+/** 预算耗尽的统一失败收敛：先落带账本快照的 budget.exhausted，再落 error。 */
 async function failBudgetExhausted(
   input: LoopInput,
   status: Extract<BudgetStatus, { stage: 'exhausted' }>
@@ -170,7 +170,7 @@ async function failBudgetExhausted(
   return { status: 'failed', code }
 }
 
-/** 预算耗尽/墙钟越界的统一失败收敛：先落 budget.exhausted，再落 error 并返回 failed。 */
+/** 预算耗尽的统一失败收敛：先落 budget.exhausted，再落 error 并返回 failed。 */
 
 /** 一次 model run 解析出的稳定资源：输出契约、Provider 能力与单次请求的 token 上限。 */
 interface LoopResources {
@@ -345,7 +345,6 @@ async function prepareStep(
     await input.emitter.emit({
       kind: 'budget.warning',
       reason: budgetStatus.reason,
-      remainingWallTimeMs: budgetStatus.remainingWallTimeMs,
       remainingTokens: budgetStatus.remainingTokens,
       scope: budgetStatus.scope,
       ledger: budgetStatus.ledger

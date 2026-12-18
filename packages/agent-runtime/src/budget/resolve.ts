@@ -16,7 +16,7 @@ export interface BudgetCapabilities {
 }
 
 export interface MessageBudgetInput {
-  definitionLimits: Pick<AgentDefinitionLimits, 'maxWallTimeMs' | 'maxOutputTokens' | 'contextBudgetTokens'>
+  definitionLimits: Pick<AgentDefinitionLimits, 'maxOutputTokens' | 'contextBudgetTokens'>
   capabilities: BudgetCapabilities | null
 }
 

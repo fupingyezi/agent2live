@@ -106,7 +106,7 @@ function loopInput(overrides: Partial<LoopInput> = {}) {
     proposalSchema: 'test-proposal/1',
     ambiguityPolicy: 'fail_with_questions' as const,
     projection: null,
-    limits: { maxWallTimeMs: 60_000, contextBudgetTokens: 400, compactionStrategy: 'summary' as const }
+    limits: { contextBudgetTokens: 400, compactionStrategy: 'summary' as const }
   }
   const input: LoopInput = {
     runId: 'arun_1',
@@ -133,7 +133,7 @@ function loopInput(overrides: Partial<LoopInput> = {}) {
         }
       }
     },
-    budget: createRunBudget({ maxWallTimeMs: 60_000, contextBudgetTokens: 400 }, { now: () => 1000 }),
+    budget: createRunBudget({ contextBudgetTokens: 400 }),
     signal: new AbortController().signal,
     baseHashes: {},
     invocations: {
@@ -210,13 +210,13 @@ function managerInput(
     [latest, 3],
     [latestTool, 4]
   ])
-  const budget = createRunBudget({ maxWallTimeMs: 60_000 }, { now: () => 1000 })
+  const budget = createRunBudget({})
   return createContextManager({
     definition: {
       id: 'test.manager',
       version: '1.0.0',
       kind: 'single',
-      limits: { maxWallTimeMs: 60_000 }
+      limits: {}
     } as never,
     capabilities: null,
     messageBudgetTokens: 10,
