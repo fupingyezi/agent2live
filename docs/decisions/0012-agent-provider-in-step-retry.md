@@ -1,6 +1,6 @@
 # ADR 0012: Agent Provider 步骤内重试
 
-状态：已接受
+状态：已接受（2026-12-18 修订：重试参数改为模块默认常量，移除定义级覆盖）
 
 日期：2026-12-13
 
@@ -16,11 +16,12 @@ Agent run 的终态原先一律不可重试：Provider 返回 429、5xx 或超�
 
 ## 决策
 
-Provider 的单次调用允许按 AgentDefinition 配置在步骤内自动重试：
+Provider 的单次调用按模块默认策略在步骤内自动重试：
 
-- `maxApiRetries` 表示额外尝试次数，默认 2，`0` 关闭，上限 5。
-- `apiRetryBaseMs` 表示指数退避基数，默认 500ms；第 N 次重试等待
+- 模块常量 `DEFAULT_MAX_API_RETRIES = 2` 表示额外尝试次数。
+- 模块常量 `DEFAULT_API_RETRY_BASE_MS = 500` 表示指数退避基数；第 N 次重试等待
   `baseMs * 2^(N-1)`，单次等待封顶 8s。
+- 不再提供 AgentDefinition 级 `maxApiRetries` / `apiRetryBaseMs` 覆盖字段。
 - 只重试网关明确透传 `retryable` 的错误；网关同时可给出 `retryAfterMs`，最终等待取退避值与
   该提示的较大者。不按错误码猜可重试性。
 - 每次等待写入 durable `api.retry` 事件，记录错误码、尝试序号、最大次数、实际等待与步骤号。
@@ -47,7 +48,7 @@ assistant 消息，也不能归因成输出 schema 错误。
 - 瞬时限流与网关错误不再让整个任务作废，重试成本与次数可审计。
 - 无 jitter 意味着同一网关若同时服务多个本地 run，退避相位可能一致；单用户场景接受该代价。
 - 8s 单次等待上限、5 次尝试上限与 run 墙钟共同兜底，避免重试无限拖延任务。
-- 既有 definition 不配置时使用默认值；显式 `maxApiRetries: 0` 可恢复“不重试”行为。
+- 所有 definition 共用同一组模块默认重试策略；需要关闭重试时修改调用方策略而非在定义里加开关。
 
 ## 关联
 

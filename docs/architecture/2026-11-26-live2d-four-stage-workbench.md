@@ -421,10 +421,10 @@ AI 返回一张修改卡片：
 ## 9. 图层 AI 的完整 skill
 
 > 当前图层助手以 `@agent2live/agent-runtime` 的 `live2d.layers.optimize` 工作流运行（定义版本
-> `4.0.0`）。固定 DAG 先并行分析图层、视觉差异和选区，再由遮挡推断阶段判断前后关系、参照层
-> 轮廓哪侧归前片与缺失像素，操作作者据此调用宿主固定算子并生成声明式操作，经宿主确定性
-> validate 阶段校验后，由视觉与语义验证 Agent 复核。选区是引导锚点而非切割边界。以下流程图
-> 是简化版本；实际 chunk、工具参数与 manifest 均受 schema 约束。
+> `5.0.0`）。固定 DAG 先以单一分析阶段汇总图层结构、视觉差异、选区覆盖与遮挡关系（前后关系、
+> 参照层轮廓哪侧归前片与缺失像素），操作作者据此调用宿主固定算子并生成声明式操作，经宿主
+> 确定性 validate 阶段校验后，由视觉与语义验证 Agent 复核。选区是引导锚点而非切割边界。以下
+> 流程图是简化版本；实际 chunk、工具参数与 manifest 均受 schema 约束。
 
 仓库内的 skill 是固定流程和约束，不是某个案例的脚本。实现放在
 `skills/psd-layer-canvas-assistant/`。
@@ -480,7 +480,7 @@ flowchart TD
 
 | 项目   | 约束                                                                                                                                                                                |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 输入   | 当前图层文档快照、目标图层、用户选区 mask（引导锚点）、遮挡推断结论、算子参数                                                                                                       |
+| 输入   | 当前图层文档快照、目标图层、用户选区 mask（引导锚点）、分析结论（含遮挡关系）、算子参数                                                                                             |
 | 算子   | `layer.reference`（原画局部裁剪）、`layer.intersect_mask`、`layer.split_by_occlusion`（默认）、`layer.split_by_color`（`ciede2000` / `luma` 偏移逃生舱）                            |
 | 输出   | 同画布片段像素/预览/蒙版资产、bbox/contentBbox/pixelCount 与 provenance                                                                                                             |
 | 错误   | `NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` / `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE` / `ASSET_INVALID` / `LAYER_OPERATION_INVALID` |

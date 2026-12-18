@@ -1,6 +1,6 @@
 # 全项目统一 Agent Harness 设计
 
-> 状态：已批准（2026-11-28，2026-12-13 修订）
+> 状态：已批准（2026-11-28，2026-12-13 修订，2026-12-18 修订）
 > 日期：2026-11-27
 > 包名：`@agent2live/agent-runtime`
 > 核心实现：`AgentHarness` 接口与 `createAgentHarness` 工厂
@@ -211,19 +211,33 @@ AgentDefinition 支持两种执行模式：
 预算是显式上限，计数不是闸门；不存在默认 token 预算或强制收尾回合：
 
 - 能力：`ProviderCapabilities.chat.contextWindowTokens` 来自预设目录或 `/models` 5 字段解析；
-  缺失时运行时统一回落 32k，不在发现阶段伪造默认。
+  缺失时运行时统一回落 32k，不在发现阶段伪造默认。`ProviderCapabilities.chat` 只保留真实可
+  投影字段（`maxImages`、`maxPromptChars`、`supportsVision`、`maxOutputTokens`、
+  `contextWindowTokens`），不再有 `supportsStructuredOutputs` / `supportsPromptCache` /
+  `supportsContextManagement` 开关；模型统一以 `json` 模式请求并在 system 文本携带输出契约。
 - 上下文：`resolveMessageBudget` 以 `reservedCompletionTokens = min(maxOutput, 20_000)` 与
   `messageBudgetTokens = min(contextBudgetTokens ?? usable, usable)` 解析单次装配上限；
-  `tokenBudget` 与共享账本上限取最小，`maxBudgetUsd` 独立判定。
-- `warning`：达到上限 80% 时发 `budget.warning`，并把剩余额度写入 `budgetReminderSection`；
-  只提醒，不限制工具，也不冻结高成本工具。
-- `exhausted`：token 预算、USD 预算、共享账本或墙钟越界时，在当前请求完成后的记账/判定边界
-  发 `budget.exhausted` 与 error 事件，返回 `status=failed`，错误码分别为
-  `AGENT_BUDGET_TOKENS`、`AGENT_BUDGET_USD`、`AGENT_BUDGET_ROLLOUT_BUDGET`、`AGENT_BUDGET_WALLTIME`。
-  一次响应允许越限（后记账）；没有禁工具收尾请求。
+  显式 `contextBudgetTokens` 只在跨轮会话/摘要定义保留（board.prompt、pet.direct_chat、
+  agent.debug.chat、agent.session.compact），其余定义按模型窗口推导。装配与压缩统一消费
+  `ContextManager` 校准后的 `effectiveBudget`（`ContextAssembleRequest.budgetTokens`）。
+- 计量：`usage.inputTokens` 是包含缓存命中的总 prompt token，`cachedInputTokens` 是其中缓存
+  命中子集（provider 未上报时为 null/省略）；`billableTokens = max(0, input - clamp(cached, 0, input)) + output`
+  用于 `tokenBudget`、共享账本、警告阈值与耗尽判定，`usage` 事件保留 raw/cached 与
+  `estimatedInputTokens` 诊断字段。
+- `warning`：用量达到上限 80% 时发 `budget.warning`，并把剩余额度写入 `budgetReminderSection`；
+  只提醒，不限制工具，也不冻结高成本工具。事件携带 `scope`（`run` / `rollout`）与 `ledger`
+  （`usedTokens` / `limitTokens`），`remainingTokens` 按触发维度计算（共享账本触发取共享账本
+  剩余，本 run 触发取本 run 剩余）。
+- `exhausted`：token 预算、共享账本或墙钟越界时，在当前请求完成后的记账/判定边界发带同一
+  `scope`/`ledger` 的 `budget.exhausted` 与 error 事件，返回 `status=failed`，错误码分别为
+  `AGENT_BUDGET_TOKENS`、`AGENT_BUDGET_ROLLOUT_BUDGET`、`AGENT_BUDGET_WALLTIME`。
+  一次响应允许越限（后记账）；没有禁工具收尾请求。`tokenBudget` 与共享账本上限取最小。
 - 上下文超限：先丢媒体，再折叠工具结果与 assistant 纯文本；连续失败 3 次后停止重试并直接
   以 `CONTEXT_BUDGET_EXCEEDED` 失败。会话历史按最近窗口与摘要压缩，仍超时依次丢历史图片、
-  缩短 checkpoint、丢弃旧 run 并记 `context.truncated`（`history_trimmed`）。
+  缩短 checkpoint、丢弃旧 run 并记 `context.truncated`（`history_trimmed`）。摘要压缩
+  （`compactionStrategy: 'summary'`，默认 `clear`）的 provider usage 计入同一账本并写入
+  `context.summarized` 事件；摘要结果必须小于被替换片段，否则抛
+  `CONTEXT_BUDGET_EXCEEDED`（`reason: summary_not_smaller`）计入连续失败。
 
 步数与工具调用继续计数并写入检查点，只用于审计与 UI，不再作为终止条件。pipeline 定义决定
 失败处理策略：图层优化按降级语义保留阻塞或降级提案，失败子 run 的 id 进入提案载荷的
@@ -268,7 +282,7 @@ PipelineAgentDefinition
 ├── allowedChildren[]（精确 id@version 的子定义白名单）
 ├── pipeline(ctx)（运行时执行的确定性控制流）
 ├── outputSchema / proposalSchema
-└── limits（最大墙钟 + token/USD 预算）
+└── limits（最大墙钟 + token 预算）
 ```
 
 - 父 run 的 `kind: 'pipeline'` 没有系统提示词、工具循环与上下文装配；`ctx.stage(stageId, fn)`
@@ -284,7 +298,9 @@ PipelineAgentDefinition
   `parent_run_id` 与 `parent_session_id` 持久化父子关系，子消息不写入父会话历史；子 definition
   必须是 `kind: 'child'`，不能创建下一层子 run。
 - 阶段以 durable 事件 `pipeline.stage.started` / `pipeline.stage.completed` 记录，完成事件携带
-  `slotId`、`childRunId`、子定义版本、终态、结果 hash 与错误码。恢复时重跑 `pipeline(ctx)`，按
+  `status` 与 `children`（`slotId`、`childRunId`、子定义版本、终态、结果 hash 与错误码），并附加
+  `childrenSummary`（completed/failed/cancelled/unknownOutcome）；子 run 失败不改变 stage 的
+  `status` 契约，也不改写根 run 错误归因。恢复时重跑 `pipeline(ctx)`，按
   `slotId` 复用子 run、按 `stageId` 去重阶段事件；请求或阶段结果不一致以
   `AGENT_PIPELINE_REPLAY_MISMATCH` 失败。旧 `orchestration.dispatch`、阶段守卫、`childBarrier` 与
   `child.settled` 已删除。
@@ -316,28 +332,37 @@ PipelineAgentDefinition
 
 上下文预算：
 
-- AgentDefinition.limits 增加 `contextBudgetTokens`。
-- Provider 重试：`maxApiRetries`（额外尝试次数，默认 2，0 表示关闭，上限 5）与
-  `apiRetryBaseMs`（退避基数，默认 500ms）。只有网关透传 `retryable` 的错误才重试；
-  不按错误码猜。等待取指数退避与 `retryAfterMs` 提示的较大者，再受 8s 单次上限约束。
-- 运行期资源上限：`runtimeMediaMaxSteps`（媒体保留步数，默认 2，上限 10）、
-  `toolResultModelVisibleBytes`（单条工具结果的模型可见字节上限）。可见字节只在拼装模型消息时
-  裁剪并附截断提示，durable `tool.result` 始终保存全文，可通过 `agent.tool_result.read` 回读。
+- AgentDefinition.limits 的 `contextBudgetTokens` 只在保留的 4 个会话/摘要定义显式设置，
+  其余按模型窗口推导（未知窗口回落 32k）。
+- Provider 重试：模块级默认常量 `DEFAULT_MAX_API_RETRIES = 2`（额外尝试次数，0 表示关闭）与
+  `DEFAULT_API_RETRY_BASE_MS = 500`（退避基数）；不再提供定义级覆盖字段。只有网关透传
+  `retryable` 的错误才重试；不按错误码猜。等待取指数退避与 `retryAfterMs` 提示的较大者，
+  再受 8s 单次上限约束。
+- 运行期资源上限：媒体保留最近 2 步、每步最多 4 张（模块常量 `RUNTIME_MEDIA_MAX_STEPS` /
+  `RUNTIME_MEDIA_MAX_PER_STEP`）；模型可见工具结果受单一全局上限 `AGENT_TOOL_OUTPUT_LIMIT`
+  （40,000 字节）约束，超限返回头尾窗口结构化 JSON 占位 `{truncated,callId,readWith,bytes,head,tail}`，
+  durable `tool.result` 保存全文并可经 `agent.tool_result.read` 回读（回读工具不受单条可见
+  上限截断，契约上限 `AGENT_TOOL_CONTRACT_OUTPUT_LIMIT`）。单条 assistant 消息的全部工具结果
+  仍共享 200,000 字节折叠预算；不再提供定义级可见字节覆盖字段。
 - 预算分层：system 与 Skill 指令、领域投影、消息与工具结果各占份额，并保留 headroom。
+- 媒体 token 估算：装配前先解析媒体引用，按 `mediaTokenEstimate(width, height)`（缺尺寸回落
+  800）计入预算并按修正后总媒体 token 从后往前丢弃。
 - 超预算处理顺序：先减少 sampled 张数；仍超时折叠工具结果，再折叠 assistant 纯文本，每步
   产生替换后重试装配；仍失败或无候选时计入连续失败，达到 3 次后不再重试并直接失败，错误码
   `CONTEXT_BUDGET_EXCEEDED`。Provider 返回 400/422 上下文超限时触发一次反应式折叠重试。
 - 历史压缩：历史超过解析上限的 85% 时，较早的工具结果折叠为固定占位文本，最近 4 条保留原文；
   同一步骤内较早的纯文本 assistant 消息也折叠为固定占位，最近 2 条保留，带 toolCalls 的
   assistant 消息不折叠。触顶导致装配失败时按上述顺序强制折叠并重试。定义通过
-  `compactionStrategy: 'clear' | 'summary'` 选择策略；`summary` 用模型把最老消息段压成结构化摘要，
-  保留最近两条原文，摘要调用受 run 预算/墙钟/取消约束，连续失败达到 3 次按
-  `CONTEXT_BUDGET_EXCEEDED` 终止；Provider 声明 `contextManagement` 时可在能力允许时走服务端清理。
-  压缩由 `ContextManager` 统一选择策略与 token 校准，token 估算优先使用 Provider usage 校准阈值。
+  `compactionStrategy: 'clear' | 'summary'` 选择策略（默认 `clear`）；`summary` 用模型把最老
+  消息段压成结构化摘要，保留最近两条原文，摘要调用受 run 预算/墙钟/取消约束，usage 计入同一
+  账本并写入 `context.summarized.usage`；摘要结果不短于被替换片段时按
+  `CONTEXT_BUDGET_EXCEEDED`（`reason: summary_not_smaller`）计入连续失败，连续失败达到 3 次按
+  `CONTEXT_BUDGET_EXCEEDED` 终止。压缩由 `ContextManager` 统一选择策略与 token 校准，token
+  估算优先使用 Provider usage 校准阈值，装配也消费校准后的 `effectiveBudget`。
 - 每次截断记录审计事件：媒体截断与历史裁剪写 `context.truncated`（裁剪原因 `history_trimmed`），
   折叠工具结果写 `context.compacted`，折叠 assistant 消息写 `context.assistant_compacted`，
-  摘要压缩写 `context.summarized`（带被替换消息的 seq/角色/hash 与 sourceHash，重放按事件载荷
-  还原模型可见摘要消息）。
+  摘要压缩写 `context.summarized`（带被替换消息的 seq/角色/hash、sourceHash 与可选 usage，
+  重放按事件载荷还原模型可见摘要消息）。
 
 多 Agent 聚合：
 
@@ -480,8 +505,7 @@ type AgentChunk =
         connectionId: string
         modelId: string
         maxTokens: number
-        responseFormat: 'json' | { type: 'json_schema'; name: string; strict: true; schema: object } | null
-        promptCacheKey?: string
+        responseFormat: 'json' | null
         systemHash: string
         systemPolicyVersion?: string
         contextHash: string
@@ -594,6 +618,12 @@ type AgentChunk =
         resultHash: string | null
         errorCode: string | null
       }>
+      childrenSummary?: {
+        completed: number
+        failed: number
+        cancelled: number
+        unknownOutcome: number
+      }
     }
   | {
       kind: 'api.retry'
@@ -606,7 +636,13 @@ type AgentChunk =
       retryAfterMs: number | null
       stepIndex: number
     }
-  | { kind: 'usage'; runId: string; seq: number; usage: AgentUsage }
+  | {
+      kind: 'usage'
+      runId: string
+      seq: number
+      usage: AgentUsage
+      estimatedInputTokens?: number
+    }
   | {
       kind: 'budget.warning'
       runId: string
@@ -614,6 +650,8 @@ type AgentChunk =
       reason: AgentBudgetReason
       remainingWallTimeMs: number
       remainingTokens: number | null
+      scope?: 'run' | 'rollout'
+      ledger?: { usedTokens: number; limitTokens: number | null }
     }
   | {
       kind: 'budget.exhausted'
@@ -621,6 +659,8 @@ type AgentChunk =
       seq: number
       reason: AgentBudgetReason
       usage: CheckpointBudget
+      scope?: 'run' | 'rollout'
+      ledger?: { usedTokens: number; limitTokens: number | null }
     }
   | {
       kind: 'skill.loaded'
@@ -700,12 +740,14 @@ interface ToolSpecification<Input, Output> {
 未登记资产 ID。工具输出视为不可信数据。
 
 模型读取的 `parametersJson` 默认由 `inputSchema` 通过 zod 自动生成，本地工具不得再维护手写副本。
-外部 MCP 工具保留远端原始 JSON Schema，并同时生成等价 zod 校验。单条工具输出上限为
-200,000 字节减 1,024 字节信封余量；单条 assistant 消息的全部工具结果共享 200,000 字节模型可见
-预算。超过单条输出上限直接拒绝该工具结果；超过消息预算时较早结果折叠为可读占位，不把无界结果
-写入模型历史。durable `tool.result` 仍保存完整结果，折叠后可按 `callId` 通过
-`agent.tool_result.read` 回读。definition 的 `toolResultModelVisibleBytes` 可进一步压低单条结果
-的模型可见字节。
+外部 MCP 工具保留远端原始 JSON Schema，并同时生成等价 zod 校验。工具契约的 `maxOutputBytes`
+是逐工具序列化上限（`AGENT_TOOL_CONTRACT_OUTPUT_LIMIT`，200,000 字节减 1,024 字节信封余量），
+超过直接拒绝该工具结果。模型可见的单条工具结果受单一全局上限 `AGENT_TOOL_OUTPUT_LIMIT`
+（40,000 字节）约束：超限时返回 `{truncated:true,callId,readWith:'agent.tool_result.read',bytes,head,tail}`
+的结构化 JSON（先保留信封，余量约 75% head / 25% tail，按 UTF-8 字节与 code point 安全截断），
+不按工具或定义单独配置预算。单条 assistant 消息的全部工具结果共享 200,000 字节模型可见预算，
+超过时较早结果折叠为可读占位。durable `tool.result` 始终保存完整结果，折叠或截断后可凭
+`callId` 通过 `agent.tool_result.read` 回读（回读工具不受单条可见上限再次截断）。
 
 ### 6.3 Proposal Schema
 
@@ -715,7 +757,7 @@ interface ToolSpecification<Input, Output> {
   `prompt-sync-proposal/1`、`artwork-generation-result/1`
 - 立绘准备：`live2d-preparation-audit/1`、`live2d-preparation-plan/1`、
   `live2d-preparation-ready-art/1`、`live2d-board-prompt/1`、`live2d-board-generation/1`
-- 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-analysis/1`、`live2d-layer-occlusion/1`、
+- 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-analysis/2`（findings + occlusions 合并）、
   `live2d-layer-script/3`、`live2d-layer-verification/1`，以及导入与分解使用的图层文档 / 分解 schema
 - 绑定：`live2d-rig-agent-proposal/1`、`live2d-rig-analysis/1`、`live2d-rig-edit/1`、
   `live2d-rig-verification/1`
@@ -825,39 +867,38 @@ run-root/
 
 ### 9.1 图层优化 pipeline
 
-`live2d.layers.optimize` 是固定阶段 pipeline（定义版本 `4.0.0`）：
+`live2d.layers.optimize` 是固定阶段 pipeline（定义版本 `5.0.0`）：
 
 ```text
-analyze（并行 3 个子 run）
-  analyze.structure / analyze.visual / analyze.selection
-        ↓ 汇总分析结果
-occlusion（1 个子 run）
-  occlusion.infer → occlusion notes（live2d-layer-occlusion/1：relation / frontRegion / missingPixels）
-        ↓ 汇总遮挡结论（失败时降级为“遮挡推断未完成”，不阻断流水线）
+analyze（1 个子 run）
+  analyze.inspect → 图层分析（live2d-layer-analysis/2：findings + occlusions[relation/frontRegion/missingPixels/evidence]）
+        ↓ 汇总分析与遮挡结论（失败时降级为分析未完成备注，不阻断流水线）
 script（1 个子 run）
-  script.author → LayerScript（live2d-layer-script/3；宿主固定算子 + 声明式操作 + 预览资产 + boundaryBasis）
+  script.author → LayerScript（live2d-layer-script/3；宿主固定算子 + 声明式操作 + 预览资产 + boundaryBasis；task 携带分析结论）
         ↓ 仅当 script 完成且 operations 非空
 validate（宿主确定性阶段，无模型子 run）
   operation / asset / evidence / run scope 校验
         ↓ 校验通过
 verify（并行 2 个子 run）
-  verify.visual / verify.semantic（task 携带遮挡结论，按遮挡关系/片段覆盖/参照轮廓贴合判定）
+  verify.visual / verify.semantic（task 携带同一份分析结论，按遮挡关系/片段覆盖/参照轮廓贴合判定）
         ↓
 pipeline 确定性最终化 → LayerProposal → 用户审批 → Live2DEditRun
 ```
 
-选区是引导锚点而非切割边界：遮挡推断结论存在时，script 默认使用宿主算子
-`layer.split_by_occlusion` 沿参照层 alpha 轮廓拆分前片（a）与后片（b），并用 `layer.reference`
-裁剪原画局部做对照；`layer.intersect_mask` 只作引导参考，`layer.split_by_color` 作为遮挡
-推断不可用时的逃生舱（每次运行最多一轮基于证据的修订）；不调用 `sandbox.*` 工具。算子输出
-同画布片段、蒙版与运行归属 provenance。validate 阶段复用 `operation-validator` 的批次与证据
-校验，空操作/失败/校验不合法直接返回 `operations=[]` 的阻塞提案且不启动 verify；adapter 收尾
-继续执行 base hash、目标层范围与候选状态等防御性校验。
+图层子定义的投影按稳定段在前、易变段在后输出
+`[layers, pinned, proposal, samples, task]`，`task` 内把 `task`/`label` 放到最后两行，便于同定义
+兄弟 run 共享前缀。选区是引导锚点而非切割边界：分析结论包含某目标层遮挡关系时，script 默认
+使用宿主算子 `layer.split_by_occlusion` 沿参照层 alpha 轮廓拆分前片（a）与后片（b），并用
+`layer.reference` 裁剪原画局部做对照；`layer.intersect_mask` 只作引导参考，
+`layer.split_by_color` 作为遮挡关系不可用时的逃生舱（每次运行最多一轮基于证据的修订）；不调用
+`sandbox.*` 工具。算子输出同画布片段、蒙版与运行归属 provenance。validate 阶段复用
+`operation-validator` 的批次与证据校验，空操作/失败/校验不合法直接返回 `operations=[]` 的阻塞
+提案且不启动 verify；adapter 收尾继续执行 base hash、目标层范围与候选状态等防御性校验。
 
-个别 analyze、occlusion 或 verify 子 run 失败按 `continue_degraded` 语义处理：失败子 run 进入
-`degradedBy`；遮挡推断失败时 script 禁用 `layer.split_by_occlusion` 并在 task 中读到“遮挡推断
-未完成”，verify 的相关检查标记 `not_applicable`；script 未完成或操作数为 0 时跳过
-validate/verify 并返回 `operations=[]` 的阻塞提案；验证未全部通过同样不产出可应用操作。
+个别 analyze 或 verify 子 run 失败按 `continue_degraded` 语义处理：失败子 run 进入
+`degradedBy`；分析失败时 script/verify 在 task 中读到“分析未完成”备注（不提供遮挡结论），
+verify 的相关检查标记 `not_applicable`；script 未完成或操作数为 0 时跳过 validate/verify 并
+返回 `operations=[]` 的阻塞提案；验证未全部通过同样不产出可应用操作。
 
 ### 9.2 绑定优化 pipeline
 

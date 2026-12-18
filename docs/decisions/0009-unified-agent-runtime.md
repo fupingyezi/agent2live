@@ -87,13 +87,10 @@ interface AgentDefinition {
   limits: {
     maxWallTimeMs: number
     tokenBudget?: number
-    maxBudgetUsd?: number
     contextBudgetTokens?: number
     maxOutputTokens?: number
-    maxApiRetries?: number
-    apiRetryBaseMs?: number
-    runtimeMediaMaxSteps?: number
-    toolResultModelVisibleBytes?: number
+    approvalTimeoutMs?: number
+    compactionStrategy?: 'clear' | 'summary'
   }
 }
 ```

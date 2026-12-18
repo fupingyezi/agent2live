@@ -2281,21 +2281,19 @@ interface AgentDefinition {
   limits: {
     maxWallTimeMs: number
     tokenBudget?: number
-    maxBudgetUsd?: number
     contextBudgetTokens?: number
     maxOutputTokens?: number
-    maxApiRetries?: number
-    apiRetryBaseMs?: number
-    runtimeMediaMaxSteps?: number
-    toolResultModelVisibleBytes?: number
+    approvalTimeoutMs?: number
+    compactionStrategy?: 'clear' | 'summary'
   }
 }
 ```
 
-预算是显式上限：`tokenBudget`、`maxBudgetUsd` 与工作流共享账本上限在记账边界耗尽时直接中止
-run，不设默认 token 预算，也不存在强制收尾回合；墙钟硬线是预算外的时间终止线。步数与工具
-调用只记账，不作为终止条件。订阅制 Codex/Claude 不启用 `maxBudgetUsd`，应用不根据订阅额度
-猜测单次 turn 成本。详见 `docs/decisions/0011-agent-budget-limits.md`。
+预算是显式上限：`tokenBudget` 与工作流共享账本上限在记账边界按 billable tokens（未命中缓存的
+输入 + 输出）累计，耗尽时直接中止 run；不设默认 token 预算，也不存在强制收尾回合；墙钟硬线
+是预算外的时间终止线。步数与工具调用只记账，不作为终止条件。USD 预算维度与无生产者的定义级
+开关已移除；容器级重试与媒体上限使用模块默认常量。详见
+`docs/decisions/0011-agent-budget-limits.md`。
 
 SDK 的最终输出只有三类：
 

@@ -301,14 +301,14 @@ ModelBuild 冻结的 PSD 和图层状态，不重新读取当前文档或 active
 ### 6.1 `live2d.layers.optimize` Pipeline
 
 该工作流由唯一 `@agent2live/agent-runtime` Harness 的 pipeline runner 执行。阶段顺序固定在定义
-代码中：3 个并行 `live2d.layers.analyze` 子 run、1 个 `live2d.layers.occlusion` 子 run（判断
-前后关系、参照层轮廓哪侧归前片与缺失像素）、1 个 `live2d.layers.script` 子 run（使用宿主算子
-`layer.reference` / `layer.split_by_occlusion`，`layer.split_by_color` 仅作逃生舱，配合声明式
-操作），脚本产生非空操作后进入
-宿主确定性 `validate` 阶段（operation/asset/evidence/run scope 校验），通过后才运行 2 个并行
-`live2d.layers.verify` 子 run（`verify.visual` / `verify.semantic`）；子 run 的最终输出受各自
-schema 约束，父 pipeline 对最终 proposal 做 schema 校验。所有 chunk、tool call 和最终 proposal
-受 schema 约束；自由文本不能驱动文档变更。
+代码中：1 个 `live2d.layers.analyze` 子 run（`analyze.inspect`，一次输出 findings 与遮挡关系
+relation/frontRegion/missingPixels/evidence，schema `live2d-layer-analysis/2`）、1 个
+`live2d.layers.script` 子 run（使用宿主算子 `layer.reference` / `layer.split_by_occlusion`，
+`layer.split_by_color` 仅作逃生舱，配合声明式操作）、脚本产生非空操作后进入宿主确定性
+`validate` 阶段（operation/asset/evidence/run scope 校验），通过后才运行 2 个并行
+`live2d.layers.verify` 子 run（`verify.visual` / `verify.semantic`，任务携带同一份分析结论）；
+子 run 的最终输出受各自 schema 约束，父 pipeline 对最终 proposal 做 schema 校验。所有 chunk、
+tool call 和最终 proposal 受 schema 约束；自由文本不能驱动文档变更。
 
 输入的画布选区必须保留不规则轮廓和 holes。允许的 patch 类型：
 
