@@ -85,7 +85,6 @@ interface AgentDefinition {
   allowedTools: readonly string[]
   outputSchema: unknown
   limits: {
-    maxWallTimeMs: number
     tokenBudget?: number
     contextBudgetTokens?: number
     maxOutputTokens?: number

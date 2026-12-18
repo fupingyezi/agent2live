@@ -1,6 +1,6 @@
 # ADR 0011: Agent 预算上限与耗尽中止
 
-状态：已接受（2026-12-07，2026-12-18 修订）
+状态：已接受（2026-12-07，2026-12-18 修订，2026-12-18 移除 run 级墙钟维度）
 日期：2026-12-07
 
 ## 背景
@@ -20,16 +20,16 @@ Harness 早期把预算实现为 `maxSteps` 与 `maxToolCalls` 两组硬闸门�
 
 预算与上下文按以下分层治理：
 
-| 层          | 机制                                                                                                                                                                                                                                                                                                           | 触发与结果                                                                                                                                          |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 模型能力    | `ProviderCapabilities.chat.contextWindowTokens`；预设模型目录 + `/models` 5 字段兼容解析，缺失不造默认                                                                                                                                                                                                         | 模型选定                                                                                                                                            |
-| 上下文预算  | `resolveMessageBudget`：`reservedCompletionTokens = min(effectiveMaxOutput, 20_000)`，`messageBudgetTokens = min(contextBudgetTokens ?? usable, usable)`；无窗口能力时回落 32k。显式 `contextBudgetTokens` 只在跨轮会话/摘要定义保留（board.prompt、pet.direct_chat、agent.debug.chat、agent.session.compact） | 单次装配上限                                                                                                                                        |
-| 提醒        | 用量（billable tokens）达到上限 80% 发 `budget.warning` 并注入 `budgetReminderSection` 剩余额度；载荷带 `scope`（run/rollout）与 `ledger`（usedTokens/limitTokens）                                                                                                                                            | 只提醒，不限制工具                                                                                                                                  |
-| 轻裁剪/压缩 | assembler 逐段丢媒体；工具结果与 assistant 纯文本强制折叠；自动压缩阈值比例 0.85；连续失败达到 3 次熔断；会话摘要 75% 触发、最近窗口 20%，仍超时依次丢历史图片、缩短 checkpoint、丢弃旧 run 并记 `context.truncated`（`history_trimmed`）；Provider 返回上下文超限（400/422）时反应式压缩重试                  | 装配/请求边界；仍不可装配才 `CONTEXT_BUDGET_EXCEEDED` 失败                                                                                          |
-| 预算耗尽    | `tokenBudget`、工作流共享预算（`RolloutBudget`，`limitTokens()` 供子 run 继承）与 `maxWallTimeMs`；token 账本按 billable 口径累计                                                                                                                                                                              | 到达记账/判定边界发带 `scope`/`ledger` 的 `budget.exhausted`，返回 `status=failed` 与 `AGENT_BUDGET_TOKENS/ROLLOUT_BUDGET/WALLTIME`；无强制收尾回合 |
-| 时间        | 单次 Provider/工具超时、审批超时、取消、租约丢失                                                                                                                                                                                                                                                               | 直接终止                                                                                                                                            |
+| 层          | 机制                                                                                                                                                                                                                                                                                                           | 触发与结果                                                                                                                                 |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| 模型能力    | `ProviderCapabilities.chat.contextWindowTokens`；预设模型目录 + `/models` 5 字段兼容解析，缺失不造默认                                                                                                                                                                                                         | 模型选定                                                                                                                                   |
+| 上下文预算  | `resolveMessageBudget`：`reservedCompletionTokens = min(effectiveMaxOutput, 20_000)`，`messageBudgetTokens = min(contextBudgetTokens ?? usable, usable)`；无窗口能力时回落 32k。显式 `contextBudgetTokens` 只在跨轮会话/摘要定义保留（board.prompt、pet.direct_chat、agent.debug.chat、agent.session.compact） | 单次装配上限                                                                                                                               |
+| 提醒        | 用量（billable tokens）达到上限 80% 发 `budget.warning` 并注入 `budgetReminderSection` 剩余额度；载荷带 `scope`（run/rollout）与 `ledger`（usedTokens/limitTokens）                                                                                                                                            | 只提醒，不限制工具                                                                                                                         |
+| 轻裁剪/压缩 | assembler 逐段丢媒体；工具结果与 assistant 纯文本强制折叠；自动压缩阈值比例 0.85；连续失败达到 3 次熔断；会话摘要 75% 触发、最近窗口 20%，仍超时依次丢历史图片、缩短 checkpoint、丢弃旧 run 并记 `context.truncated`（`history_trimmed`）；Provider 返回上下文超限（400/422）时反应式压缩重试                  | 装配/请求边界；仍不可装配才 `CONTEXT_BUDGET_EXCEEDED` 失败                                                                                 |
+| 预算耗尽    | `tokenBudget` 与工作流共享预算（`RolloutBudget`，`limitTokens()` 供子 run 继承）；token 账本按 billable 口径累计                                                                                                                                                                                               | 到达记账/判定边界发带 `scope`/`ledger` 的 `budget.exhausted`，返回 `status=failed` 与 `AGENT_BUDGET_TOKENS/ROLLOUT_BUDGET`；无强制收尾回合 |
+| 时间        | 不设 run/子 run 级墙钟硬上限（对齐 Claude Code、Codex 与 DeepSeek Harness）；时间边界只由单次 Provider 请求超时（180s）、工具 `timeoutMs`、沙箱脚本 self-deadline、审批超时、用户取消与租约恢复承担                                                                                                            | 单次请求、工具、脚本或审批超时直接终止对应调用；run 不因排队、审批等待、子 run 等待、进程停机或耗时较长而失败                              |
 
-- 预算为显式 opt-in：不设默认 token 预算；未配置 `tokenBudget` 且无账本上限的定义不做该维度判定，仍受 `maxWallTimeMs` 兜底。
+- 预算为显式 opt-in：不设默认 token 预算；未配置 `tokenBudget` 且无账本上限的定义不做 token 维度判定，也不以墙钟兜底。
 - USD 预算维度已删除：网关无成本源（`costUsd` 永远为 null），`maxBudgetUsd`/`costUsd`/`AGENT_BUDGET_USD` 与观测字段从契约、运行时和 UI 移除；未来有真实计价源时再按 ADR 引入。
 - 计量口径：`usage.inputTokens` 为包含缓存命中的总 prompt token，`cachedInputTokens` 为其中缓存命中子集；`billableTokens = max(0, input - clamp(cached, 0, input)) + output`，用于 `tokenBudget`、共享账本、警告阈值与耗尽判定；`usage` 事件保留 raw 与 cached 供观测。
 - 预算状态/通知载荷携带 `scope` 与 `ledger`：`remainingTokens` 按触发维度计算（共享账本触发取共享账本剩余，本 run 触发取本 run 剩余）。
@@ -39,7 +39,8 @@ Harness 早期把预算实现为 `maxSteps` 与 `maxToolCalls` 两组硬闸门�
 - Provider 调用审计表 `provider_invocations` 记录 `cached_input_units`，供离线核对缓存命中口径。
 - 步数与工具调用继续写入检查点与事件，只用于审计与 UI，不作为终止条件。
 - `warning` 只注入提醒文本，不改变工具可见性；工具冻结开关已删除。
-- 预算耗尽与墙钟越界都在当前请求完成后的下一个记账/判定边界中止，允许一次响应越过上限（与 Codex 后记账一致）。
+- 预算耗尽在当前请求完成后的下一个记账/判定边界中止，允许一次响应越过上限（与 Codex 后记账一致）。
+- 墙钟维度已彻底删除：`AgentDefinitionLimits.maxWallTimeMs`、`wall_time` 原因、`remainingWallTimeMs` 事件字段、`AGENT_BUDGET_WALLTIME` 错误码与观测/调试 DTO 的墙钟上限均不再存在；旧事件多出的字段在读取时按未知字段忽略。排队、等待审批、等待子 run、进程重启停机与慢 Provider 都不再消耗或触发 run 级失败。最终化 watcher 不再按定义墙钟设置 deadline，只等待 run 终态或缺失。
 - 输出信封的 `degradedBy` 只来自 pipeline 中终态不是 `completed` 的子 run 清单，不再写入 `budget:<reason>`。
 - 预算与上下文事件进入追加事件日志（`budget.warning`、`budget.exhausted`、`context.truncated`、`context.compacted`、`context.assistant_compacted`），可随 run 重放核对；检查点持久化 `consecutiveCompactionFailures` 供恢复后继续熔断计数。
 

@@ -1,6 +1,6 @@
 # 全项目统一 Agent Harness 设计
 
-> 状态：已批准（2026-11-28，2026-12-13 修订，2026-12-18 修订）
+> 状态：已批准（2026-11-28，2026-12-13 修订，2026-12-18 修订，2026-12-18 移除 run 级墙钟）
 > 日期：2026-11-27
 > 包名：`@agent2live/agent-runtime`
 > 核心实现：`AgentHarness` 接口与 `createAgentHarness` 工厂
@@ -147,10 +147,10 @@ hash、投影 ID 与版本、base 状态 hash 集合、当前步骤序号、已�
 checkpoint 与其它事件同表追加，不单独维护存储；它是恢复的唯一入口，恢复不按消息内容猜断点。
 
 终态不可自动重试。需要重试时由业务创建新 run，并显式记录因果关系。run 内对 Provider 的单次
-调用允许按定义配置自动重试（429/5xx/超时），重试只发生在步骤内部、不改变终态语义：请求字节
-保持不变，每次重试等待前写入 durable `api.retry` 事件，退避可被取消且受墙钟与预算约束。
+调用按模块默认策略自动重试（429/5xx/超时），重试只发生在步骤内部、不改变终态语义：请求字节
+保持不变，每次重试等待前写入 durable `api.retry` 事件，退避可被取消且受 token 预算约束。
 首次尝试的增量照常投影；一旦进入重试，后续增量抑制，最终以 durable assistant.message 为准。
-默认额外重试 2 次、指数退避基数 500ms、单次等待上限 8s，最多配置 5 次；为保证事件链与
+模块默认额外重试 2 次、指数退避基数 500ms、单次等待上限 8s；为保证事件链与
 请求 hash 的确定性，不在运行时引入随机 jitter。
 
 进程重启后对待非终态 run 按中断位置分类：
@@ -192,8 +192,9 @@ resume(runId) 恢复前必须重验最近 checkpoint 记录的 base 状态 hash 
 → 产生 proposal/child result/message/checkpoint（子 run 只产生 child result）
 ```
 
-停止条件包括正常输出、预算耗尽/上下文装配失败、墙钟硬线、单次工具/Provider 超时、用户取消、
-策略拒绝、完成守卫拒绝、Provider 内容过滤和未知副作用；步数与工具调用只记账，不单独终止运行。
+停止条件包括正常输出、预算耗尽/上下文装配失败、单次工具/Provider 超时、审批超时/拒绝、用户取消、
+策略拒绝、完成守卫拒绝、Provider 内容过滤和未知副作用；run 不设墙钟硬上限，步数与工具调用只记账，
+不单独终止运行。
 Provider 返回 `content_filter` / `content_filtered` 时，无论流式还是非流式，都按
 `PROVIDER_CONTENT_FILTERED` 终止；已流出的文本只用于实时展示，不落成 assistant 消息，
 不能归因成输出 schema 错误。
@@ -228,10 +229,13 @@ AgentDefinition 支持两种执行模式：
   只提醒，不限制工具，也不冻结高成本工具。事件携带 `scope`（`run` / `rollout`）与 `ledger`
   （`usedTokens` / `limitTokens`），`remainingTokens` 按触发维度计算（共享账本触发取共享账本
   剩余，本 run 触发取本 run 剩余）。
-- `exhausted`：token 预算、共享账本或墙钟越界时，在当前请求完成后的记账/判定边界发带同一
+- `exhausted`：token 预算或共享账本越界时，在当前请求完成后的记账/判定边界发带同一
   `scope`/`ledger` 的 `budget.exhausted` 与 error 事件，返回 `status=failed`，错误码分别为
-  `AGENT_BUDGET_TOKENS`、`AGENT_BUDGET_ROLLOUT_BUDGET`、`AGENT_BUDGET_WALLTIME`。
+  `AGENT_BUDGET_TOKENS`、`AGENT_BUDGET_ROLLOUT_BUDGET`。
   一次响应允许越限（后记账）；没有禁工具收尾请求。`tokenBudget` 与共享账本上限取最小。
+- 时间边界：run/子 run 没有墙钟硬上限（对齐 Claude Code、Codex 与 DeepSeek Harness）；
+  单次 Provider 请求超时（180s）、工具 `timeoutMs`、沙箱脚本 self-deadline、审批超时、用户取消
+  与租约恢复负责超时与滞停收敛。排队、等待审批、等待子 run 与进程停机不会触发 run 级失败。
 - 上下文超限：先丢媒体，再折叠工具结果与 assistant 纯文本；连续失败 3 次后停止重试并直接
   以 `CONTEXT_BUDGET_EXCEEDED` 失败。会话历史按最近窗口与摘要压缩，仍超时依次丢历史图片、
   缩短 checkpoint、丢弃旧 run 并记 `context.truncated`（`history_trimmed`）。摘要压缩
@@ -282,7 +286,7 @@ PipelineAgentDefinition
 ├── allowedChildren[]（精确 id@version 的子定义白名单）
 ├── pipeline(ctx)（运行时执行的确定性控制流）
 ├── outputSchema / proposalSchema
-└── limits（最大墙钟 + token 预算）
+└── limits（token 预算等显式可选项）
 ```
 
 - 父 run 的 `kind: 'pipeline'` 没有系统提示词、工具循环与上下文装配；`ctx.stage(stageId, fn)`
@@ -290,7 +294,8 @@ PipelineAgentDefinition
   `Promise.all`，条件分支与失败策略由 `pipeline(ctx)` 代码决定。
 - 子 run 由 `createChildRun` 以 `child:<parentRunId>:<slotId>` 为幂等键创建，自动复用已有 run；
   等待期间父 run 处于 `waiting_child`，子 run 收敛后回到 `running`。取消父 run 会级联取消所有
-  活跃子 run；等待不使用轮询或工具内隐式超时，子 run 自身的 `maxWallTimeMs` 与预算负责其执行上限。
+  活跃子 run；等待不使用轮询或工具内隐式超时，子 run 的 token/共享预算与单请求/工具超时负责其执行边界，
+  父 pipeline 不设墙钟 deadline，也不因等待子 run 失败。
 - `PipelineChildResult` 返回 `completed`/`failed`/`cancelled`/`unknown_outcome` 与结构化载荷；
   非 `completed` 子 run 计入最终 proposal 的 `degradedBy`。子 run 的最终输出是 `child_result`，
   只有根 pipeline run 通过 `outputSchema` 校验生成唯一 proposal。
@@ -354,7 +359,7 @@ PipelineAgentDefinition
   同一步骤内较早的纯文本 assistant 消息也折叠为固定占位，最近 2 条保留，带 toolCalls 的
   assistant 消息不折叠。触顶导致装配失败时按上述顺序强制折叠并重试。定义通过
   `compactionStrategy: 'clear' | 'summary'` 选择策略（默认 `clear`）；`summary` 用模型把最老
-  消息段压成结构化摘要，保留最近两条原文，摘要调用受 run 预算/墙钟/取消约束，usage 计入同一
+  消息段压成结构化摘要，保留最近两条原文，摘要调用受 run token 预算/取消约束，usage 计入同一
   账本并写入 `context.summarized.usage`；摘要结果不短于被替换片段时按
   `CONTEXT_BUDGET_EXCEEDED`（`reason: summary_not_smaller`）计入连续失败，连续失败达到 3 次按
   `CONTEXT_BUDGET_EXCEEDED` 终止。压缩由 `ContextManager` 统一选择策略与 token 校准，token
@@ -648,7 +653,6 @@ type AgentChunk =
       runId: string
       seq: number
       reason: AgentBudgetReason
-      remainingWallTimeMs: number
       remainingTokens: number | null
       scope?: 'run' | 'rollout'
       ledger?: { usedTokens: number; limitTokens: number | null }
@@ -706,10 +710,9 @@ durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只�
 Session 历史在进入新 run 时固化一次原文，之后仍按上述规则去重。旧事件没有该标记时继续按历史
 语义重放。
 
-Provider 输出模式按模型能力协商。声明支持结构化输出的模型收到 `json_schema`，对应 JSON Schema
-不再作为自然语言契约重复注入；不支持时保留受预算约束的契约文本。Provider 可用 `prompt_cache_key`
-复用稳定前缀，`limits.maxOutputTokens` 决定输出上限。模型因上限截断时使用
-`AGENT_OUTPUT_TRUNCATED`，预算耗尽按步数、墙钟、工具调用、成本和共享账本分别报告。
+所有模型统一使用 `json` 对象模式并携带受预算约束的输出契约文本，不再按 Provider 能力切换
+`json_schema`，也不发送 `prompt_cache_key`。`limits.maxOutputTokens` 决定输出上限。模型因上限
+截断时使用 `AGENT_OUTPUT_TRUNCATED`，预算耗尽按单 run token 预算与共享账本分别报告。
 
 事件信封固定为 `{ schemaVersion, eventId, runId, parentRunId, seq, emittedAt, eventHash }`；
 `eventHash` 覆盖信封中除自身外的全部字段与 chunk 内容，链式接续前一条 durable 事件的 hash。
@@ -844,7 +847,7 @@ run-root/
   sha256 并在资产入库后返回带 `assetId` 的 manifest；脚本不自行写 manifest 文件或 hash。
 - A2 只保证 Node 内建能力；宿主图像、PSD 与几何库在产品阶段以受控、版本化的 runtime 依赖接入，A2 不预装。
 - 禁止网络、子进程、shell、动态安装依赖和写入 input。
-- 最大 CPU/墙钟时间、内存、输出文件数、输出字节和日志字节；工具与宿主统一墙钟上限 150 秒。
+- 沙箱脚本自身执行超时、内存、输出文件数、输出字节和日志字节；工具与宿主统一脚本执行上限 150 秒（与 run 级预算无关）。
 - 进程树整体终止，不能只杀父进程。
 - 输出 manifest 与资产经过 schema 校验后才可离开沙箱；`sandbox:<sandboxRunId>` 资产只在
   所属 run（含直接子 run）内被接受为运行产物，跨 run 证据拒绝。
@@ -928,7 +931,7 @@ pipeline 抛出 `AGENT_PIPELINE_FAILED` 并终止 run；空操作编辑返回阻
   非 child 或未被任何 pipeline 引用的子定义。
 - 子定义不能再创建子 run；阶段顺序、并发、条件与失败策略全部在服务端 `pipeline(ctx)` 代码中，
   模型无法派发、跳阶段或改写控制流。
-- 子 run 共享父链 `RolloutBudget`；父 pipeline 的墙钟与共享预算耗尽时在记账边界失败，不产生 proposal。
+- 子 run 共享父链 `RolloutBudget`；共享预算耗尽时在记账边界失败，不产生 proposal；父 pipeline 不设墙钟硬上限。
 - 冻结任务键（如 projectVersionId/documentId/intent/baseContentHash 等）由宿主 `freezeChildContext`
   合并父上下文，子任务改写冻结键返回 `AGENT_PIPELINE_CONTEXT_MISMATCH`。
 - 图层/绑定助手最终化后仍由 adapter 检查验证子 run：缺少验证子 run 或任一 `passed=false` 时不记录

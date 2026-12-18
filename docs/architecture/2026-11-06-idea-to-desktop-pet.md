@@ -2279,7 +2279,6 @@ interface AgentDefinition {
   allowedTools: string[]
   outputSchema: unknown
   limits: {
-    maxWallTimeMs: number
     tokenBudget?: number
     contextBudgetTokens?: number
     maxOutputTokens?: number
@@ -2290,9 +2289,10 @@ interface AgentDefinition {
 ```
 
 预算是显式上限：`tokenBudget` 与工作流共享账本上限在记账边界按 billable tokens（未命中缓存的
-输入 + 输出）累计，耗尽时直接中止 run；不设默认 token 预算，也不存在强制收尾回合；墙钟硬线
-是预算外的时间终止线。步数与工具调用只记账，不作为终止条件。USD 预算维度与无生产者的定义级
-开关已移除；容器级重试与媒体上限使用模块默认常量。详见
+输入 + 输出）累计，耗尽时直接中止 run；不设默认 token 预算，也不存在强制收尾回合。run/子 run
+不设墙钟硬上限，时间边界由单请求超时、工具超时、沙箱脚本超时、审批超时与用户取消承担；排队、
+等待审批、等待子 run 与进程停机都不会导致 run 级失败。步数与工具调用只记账，不作为终止条件。
+USD 预算维度与无生产者的定义级开关已移除；容器级重试与媒体上限使用模块默认常量。详见
 `docs/decisions/0011-agent-budget-limits.md`。
 
 SDK 的最终输出只有三类：
