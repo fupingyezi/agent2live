@@ -5,6 +5,7 @@ import { z } from 'zod'
 import {
   hashCanonical,
   isId,
+  live2dLayerDocumentStateSchema,
   newId,
   type Live2DStage,
   type ModelBuildDto,
@@ -15,12 +16,14 @@ import type { EventStore } from '../../../platform/events/store'
 import type { JobEngine } from '../../../platform/jobs/engine'
 import type { JobDefinition, JobHandlerContext } from '../../../platform/jobs/types'
 import type { AuditService } from '../../../platform/services/audit'
+import type { AssetService } from '../../../platform/services/assets'
 import type { BlobStore } from '../../../platform/services/blobs'
 import type { Clock } from '../../../platform/services/clock'
 import type { IdempotencyService } from '../../../platform/services/idempotency'
 import type { RequestIds } from '../../../platform/services/request-ids'
 import type { Live2DBuildService } from '../builds'
 import type { Live2DDocumentService } from '../documents'
+import { composeLayerDocumentPsd } from '../layers/compose-psd'
 import type { PsdAssetService } from '../layers/psd-assets'
 import { readVersionRigDocument, assertVersionRigReadyForBuild } from './rig-document'
 import { BinderBuildError, type BinderAdapter, type BinderEvidence } from './binder'
@@ -57,6 +60,7 @@ export interface Live2DBuildJobServiceDeps {
   builds: Live2DBuildService
   documents: Live2DDocumentService
   psdAssets: Pick<PsdAssetService, 'get'>
+  assets: Pick<AssetService, 'openContent'>
   blobs: BlobStore
   binder: BinderAdapter
   /** 每次构建独占 `<workRoot>/<buildId>`，失败目录保持原样。 */
@@ -195,8 +199,7 @@ export class Live2DBuildJobService {
     }
 
     try {
-      const psd = this.deps.psdAssets.get(psdAssetId)
-      const psdBytes = this.deps.blobs.openRead(psd.sha256)
+      const psdBytes = await this.psdBytesOf(build, psdAssetId)
       const workDir = join(this.deps.workRoot, buildId)
       await mkdir(workDir, { recursive: true })
       context.progress(5, 'binder')
@@ -219,6 +222,17 @@ export class Live2DBuildJobService {
       }
       throw error
     }
+  }
+
+  /** 当前图层文档有原生像素时按文档顺序与像素重新合成 PSD；旧文档缺少像素时回退导入 PSD。 */
+  private async psdBytesOf(build: ModelBuildDto, psdAssetId: string): Promise<Uint8Array> {
+    const parsed = live2dLayerDocumentStateSchema.safeParse(build.layerState)
+    if (parsed.success) {
+      const composed = await composeLayerDocumentPsd({ assets: this.deps.assets }, parsed.data)
+      if (composed !== null) return composed
+    }
+    const psd = this.deps.psdAssets.get(psdAssetId)
+    return this.deps.blobs.openRead(psd.sha256)
   }
 
   private requireVersion(projectVersionId: string): VersionRow {

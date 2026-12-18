@@ -1,6 +1,6 @@
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { existsSync, readFileSync, rmSync, watch, type FSWatcher } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseLocalServiceEndpoint, type LocalServiceInfo } from '@agent2live/contracts'
 import { resolveBundledSkillsDir } from './bundled-skills'
@@ -60,6 +60,40 @@ function respondToSecretRequest(proc: UtilityProcess, message: unknown): void {
   }
 }
 
+function devPsd2LiveCandidates(): string[] {
+  const appPath = app.getAppPath()
+  return [
+    join(appPath, '..', '..', '..', 'psd2live'),
+    join(appPath, '..', '..', 'psd2live'),
+    join(appPath, '..', 'psd2live')
+  ].map((candidate) => resolve(candidate))
+}
+
+function resolveBundledPsd2LiveDir(): string | null {
+  if (process.env.AGENT2LIVE_E2E === '1') return null
+  if (app.isPackaged) {
+    const bundled = join(process.resourcesPath, 'psd2live')
+    return existsSync(join(bundled, 'psd2live-cli.json')) ? bundled : null
+  }
+  for (const candidate of devPsd2LiveCandidates()) {
+    if (!existsSync(candidate)) continue
+    if (existsSync(join(candidate, 'psd2live-cli.json'))) return candidate
+    if (
+      existsSync(join(candidate, 'build.gradle.kts')) ||
+      existsSync(join(candidate, 'build', 'run', 'jvm.args'))
+    ) {
+      return candidate
+    }
+  }
+  return null
+}
+
+function applyPsd2LiveEnv(env: Record<string, string>): void {
+  if (env.PSD2LIVE_DIR !== undefined) return
+  const psd2liveDir = resolveBundledPsd2LiveDir()
+  if (psd2liveDir !== null) env.PSD2LIVE_DIR = psd2liveDir
+}
+
 export async function startSidecar(): Promise<LocalServiceInfo> {
   if (info) return info
   const entry = serverEntry()
@@ -86,6 +120,8 @@ export async function startSidecar(): Promise<LocalServiceInfo> {
     // Sidecar 无法读取 Electron 的打包状态；显式标记让仅开发使用的能力在打包后关闭。
     env.AGENT2LIVE_PACKAGED = '1'
   }
+  // PSD2Live 随应用分发（打包资源），开发模式自动解析同级本地 checkout；外显环境变量优先。
+  applyPsd2LiveEnv(env)
   const bundledSkillsDir = resolveBundledSkillsDir({
     packaged: app.isPackaged,
     resourcesPath: process.resourcesPath,

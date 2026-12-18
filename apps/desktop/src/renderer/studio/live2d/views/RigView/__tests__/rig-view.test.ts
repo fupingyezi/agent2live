@@ -5,6 +5,7 @@ import type { Live2DDocumentDto, Live2DEditRunDto, ModelBuildDto } from '../../.
 import {
   boundRigState,
   buildCanvasTransform,
+  buildFailureMessage,
   buildProgressState,
   buildSourceLabel,
   buildStartBlockReason,
@@ -848,5 +849,27 @@ describe('rigLayerRootCause', () => {
       summary: null,
       region: null
     })
+  })
+})
+
+describe('buildFailureMessage', () => {
+  it('explains a failed rebuild while the previous model stays previewable', () => {
+    const failed = build({
+      status: 'failed',
+      stageValidation: {
+        schemaVersion: 'live2d-build-failure/1',
+        code: 'LIVE2D_BINDER_UNAVAILABLE',
+        failure: { reason: 'psd2live_dir_missing' }
+      }
+    })
+    expect(buildFailureMessage(failed)).toBe(
+      '最近一次模型构建失败：PSD2Live 不可用，请安装或配置后重试。当前预览仍是上一次成功构建的模型。'
+    )
+  })
+
+  it('stays silent for successful and pending builds', () => {
+    expect(buildFailureMessage(build())).toBeNull()
+    expect(buildFailureMessage(build({ status: 'running' }))).toBeNull()
+    expect(buildFailureMessage(null)).toBeNull()
   })
 })

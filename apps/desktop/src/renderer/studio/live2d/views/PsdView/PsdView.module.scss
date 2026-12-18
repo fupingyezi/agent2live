@@ -262,12 +262,33 @@
   border-radius: var(--a2l-radius-xs);
 }
 
+.layerRow:hover:not([data-active='true']) {
+  background: var(--a2l-color-surface-subtle);
+}
+
 .layerRow[data-active='true'] {
   background: var(--a2l-color-surface-selected);
 }
 
 .layerRow[data-locked='true'] {
   background: var(--a2l-color-surface-subtle);
+}
+
+.layerRow[draggable='true'] {
+  cursor: grab;
+}
+
+.layerRow[data-dragging='true'] {
+  cursor: grabbing;
+  opacity: 0.5;
+}
+
+.layerRow[data-drop='before'] {
+  box-shadow: inset 0 2px 0 var(--a2l-color-focus);
+}
+
+.layerRow[data-drop='after'] {
+  box-shadow: inset 0 -2px 0 var(--a2l-color-focus);
 }
 
 .layerSelect[data-pressed] {
@@ -283,6 +304,12 @@
   text-align: left;
   background: none;
   border: 0;
+}
+
+/* 行本身承担悬浮背景，内部选择按钮不再单独铺底色，避免覆盖范围只到缩略图与名称。 */
+.layerSelect[data-pressed]:hover:not(:disabled) {
+  color: inherit;
+  background: transparent;
 }
 
 /* 溶解 Button 的标签包裹层，让缩略图与名称直接参与行内布局。 */

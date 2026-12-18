@@ -158,6 +158,21 @@ Object.defineProperty(window, 'PointerEvent', {
   value: FakePointerEvent
 })
 
+/** jsdom 的 Event 构造器不保留鼠标与 dataTransfer 字段；用 MouseEvent 派生可派发的拖拽事件。 */
+class FakeDragEvent extends MouseEvent {
+  readonly dataTransfer: DataTransfer | null
+
+  constructor(type: string, init: DragEventInit = {}) {
+    super(type, init)
+    this.dataTransfer = init.dataTransfer ?? null
+  }
+}
+
+Object.defineProperty(window, 'DragEvent', {
+  configurable: true,
+  value: FakeDragEvent
+})
+
 Object.defineProperty(HTMLCanvasElement.prototype, 'getBoundingClientRect', {
   configurable: true,
   value: () => ({
@@ -402,6 +417,29 @@ function selectFile(input: HTMLElement, file: File): void {
 
 function selectLayer(name = '脸'): void {
   fireEvent.click(screen.getByRole('button', { name: `选择图层 ${name}` }))
+}
+
+function mockRowRect(row: HTMLElement): void {
+  vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    bottom: 25,
+    right: 120,
+    width: 120,
+    height: 25,
+    toJSON: () => ({})
+  })
+}
+
+function dragRow(source: HTMLElement, target: HTMLElement, position: 'before' | 'after'): void {
+  mockRowRect(target)
+  const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
+  const clientY = position === 'before' ? 4 : 20
+  fireEvent.dragStart(source, { dataTransfer })
+  fireEvent.dragOver(target, { clientY, dataTransfer })
+  fireEvent.drop(target, { clientY, dataTransfer })
 }
 
 async function waitForPage(): Promise<void> {
@@ -1121,6 +1159,64 @@ describe('PsdView', () => {
       expect(queryApi.listLive2DOperations.mock.calls.length).toBeGreaterThan(operationCalls)
       expect(queryApi.listLayerAgentRuns.mock.calls.length).toBeGreaterThan(candidateCalls)
     })
+  })
+})
+
+describe('PsdView layer drag reorder', () => {
+  it('reorders layers by dragging above a row and clears the drop target', async () => {
+    renderPage()
+    await waitForPage()
+
+    const source = screen.getByTestId('layer-row-body')
+    const target = screen.getByTestId('layer-row-mouth')
+    mockRowRect(target)
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
+    fireEvent.dragStart(source, { dataTransfer })
+    fireEvent.dragOver(target, { clientY: 4, dataTransfer })
+
+    expect(source).toHaveAttribute('data-dragging', 'true')
+    expect(target).toHaveAttribute('data-drop', 'before')
+
+    fireEvent.drop(target, { clientY: 4, dataTransfer })
+
+    expect(target).not.toHaveAttribute('data-drop')
+    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'body', toIndex: 3 }])
+    expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
+      'face',
+      'eyes',
+      'mouth',
+      'body'
+    ])
+  })
+
+  it('moves a layer to the bottom when dropped below the lowest row', async () => {
+    renderPage()
+    await waitForPage()
+
+    dragRow(screen.getByTestId('layer-row-face'), screen.getByTestId('layer-row-body'), 'after')
+
+    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'face', toIndex: 0 }])
+    expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
+      'face',
+      'body',
+      'eyes',
+      'mouth'
+    ])
+  })
+
+  it('does not drag a locked layer', async () => {
+    items = defaultItems().map((item) => (item.id === 'face' ? { ...item, locked: true } : item))
+    renderPage()
+    await waitForPage()
+
+    const source = screen.getByTestId('layer-row-face')
+    const target = screen.getByTestId('layer-row-mouth')
+    expect(source).toHaveAttribute('draggable', 'false')
+
+    dragRow(source, target, 'before')
+
+    expect(target).not.toHaveAttribute('data-drop')
+    expect(usePsdStore.getState().pending).toEqual([])
   })
 })
 

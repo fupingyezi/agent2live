@@ -389,7 +389,7 @@ describe('live2d projects', () => {
     }
   })
 
-  it('moves forward one step, corrects backward, and treats handed_off as terminal', async () => {
+  it('moves forward one step and corrects backward including from handed_off', async () => {
     const { ctx, seed } = await fixture()
     try {
       let current = versionOf(ctx, seed.live2dProjectVersionId)
@@ -399,11 +399,9 @@ describe('live2d projects', () => {
         expect(current.stage).toBe(stage)
       }
       expect(current.rowVersion).toBe(6)
-      const terminal = thrownError(() =>
-        ctx.services.live2dProjects.setStage(current.id, 'handoff_ready', current.rowVersion, IDS)
-      )
-      expect(terminal.code).toBe('REQUEST_INVALID')
-      expect(terminal.details).toEqual({ reason: expect.stringContaining('handed_off') })
+      const rolledBack = ctx.services.live2dProjects.setStage(current.id, 'rig', current.rowVersion, IDS)
+      expect(rolledBack.stage).toBe('rig')
+      expect(rolledBack.rowVersion).toBe(7)
 
       const initial = projectOf(ctx, seed.live2dProjectId)
       const branch = ctx.services.live2dProjects.createVersion(

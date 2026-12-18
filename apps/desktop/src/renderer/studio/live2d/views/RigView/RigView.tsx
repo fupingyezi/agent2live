@@ -2,7 +2,7 @@ import React from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link2, Unlink } from 'lucide-react'
-import { ActionBar, Button, ProgressBar, useNotification } from '@agent2live/ui-kit'
+import { ActionBar, Button, InlineNotice, ProgressBar, useNotification } from '@agent2live/ui-kit'
 import { newIdempotencyKey } from '@studio/api'
 import { useJob } from '@studio/hooks'
 import { failureText, StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
@@ -29,6 +29,7 @@ import { live2dHref } from '../../view-state'
 import {
   boundRigState,
   buildCanvasTransform,
+  buildFailureMessage,
   buildStartBlockReason,
   defaultBuildId,
   isPreviewableBuild,
@@ -64,6 +65,26 @@ const EXPERIENCE_ROWS: readonly RigExperienceRow[] = [
   { id: 'nod', label: '点头', probeId: 'motion' },
   { id: 'wave', label: '挥手', probeId: 'motion' }
 ]
+
+interface RigUpdateProgressProps {
+  updating: boolean
+  updateProgress: number | null
+}
+
+const RigUpdateProgress: React.FC<RigUpdateProgressProps> = ({ updating, updateProgress }) =>
+  updating ? (
+    <div className={styles.updateBlock} data-testid="rig-update-progress">
+      <div className={styles.updateHeader}>
+        <span className={styles.updateTitle}>正在更新模型</span>
+        <span className={styles.muted}>网格 → 变形器 → 物理</span>
+        {updateProgress !== null ? (
+          <span className={styles.updatePercent}>{`${String(Math.round(updateProgress))}%`}</span>
+        ) : null}
+      </div>
+      <ProgressBar label="模型更新进度" {...(updateProgress !== null ? { value: updateProgress } : {})} />
+      <p className={styles.muted}>改动无需重启，新模型就绪后画布自动更新。</p>
+    </div>
+  ) : null
 
 /**
  * 绑定页以画布为中心：预览卡承载模型和体验动作，
@@ -103,6 +124,7 @@ export const RigView: React.FC<RigViewProps> = ({
   const layerContentHash = layerDocument?.contentHash ?? null
 
   const builds = buildsQuery.data ?? []
+  const latestBuildFailure = buildFailureMessage(builds[0] ?? null)
   const selectedBuild = React.useMemo<ModelBuildDto | null>(() => {
     if (builds.length === 0) return null
     if (selectedBuildId !== null) {
@@ -543,20 +565,11 @@ export const RigView: React.FC<RigViewProps> = ({
             onProbeRecord={handleProbeRecord}
           />
 
-          {updating ? (
-            <div className={styles.updateBlock} data-testid="rig-update-progress">
-              <div className={styles.updateHeader}>
-                <span className={styles.updateTitle}>正在更新模型</span>
-                <span className={styles.muted}>网格 → 变形器 → 物理</span>
-                {updateProgress !== null ? (
-                  <span className={styles.updatePercent}>{`${String(Math.round(updateProgress))}%`}</span>
-                ) : null}
-              </div>
-              <ProgressBar
-                label="模型更新进度"
-                {...(updateProgress !== null ? { value: updateProgress } : {})}
-              />
-              <p className={styles.muted}>改动无需重启，新模型就绪后画布自动更新。</p>
+          <RigUpdateProgress updating={updating} updateProgress={updateProgress} />
+
+          {latestBuildFailure !== null ? (
+            <div className={styles.failureBlock} data-testid="rig-build-failure">
+              <InlineNotice tone="danger">{latestBuildFailure}</InlineNotice>
             </div>
           ) : null}
 

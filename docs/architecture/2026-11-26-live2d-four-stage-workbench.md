@@ -164,7 +164,7 @@ flowchart LR
 | `handed_off`    | Live2D 绑定与交付     | Phase 3 中桌宠真正接手后使用 |
 
 模型调用进度、等待审批、构建中、失败和取消属于 AgentRun / ModelBuild / Job 状态，不写回页面阶段。
-允许为修正问题返回较早页面；`handed_off` 为终点。
+允许为修正问题返回较早页面，包括已交付版本回退修正后重新构建。
 
 ## 5. 页面一：Live2D 立绘准备
 
@@ -635,6 +635,8 @@ PSD2Live 优先运行在应用管理的本地隔离进程中。当前 PSD2Live 3
   具备绑定应用能力。
 - 模型构建继续把本地 `rigState` 随输入快照冻结作为审计证据；`createPsd2LiveBinder` 只把它
   的 hash 写入证据，PSD2Live 导出使用自身导入工作区的状态。
+- 构建与预览把冻结的图层状态按当前图层顺序、命名、可见性、透明度、混合模式和原生像素重新
+  合成为 PSD 交给 PSD2Live 导入；旧文档缺少原生像素时回退到导入时的原始 PSD。
 
 AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。实际工具为：
 
@@ -828,6 +830,9 @@ apps/server/src/domains/live2d/
 - AI 助手只持有版本化上下文和工具调用，不直接操作 DOM、文件系统或数据库。
 - 沙箱 runner 只执行并验证，写资产和推进版本由宿主服务完成。
 - PSD2Live worker manager 隐藏进程生命周期，RigWorkbench 只依赖预览/任务接口。
+- PSD2Live 运行时随应用分发：打包时把本机 checkout 的类路径依赖与精简 JRE 暂存到应用资源
+  `psd2live/`（不进入 git），侧车自动以 CLI 方式无界面构建；开发模式自动解析同级
+  `../psd2live` checkout，外部 MCP 环境变量只作为显式覆盖回退。
 - 设计系统复用现有 `WorkbenchLayout`、`Tabs`、`PageHeader`、`ActionBar` 等组件；画布是业务组件，
   不塞进通用 ui-kit。
 

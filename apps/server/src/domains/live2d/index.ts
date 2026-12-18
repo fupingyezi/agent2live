@@ -48,6 +48,7 @@ export { SeeThroughService } from './layers/see-through-service'
 
 /** 模型绑定、构建任务、导入与预览。 */
 export { createPsd2LiveBinder, type BinderAdapter } from './rig/binder'
+export { createLocalPsd2LiveBinder, createPsd2LiveCliBinder } from './rig/psd2live-cli'
 export { createLive2DBuildJob, LIVE2D_MODEL_BUILD_JOB_TYPE, Live2DBuildJobService } from './rig/binder-job'
 export { createFakeBinder, resolveFakeBinderConfig } from './rig/fake-binder'
 export { createFakeRigPreview } from './rig/fake-rig-preview'

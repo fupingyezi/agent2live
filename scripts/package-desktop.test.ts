@@ -84,3 +84,51 @@ describe('packaged bundled skill checks', () => {
     })
   })
 })
+
+interface Psd2LiveChecks {
+  assertPsd2LiveBundle(root: string): { version: string; classpath: string[] }
+}
+
+const psd2liveChecks = (await import(
+  pathToFileURL(join(process.cwd(), 'scripts', 'package-psd2live.mjs')).href
+)) as Psd2LiveChecks
+
+describe('packaged PSD2Live bundle checks', () => {
+  function writeBundle(options: { withJar?: boolean } = {}): string {
+    const root = tempRoot('packaged-psd2live-')
+    mkdirSync(join(root, 'jre', 'bin'), { recursive: true })
+    mkdirSync(join(root, 'lib'), { recursive: true })
+    writeFileSync(join(root, 'jre', 'bin', 'java'), '#!/bin/sh')
+    if (options.withJar !== false) writeFileSync(join(root, 'lib', '000-app.jar'), 'jar')
+    writeFileSync(
+      join(root, 'psd2live-cli.json'),
+      JSON.stringify({
+        schemaVersion: 'psd2live-cli/1',
+        version: '3.4.0',
+        java: 'jre/bin/java',
+        classpath: ['lib/000-app.jar']
+      })
+    )
+    return root
+  }
+
+  it('accepts a staged bundle with manifest, java and jars', () => {
+    expect(psd2liveChecks.assertPsd2LiveBundle(writeBundle()).version).toBe('3.4.0')
+  })
+
+  it('rejects a bundle whose classpath jar is missing', () => {
+    expect(() => psd2liveChecks.assertPsd2LiveBundle(writeBundle({ withJar: false }))).toThrow(
+      /PSD2LIVE_BUNDLE_JAR_MISSING/
+    )
+  })
+
+  it('maps the staged PSD2Live directory into packaged app resources', () => {
+    const desktopPackage = JSON.parse(
+      readFileSync(join(process.cwd(), 'apps', 'desktop', 'package.json'), 'utf8')
+    ) as { build: { extraResources: Array<{ from: string; to: string }> } }
+    expect(desktopPackage.build.extraResources).toContainEqual({
+      from: '.packaged-psd2live',
+      to: 'psd2live'
+    })
+  })
+})

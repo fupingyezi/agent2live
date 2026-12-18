@@ -767,6 +767,20 @@ export function rigGateItems(
   ]
 }
 
+const BINDER_FAILURE_LABELS: Record<string, string> = {
+  LIVE2D_BINDER_UNAVAILABLE: 'PSD2Live 不可用，请安装或配置后重试',
+  LIVE2D_BINDER_FAILED: 'PSD2Live 构建失败',
+  LIVE2D_BINDER_TIMEOUT: 'PSD2Live 构建超时'
+}
+
+/** 旧构建仍可预览时，最近一次构建失败必须显式说明，避免用户误以为重建已生效。 */
+export function buildFailureMessage(build: ModelBuildDto | null): string | null {
+  if (build === null || (build.status !== 'failed' && build.status !== 'unknown_outcome')) return null
+  const code = buildProgressState(build).evidence.code
+  const reason = code === null ? '构建未完成' : (BINDER_FAILURE_LABELS[code] ?? `构建失败：${code}`)
+  return `最近一次模型构建失败：${reason}。当前预览仍是上一次成功构建的模型。`
+}
+
 export function buildCanvasTransform(layerState: Live2DLayerDocumentState): Record<string, unknown> {
   return {
     width: layerState.width,

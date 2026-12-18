@@ -2,6 +2,7 @@ import { cpSync, existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { assertBundledSkillFiles } from './package-desktop-checks.mjs'
+import { assertPsd2LiveBundle, stagePsd2LiveBundle } from './package-psd2live.mjs'
 
 function run(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit' })
@@ -62,6 +63,12 @@ if (!existsSync(join(staging, 'migrations', '0001_init.sql'))) {
   throw new Error('PACKAGED_SERVER_MIGRATIONS_MISSING')
 }
 
+// PSD2Live 运行时只在本机打包时暂存进 gitignored 目录，随应用资源分发，不进入源码仓库。
+const stagedPsd2Live = stagePsd2LiveBundle({
+  stageDir: resolve('apps/desktop/.packaged-psd2live')
+})
+console.log(`staged PSD2Live ${stagedPsd2Live.version}: ${stagedPsd2Live.stageDir}`)
+
 run('pnpm', ['--filter', '@agent2live/desktop', 'pack:dir'])
 
 const release = join('apps', 'desktop', 'release')
@@ -79,6 +86,8 @@ if (!existsSync(join(server, 'migrations', '0001_init.sql'))) {
 }
 const packagedSkill = assertBundledSkillFiles(join(server, 'skills'))
 console.log(`packaged bundled skill: ${packagedSkill}`)
+const packagedPsd2Live = assertPsd2LiveBundle(join(contents, 'Resources', 'psd2live'))
+console.log(`packaged PSD2Live: ${packagedPsd2Live.version} (${packagedPsd2Live.classpath.length} jars)`)
 const native = walk(server, (file) => file.endsWith('.node') || file.endsWith('.dylib'))
 const hasSqlite =
   native.some((file) => file.endsWith('darwin-arm64.node') || file.includes('better_sqlite3.node')) &&

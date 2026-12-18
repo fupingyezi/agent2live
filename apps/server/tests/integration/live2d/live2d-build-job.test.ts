@@ -2,7 +2,13 @@ import { existsSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { hashCanonical, newId, sha256Hex, type ModelBuildDto } from '@agent2live/contracts'
+import {
+  hashCanonical,
+  live2dLayerDocumentStateSchema,
+  newId,
+  sha256Hex,
+  type ModelBuildDto
+} from '@agent2live/contracts'
 import { AppError } from '../../../src/platform/errors'
 import type {
   BinderAdapter,
@@ -13,6 +19,7 @@ import type {
   BinderResult
 } from '../../../src/domains/live2d/rig/binder'
 import { BinderBuildError } from '../../../src/domains/live2d/rig/binder'
+import { parsePsdBytes } from '../../../src/domains/live2d/layers/psd-parser'
 import { ModelBundleStore } from '../../../src/domains/live2d/rig/model-bundle-store'
 import { buildZipArchive } from '../../../src/domains/live2d/rig/model-archive'
 import { ModelPreviewService } from '../../../src/domains/live2d/rig/preview-service'
@@ -1005,6 +1012,68 @@ describe('model preview service', () => {
   })
 })
 
+async function patchTwoPixelLayers(fixture: JobFixture): Promise<void> {
+  const { ctx, seed } = fixture
+  const upload = async (width: number, height: number, color: { r: number; g: number; b: number }) => {
+    const ingested = await ctx.services.assets.ingestGenerated({
+      bytes: await png(width, height, color),
+      mimeType: 'image/png',
+      sourceRef: 'test-layer',
+      modelRef: 'test-layer',
+      minimumDimension: 1
+    })
+    return ingested.asset.id
+  }
+  const red = await upload(4, 4, { r: 200, g: 20, b: 20 })
+  const blue = await upload(6, 6, { r: 20, g: 20, b: 200 })
+  const layer = ctx.services.live2dDocuments.get(seed.documentIds.layers)
+  const state = live2dLayerDocumentStateSchema.parse({
+    ...layer.state,
+    previewSpace: 'layer',
+    items: [
+      {
+        id: 'bottom',
+        name: 'bottom',
+        role: 'body',
+        bbox: [10, 10, 14, 14],
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        previewAssetId: red,
+        pixelAssetId: red,
+        locked: false
+      },
+      {
+        id: 'top',
+        name: 'top',
+        role: 'face',
+        bbox: [0, 0, 6, 6],
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        previewAssetId: blue,
+        pixelAssetId: blue,
+        locked: false
+      }
+    ]
+  })
+  const patched = ctx.services.live2dDocuments.patch(layer.id, { state }, layer.rowVersion, IDS)
+  const rig = ctx.services.live2dDocuments.get(seed.documentIds.rig)
+  ctx.services.live2dDocuments.patch(
+    rig.id,
+    {
+      state: {
+        ...rig.state,
+        sourceLayerContentHash: patched.contentHash,
+        needsRebind: false,
+        parts: [{ id: 'bottom', layerIds: ['bottom'], parentId: null }]
+      }
+    },
+    rig.rowVersion,
+    IDS
+  )
+}
+
 describe('model bundle validation', () => {
   it('reports capabilities, declared parameters and blockers for unsafe references', async () => {
     const valid = await validateModelBundle(await modelFiles(), {
@@ -1100,5 +1169,24 @@ describe('model bundle validation', () => {
         'unsupported model file type: textures/.DS_Store'
       ])
     )
+  })
+})
+
+describe('live2d composed layer PSD', () => {
+  it('feeds the binder a PSD composed from layer document order and pixels', async () => {
+    const fixture = await buildFixture()
+    const { ctx, binder } = fixture
+    try {
+      await patchTwoPixelLayers(fixture)
+      await completeBuild(fixture)
+      const psd = parsePsdBytes({ bytes: binder.requests[0]!.psdBytes })
+      expect(psd.layers.map((entry) => entry.name)).toEqual(['bottom', 'top'])
+      expect(psd.layers[0]).toMatchObject({
+        bounds: { left: 10, top: 10, right: 14, bottom: 14 }
+      })
+      expect(psd.layers[1]).toMatchObject({ bounds: { left: 0, top: 0, right: 6, bottom: 6 } })
+    } finally {
+      await ctx.close()
+    }
   })
 })

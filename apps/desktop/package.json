@@ -38,6 +38,10 @@
       {
         "from": ".packaged-server/node_modules",
         "to": "server/node_modules"
+      },
+      {
+        "from": ".packaged-psd2live",
+        "to": "psd2live"
       }
     ],
     "asarUnpack": [

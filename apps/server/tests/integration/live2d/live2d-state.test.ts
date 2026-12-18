@@ -24,12 +24,13 @@ describe('live2d stage order', () => {
     expect(canAdvanceLive2DStage('handoff_ready', 'handed_off')).toBe(true)
   })
 
-  it('allows backward corrections but keeps handed_off terminal', () => {
+  it('allows backward corrections from any stage including handed_off', () => {
     expect(canMoveLive2DStage('preparation', 'layers')).toBe(true)
     expect(canMoveLive2DStage('psd', 'layers')).toBe(true)
     expect(canMoveLive2DStage('handoff_ready', 'preparation')).toBe(true)
+    expect(canMoveLive2DStage('handed_off', 'handoff_ready')).toBe(true)
+    expect(canMoveLive2DStage('handed_off', 'rig')).toBe(true)
     expect(canMoveLive2DStage('preparation', 'psd')).toBe(false)
-    expect(canMoveLive2DStage('handed_off', 'handoff_ready')).toBe(false)
     expect(canMoveLive2DStage('layers', 'layers')).toBe(false)
   })
 })

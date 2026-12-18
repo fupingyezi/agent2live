@@ -21,9 +21,9 @@ export function canAdvanceLive2DStage(from: Live2DStage, to: Live2DStage): boole
   return nextLive2DStages(from).includes(to)
 }
 
-/** 回退修正可以跨阶段；handed_off 交付后不再接受任何移动。 */
+/** 前向只能推进到相邻阶段；任何阶段都允许回退修正，已交付版本同样可以返回较早阶段重新构建。 */
 export function canMoveLive2DStage(from: Live2DStage, to: Live2DStage): boolean {
-  if (from === to || from === 'handed_off') return false
+  if (from === to) return false
   const fromIndex = STAGE_POSITION.get(from)
   const toIndex = STAGE_POSITION.get(to)
   if (fromIndex === undefined || toIndex === undefined) return false

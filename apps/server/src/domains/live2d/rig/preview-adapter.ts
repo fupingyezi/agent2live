@@ -13,6 +13,7 @@ import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
 import type { BlobStore } from '../../../platform/services/blobs'
 import type { Live2DDocumentService } from '../documents'
+import { composeLayerDocumentPsd } from '../layers/compose-psd'
 import type { PsdAssetService } from '../layers/psd-assets'
 import { connectPsd2Live, type Psd2LiveClient } from './psd2live-client'
 import type { BinderWorkerConfig, BinderWorkerLease } from './worker-manager'
@@ -128,7 +129,7 @@ export interface Psd2LiveRigPreviewDeps {
   documents: Pick<Live2DDocumentService, 'listVersionDocuments'>
   psdAssets: Pick<PsdAssetService, 'get'>
   blobs: Pick<BlobStore, 'openRead'>
-  assets: Pick<AssetService, 'ingestGenerated'>
+  assets: Pick<AssetService, 'ingestGenerated' | 'openContent'>
   workers: { ensure(config: BinderWorkerConfig): Promise<BinderWorkerLease> }
   workRoot: string
   connect?: (lease: BinderWorkerLease) => Promise<Psd2LiveClient>
@@ -181,14 +182,18 @@ export function createPsd2LiveRigPreview(deps: Psd2LiveRigPreviewDeps): RigPrevi
       if (psdAssetId === null) {
         throw new AppError('LIVE2D_BINDER_UNAVAILABLE', { reason: 'no_binding_ready_psd' })
       }
-      const psd = deps.psdAssets.get(psdAssetId)
+      const composed =
+        layerState !== null && layerState.success
+          ? await composeLayerDocumentPsd({ assets: deps.assets }, layerState.data)
+          : null
+      const psdBytes = composed ?? deps.blobs.openRead(deps.psdAssets.get(psdAssetId).sha256)
       await mkdir(deps.workRoot, { recursive: true, mode: 0o700 })
       const runDir = await mkdtemp(join(deps.workRoot, 'rig-preview-'))
       let lease: BinderWorkerLease | null = null
       let client: Psd2LiveClient | null = null
       try {
         const psdPath = join(runDir, 'input.psd')
-        await writeFile(psdPath, deps.blobs.openRead(psd.sha256))
+        await writeFile(psdPath, psdBytes)
         lease = await deps.workers.ensure({ workDir: runDir })
         client = await connect(lease)
         const imported = await client.importPsd(

@@ -98,7 +98,7 @@ import {
   createPreparationBoardToolHandles,
   createPreparationObserveCallback,
   createPreparationToolHandles,
-  createPsd2LiveBinder,
+  createLocalPsd2LiveBinder,
   createPsd2LiveRigPreview,
   createReadyArtGenerateCallback,
   createRigAgentToolHandles,
@@ -976,7 +976,7 @@ export function createServices(deps: ServiceDeps): Services {
   const inProcessBinder =
     deps.binder ??
     (fakeBinderConfig === null
-      ? createPsd2LiveBinder({ workers: psd2LiveWorkers })
+      ? createLocalPsd2LiveBinder({ workers: psd2LiveWorkers })
       : createFakeBinder({ goldenDir: fakeBinderConfig.goldenDir }))
   const backups = new BackupService({
     db,
@@ -1021,6 +1021,7 @@ export function createServices(deps: ServiceDeps): Services {
     builds: live2dBuilds,
     documents: live2dDocuments,
     psdAssets: live2dPsdAssets,
+    assets,
     blobs,
     binder: inProcessBinder,
     workRoot: join(deps.dataDir, 'live2d-builds')

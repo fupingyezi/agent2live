@@ -6,7 +6,7 @@ export const LIVE2D_DOCUMENT_KINDS = ['preparation', 'layers', 'rig'] as const
 
 export type Live2DDocumentKind = (typeof LIVE2D_DOCUMENT_KINDS)[number]
 
-/** 阶段按制作顺序推进；允许回退修正，handed_off 是唯一终点。 */
+/** 阶段按制作顺序推进，前向逐阶段确认；允许回退修正，包括已交付版本。 */
 export const LIVE2D_STAGES = ['preparation', 'layers', 'psd', 'rig', 'handoff_ready', 'handed_off'] as const
 
 export type Live2DStage = (typeof LIVE2D_STAGES)[number]
