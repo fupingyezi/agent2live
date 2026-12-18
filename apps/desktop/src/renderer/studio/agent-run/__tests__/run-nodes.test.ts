@@ -165,7 +165,6 @@ describe('projectRunNodes budget and stage details', () => {
         {
           kind: 'budget.warning',
           reason: 'rollout_budget',
-          remainingWallTimeMs: 600_000,
           remainingTokens: 41654,
           scope: 'rollout',
           ledger: { usedTokens: 458346, limitTokens: 500000 }
@@ -209,7 +208,7 @@ describe('projectRunNodes budget and stage details', () => {
               definitionVersion: '1.0.0',
               status: 'failed',
               resultHash: null,
-              errorCode: 'AGENT_BUDGET_WALLTIME'
+              errorCode: 'AGENT_BUDGET_TOKENS'
             }
           ],
           childrenSummary: { completed: 1, failed: 1, cancelled: 0, unknownOutcome: 0 }

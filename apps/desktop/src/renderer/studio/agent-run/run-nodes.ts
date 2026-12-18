@@ -118,17 +118,9 @@ function noticeCopy(event: Extract<RunEvent, { type: 'notice' }>): {
 } {
   switch (event.notice.kind) {
     case 'budget-warning':
-      return {
-        title: event.notice.reason === 'wall_time' ? '接近时间上限' : '接近用量上限',
-        detail: budgetNoticeDetail(event.notice),
-        phase: 'running'
-      }
+      return { title: '接近用量上限', detail: budgetNoticeDetail(event.notice), phase: 'running' }
     case 'budget-exhausted':
-      return {
-        title: event.notice.reason === 'wall_time' ? '运行时长超限' : '预算耗尽',
-        detail: budgetNoticeDetail(event.notice),
-        phase: 'failed'
-      }
+      return { title: '预算耗尽', detail: budgetNoticeDetail(event.notice), phase: 'failed' }
     case 'context-compacted':
       return {
         title: '压缩上下文',
