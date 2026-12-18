@@ -49,7 +49,7 @@ function limitsFor(
     (item) => item.id === run.definitionId && item.version === run.definitionVersion
   )
   if (!definition) return null
-  const limits: ObservabilityLimits = { maxWallTimeMs: definition.limits.maxWallTimeMs }
+  const limits: ObservabilityLimits = {}
   if (definition.limits.tokenBudget !== undefined) limits.tokenBudget = definition.limits.tokenBudget
   return limits
 }

@@ -124,7 +124,7 @@ describe('live2d layer pipeline definition', () => {
     expect(live2dLayerOptimizeDefinition).toMatchObject({
       kind: 'pipeline',
       outputSchema: live2dLayerAgentProposalSchema,
-      limits: { maxWallTimeMs: 900_000, tokenBudget: 500_000 },
+      limits: { tokenBudget: 500_000 },
       allowedChildren: [
         { definitionId: 'live2d.layers.analyze', definitionVersion: '5.0.0' },
         { definitionId: 'live2d.layers.script', definitionVersion: '5.0.0' },

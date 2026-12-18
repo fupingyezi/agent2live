@@ -474,9 +474,7 @@ export const live2dPreparationAuditScriptDefinition: WorkflowAgentDefinition = {
   proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: {
-    maxWallTimeMs: 120_000
-  },
+  limits: {},
   toolWorkflow: [
     {
       toolId: IMAGE_INSPECT_TOOL_ID,
@@ -500,9 +498,7 @@ export const live2dPreparationAuditModelDefinition: SingleAgentDefinition = {
     version: LIVE2D_PREPARATION_DEFINITION_VERSION,
     project: ({ snapshot }) => auditProjection(snapshot)
   },
-  limits: {
-    maxWallTimeMs: 600_000
-  }
+  limits: {}
 }
 
 /** 规划只输出结构化规格，读取的是目标、准备文档摘要和最近一次审计摘要。 */
@@ -520,9 +516,7 @@ export const live2dPreparationPlanDefinition: SingleAgentDefinition = {
     version: LIVE2D_PREPARATION_DEFINITION_VERSION,
     project: ({ snapshot }) => planProjection(snapshot)
   },
-  limits: {
-    maxWallTimeMs: 180_000
-  }
+  limits: {}
 }
 
 /** 生成运行只暴露外部生成工具；候选数量与计划 hash 由工具输入约束。 */
@@ -540,9 +534,7 @@ export const live2dPreparationReadyArtDefinition: SingleAgentDefinition = {
     version: LIVE2D_PREPARATION_DEFINITION_VERSION,
     project: ({ snapshot }) => readyArtProjection(snapshot)
   },
-  limits: {
-    maxWallTimeMs: 900_000
-  }
+  limits: {}
 }
 
 /** 提示词 Agent 只返回整段全文，角色板与原提示词都作为身份证据读取。 */
@@ -562,7 +554,6 @@ export const live2dBoardPromptDefinition: SingleAgentDefinition = {
     project: ({ snapshot }) => boardPromptProjection(snapshot)
   },
   limits: {
-    maxWallTimeMs: 300_000,
     // UI 跨反馈复用同一会话 sessionId，历史会逐轮累积，保留显式上限兜底。
     contextBudgetTokens: 64_000,
     maxOutputTokens: 8_192
@@ -584,9 +575,7 @@ export const live2dBoardGenerateDefinition: WorkflowAgentDefinition = {
     version: LIVE2D_PREPARATION_DEFINITION_VERSION,
     project: ({ snapshot }) => boardGenerationProjection(snapshot)
   },
-  limits: {
-    maxWallTimeMs: 900_000
-  },
+  limits: {},
   toolWorkflow: [
     {
       toolId: LIVE2D_BOARD_GENERATE_TOOL_ID,

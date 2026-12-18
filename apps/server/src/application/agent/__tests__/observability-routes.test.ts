@@ -44,7 +44,7 @@ const definitions: AgentDefinitionDebugDto[] = [
     proposalSchema: 'test-proposal/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxWallTimeMs: 60_000, tokenBudget: 10_000 },
+    limits: { tokenBudget: 10_000 },
     internal: false
   }
 ]
@@ -277,8 +277,7 @@ describe('agent audit run monitor', () => {
     expect(monitor.body.budget).toMatchObject({
       stepsUsed: 0,
       toolCallsUsed: 1,
-      tokenBudget: 10_000,
-      maxWallTimeMs: 60_000
+      tokenBudget: 10_000
     })
     expect(monitor.body.recent.map((entry) => entry.eventType)).toEqual([
       'plan',

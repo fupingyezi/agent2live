@@ -44,7 +44,7 @@ export {
   type SeeThroughProviderFactory,
   type SeeThroughRemoteProviderMode
 } from './layers/see-through-provider'
-export { SeeThroughService, type SeeThroughFinalizeTiming } from './layers/see-through-service'
+export { SeeThroughService } from './layers/see-through-service'
 
 /** 模型绑定、构建任务、导入与预览。 */
 export { createPsd2LiveBinder, type BinderAdapter } from './rig/binder'

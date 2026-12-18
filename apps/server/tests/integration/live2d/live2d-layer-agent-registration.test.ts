@@ -196,12 +196,12 @@ describe('live2d layer agent definitions', () => {
 })
 
 describe('live2d layer analyst budgets', () => {
-  it('bounds analysts by wall time and tokens instead of tool call counts', () => {
+  it('bounds analysts by output tokens and context without a wall-clock limit', () => {
     expect(live2dLayerAnalyzeDefinition.limits).toMatchObject({
-      maxWallTimeMs: 240_000,
       maxOutputTokens: 32_768
     })
     expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('contextBudgetTokens')
+    expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxWallTimeMs')
     expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxToolCalls')
     expect(live2dLayerAnalyzeDefinition.limits).not.toHaveProperty('maxSteps')
   })

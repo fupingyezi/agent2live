@@ -436,9 +436,7 @@ describe('live2d preparation definitions', () => {
       LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA
     )
     expect(live2dPreparationAuditScriptDefinition.projection).toBeNull()
-    expect(live2dPreparationAuditScriptDefinition.limits).toMatchObject({
-      maxWallTimeMs: 120_000
-    })
+    expect(live2dPreparationAuditScriptDefinition.limits).toEqual({})
 
     expect(live2dPreparationAuditModelDefinition.kind).toBe('single')
     expect(live2dPreparationAuditModelDefinition.allowedTools).toEqual([
@@ -449,18 +447,14 @@ describe('live2d preparation definitions', () => {
       LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA
     )
     expect(live2dPreparationAuditModelDefinition.ambiguityPolicy).toBe('fail_with_questions')
-    expect(live2dPreparationAuditModelDefinition.limits).toMatchObject({
-      maxWallTimeMs: 600_000
-    })
+    expect(live2dPreparationAuditModelDefinition.limits).toEqual({})
     expect(live2dPreparationAuditModelDefinition.limits).not.toHaveProperty('contextBudgetTokens')
     expect(live2dPreparationAuditModelDefinition.projection).not.toBeNull()
 
     expect(live2dPreparationPlanDefinition.kind).toBe('single')
     expect(live2dPreparationPlanDefinition.allowedTools).toEqual([])
     expect(live2dPreparationPlanDefinition.proposalSchema).toBe(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA)
-    expect(live2dPreparationPlanDefinition.limits).toMatchObject({
-      maxWallTimeMs: 180_000
-    })
+    expect(live2dPreparationPlanDefinition.limits).toEqual({})
     expect(live2dPreparationPlanDefinition.projection).not.toBeNull()
 
     expect(live2dPreparationReadyArtDefinition.kind).toBe('single')
@@ -468,9 +462,7 @@ describe('live2d preparation definitions', () => {
     expect(live2dPreparationReadyArtDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA
     )
-    expect(live2dPreparationReadyArtDefinition.limits).toMatchObject({
-      maxWallTimeMs: 900_000
-    })
+    expect(live2dPreparationReadyArtDefinition.limits).toEqual({})
     expect(live2dPreparationReadyArtDefinition.limits).not.toHaveProperty('approvalTimeoutMs')
     expect(live2dPreparationReadyArtDefinition.projection).not.toBeNull()
   })

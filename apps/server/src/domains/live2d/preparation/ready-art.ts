@@ -75,9 +75,6 @@ interface FrozenCandidateContext {
   target: TargetRequirements
 }
 
-/** 生成运行的墙钟上限较宽松，收尾轮询在定义限制之后仍保留一段余量。 */
-const FINALIZE_GRACE_MS = 60_000
-
 /** 公开请求最多四个候选；索引由宿主从零开始逐个分配。 */
 const MAX_CANDIDATE_INDEX = 3
 
@@ -281,8 +278,6 @@ export class ReadyArtService {
     const ids = internalIds()
     const waited = await watchAgentRunUntilTerminal({
       runId,
-      maxWallTimeMs: live2dPreparationReadyArtDefinition.limits.maxWallTimeMs,
-      graceMs: FINALIZE_GRACE_MS,
       getRun: (id) => this.deps.agent.getRun(id)
     })
     if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return

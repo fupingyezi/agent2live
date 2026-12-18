@@ -93,7 +93,7 @@ function fakeDomainDefinition(overrides: Record<string, unknown> = {}): AgentDef
     proposalSchema: 'test-domain/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxWallTimeMs: 60_000 },
+    limits: {},
     toolWorkflow: [{ toolId: 'test.domain.tool', input: {} }],
     ...overrides
   } as unknown as AgentDefinition
@@ -1132,7 +1132,7 @@ describe('createAgentRuntime domain composition', () => {
                 kind: 'pipeline',
                 outputSchema: z.object({ ok: z.boolean() }),
                 proposalSchema: 'test-pipeline/1',
-                limits: { maxWallTimeMs: 60_000, tokenBudget: 1000 },
+                limits: { tokenBudget: 1000 },
                 allowedChildren: [{ definitionId: 'test.domain.child', definitionVersion: '1.0.0' }],
                 pipeline: async () => ({ ok: true })
               } as unknown as AgentDefinition
@@ -1188,7 +1188,7 @@ const appErrorDefinition: AgentDefinition = {
   proposalSchema: 'test-apperror/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 30_000 }
+  limits: {}
 }
 
 describe('createAgentRuntime tool error normalization', () => {

@@ -476,7 +476,7 @@ export async function main(ctx) {
         proposalSchema: 'sandbox-harness/1',
         ambiguityPolicy: 'fail_with_questions',
         projection: null,
-        limits: { maxWallTimeMs: 120_000 }
+        limits: {}
       }
       let steps = 0
       const gateway: AgentProviderGateway = {

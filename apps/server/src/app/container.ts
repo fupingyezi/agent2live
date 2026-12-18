@@ -140,7 +140,6 @@ import {
   type InspectCallback,
   type PsdParse,
   type RigPreviewAdapter,
-  type SeeThroughFinalizeTiming,
   type SeeThroughProviderConfig,
   type SeeThroughProviderFactory,
   type SeeThroughRemoteProviderMode
@@ -198,8 +197,6 @@ export interface SeeThroughRuntimeOptions {
   config?: SeeThroughProviderConfig
   /** 可执行的远程模式；缺省从配置推导，注入工厂且无配置时视为全部可用。 */
   modes?: SeeThroughRemoteProviderMode[]
-  /** 收尾轮询时钟；测试可注入假时钟。 */
-  timing?: SeeThroughFinalizeTiming
 }
 
 export interface ServiceDeps {
@@ -866,8 +863,7 @@ export function createServices(deps: ServiceDeps): Services {
     assets,
     agent: agent.harness,
     providers: seeThroughProviderFactory,
-    modes: seeThroughModes,
-    ...(deps.seeThrough?.timing === undefined ? {} : { timing: deps.seeThrough.timing })
+    modes: seeThroughModes
   })
   void live2dSeeThrough.reconcile().catch((error: unknown) => {
     console.error('live2d see-through reconcile failed', error)

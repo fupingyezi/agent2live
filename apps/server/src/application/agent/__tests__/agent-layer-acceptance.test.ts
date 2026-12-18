@@ -159,7 +159,7 @@ const workflowDefinition: AgentDefinition = {
   proposalSchema: 'acceptance-workflow-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 30_000 },
+  limits: {},
   toolWorkflow: [{ toolId: 'acceptance.echo', input: {} }]
 }
 
@@ -173,7 +173,7 @@ const modelDefinition: AgentDefinition = {
   proposalSchema: 'acceptance-model-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 30_000 }
+  limits: {}
 }
 
 interface TestRuntime {

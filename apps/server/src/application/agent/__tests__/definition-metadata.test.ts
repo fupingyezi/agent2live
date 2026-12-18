@@ -18,7 +18,7 @@ function definition(
     proposalSchema: `${id}/1`,
     ambiguityPolicy: 'fail_with_questions',
     projection: { id: `${id}.context`, version: '1.0.0', project: () => [] },
-    limits: { maxWallTimeMs: 10_000 },
+    limits: {},
     ...patch
   } as unknown as AgentDefinition
 }

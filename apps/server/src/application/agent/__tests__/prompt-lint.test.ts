@@ -17,7 +17,7 @@ function definition(systemPolicy: string): AgentDefinition {
     proposalSchema: 'test/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxWallTimeMs: 1000 }
+    limits: {}
   }
 }
 

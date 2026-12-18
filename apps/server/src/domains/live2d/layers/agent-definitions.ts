@@ -619,7 +619,6 @@ export const live2dLayerOptimizeDefinition: PipelineAgentDefinition = {
   outputSchema: live2dLayerAgentProposalSchema,
   proposalSchema: LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
   limits: {
-    maxWallTimeMs: 900_000,
     tokenBudget: 500_000
   },
   allowedChildren: [
@@ -651,7 +650,6 @@ export const live2dLayerAnalyzeDefinition: ChildAgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: layerAgentProjection(LIVE2D_LAYERS_ANALYZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
-    maxWallTimeMs: 240_000,
     maxOutputTokens: LAYER_CHILD_MAX_OUTPUT_TOKENS
   }
 }
@@ -669,7 +667,6 @@ export const live2dLayerScriptDefinition: ChildAgentDefinition = {
   skillsRequired: true,
   projection: layerAgentProjection(LIVE2D_LAYERS_SCRIPT_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
-    maxWallTimeMs: 120_000,
     maxOutputTokens: LAYER_CHILD_MAX_OUTPUT_TOKENS
   }
 }
@@ -685,7 +682,6 @@ export const live2dLayerVerifyDefinition: ChildAgentDefinition = {
   ambiguityPolicy: 'fail_with_questions',
   projection: layerAgentProjection(LIVE2D_LAYERS_VERIFY_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
   limits: {
-    maxWallTimeMs: 180_000,
     maxOutputTokens: LAYER_CHILD_MAX_OUTPUT_TOKENS
   }
 }
@@ -789,9 +785,7 @@ export const live2dLayerImportPsdDefinition: AgentDefinition = {
   proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: {
-    maxWallTimeMs: 180_000
-  },
+  limits: {},
   toolWorkflow: [
     {
       toolId: LAYERS_IMPORT_PSD_TOOL_ID,
@@ -800,7 +794,7 @@ export const live2dLayerImportPsdDefinition: AgentDefinition = {
   ]
 }
 
-/** 远程分解的墙钟覆盖排队与下载；发起运行即授权，没有审批等待窗口。 */
+/** 远程分解由工具超时覆盖排队与下载；发起运行即授权，没有审批等待窗口。 */
 export const live2dLayerDecomposeDefinition: AgentDefinition = {
   id: LIVE2D_LAYERS_DECOMPOSE_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
@@ -811,9 +805,7 @@ export const live2dLayerDecomposeDefinition: AgentDefinition = {
   proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: {
-    maxWallTimeMs: 900_000
-  },
+  limits: {},
   toolWorkflow: [
     {
       toolId: LAYERS_DECOMPOSE_TOOL_ID,

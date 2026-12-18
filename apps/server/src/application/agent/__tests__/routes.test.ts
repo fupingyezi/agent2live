@@ -57,7 +57,7 @@ const echoDefinition: AgentDefinition = {
   proposalSchema: 'test-echo-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 30_000 },
+  limits: {},
   toolWorkflow: [{ toolId: 'test.echo', input: {} }]
 }
 
@@ -71,7 +71,7 @@ const echoChildDefinition: ChildAgentDefinition = {
   proposalSchema: 'test-echo-child/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 30_000 }
+  limits: {}
 }
 
 const pipelineDefinition: PipelineAgentDefinition = {
@@ -80,7 +80,7 @@ const pipelineDefinition: PipelineAgentDefinition = {
   kind: 'pipeline',
   outputSchema: z.object({ ok: z.boolean() }).strict(),
   proposalSchema: 'test-pipeline-proposal/1',
-  limits: { maxWallTimeMs: 30_000, tokenBudget: 10_000 },
+  limits: { tokenBudget: 10_000 },
   allowedChildren: [{ definitionId: echoChildDefinition.id, definitionVersion: echoChildDefinition.version }],
   pipeline: async (ctx) => {
     const result = await ctx.stage('run', () =>
@@ -167,7 +167,7 @@ function testServices(
             proposalSchema: 'test-echo-proposal/1',
             ambiguityPolicy: 'fail_with_questions',
             projection: null,
-            limits: { maxWallTimeMs: 30_000 },
+            limits: {},
             internal: false
           }
         ]

@@ -431,7 +431,6 @@ export const live2dRigOptimizeDefinition: PipelineAgentDefinition = {
   outputSchema: live2dRigAgentProposalSchema,
   proposalSchema: LIVE2D_RIG_AGENT_PROPOSAL_SCHEMA,
   limits: {
-    maxWallTimeMs: 900_000,
     tokenBudget: 500_000
   },
   allowedChildren: [
@@ -452,9 +451,7 @@ export const live2dRigAnalyzeDefinition: ChildAgentDefinition = {
   proposalSchema: LIVE2D_RIG_ANALYSIS_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_ANALYZE_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
-  limits: {
-    maxWallTimeMs: 180_000
-  }
+  limits: {}
 }
 
 export const live2dRigEditDefinition: ChildAgentDefinition = {
@@ -467,9 +464,7 @@ export const live2dRigEditDefinition: ChildAgentDefinition = {
   proposalSchema: LIVE2D_RIG_EDIT_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_EDIT_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
-  limits: {
-    maxWallTimeMs: 300_000
-  }
+  limits: {}
 }
 
 export const live2dRigVerifyDefinition: ChildAgentDefinition = {
@@ -482,9 +477,7 @@ export const live2dRigVerifyDefinition: ChildAgentDefinition = {
   proposalSchema: LIVE2D_RIG_VERIFICATION_SCHEMA,
   ambiguityPolicy: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_VERIFY_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
-  limits: {
-    maxWallTimeMs: 180_000
-  }
+  limits: {}
 }
 
 export const live2dRigAgentDefinitions: readonly AgentDefinition[] = [

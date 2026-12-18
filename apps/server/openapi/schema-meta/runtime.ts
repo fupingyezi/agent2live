@@ -362,7 +362,6 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       ambiguityPolicy: 'fail_with_questions',
       projection: { id: 'agent.debug.chat.context', version: '1.0.0' },
       limits: {
-        maxWallTimeMs: 120000,
         contextBudgetTokens: 32000
       },
       internal: false
@@ -377,7 +376,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       proposalSchema: '输出 proposal schema',
       ambiguityPolicy: '歧义处理策略',
       projection: '上下文投影标识',
-      limits: '步骤、时间、工具和上下文限制',
+      limits: 'token 与上下文限制',
       internal: '是否为内部智能体'
     }
   },

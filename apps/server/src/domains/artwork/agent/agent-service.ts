@@ -28,8 +28,6 @@ import { withEvents } from '../../../platform/services/events-buffer'
 import type { EventStore } from '../../../platform/events/store'
 import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
-const FINALIZE_GRACE_MS = 30_000
-
 export interface ArtworkAgentServiceDeps {
   db: Database.Database
   clock: Clock
@@ -98,8 +96,6 @@ export class ArtworkAgentService {
   private async finalizeWhenTerminal(runId: string): Promise<void> {
     const waited = await watchAgentRunUntilTerminal({
       runId,
-      maxWallTimeMs: FINALIZE_GRACE_MS,
-      graceMs: 0,
       getRun: (id) => this.deps.harness.getRun(id)
     })
     if (waited.kind !== 'terminal') return

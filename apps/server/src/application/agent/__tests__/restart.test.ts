@@ -194,7 +194,7 @@ const askDefinition: AgentDefinition = {
   proposalSchema: 'test-restart/1',
   ambiguityPolicy: 'ask',
   projection: null,
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 const steerDefinition: AgentDefinition = {
@@ -207,7 +207,7 @@ const steerDefinition: AgentDefinition = {
   proposalSchema: 'test-restart-steer/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 const budgetChildDefinition: ChildAgentDefinition = {
@@ -220,7 +220,7 @@ const budgetChildDefinition: ChildAgentDefinition = {
   proposalSchema: 'test-restart-child/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: { maxWallTimeMs: 60_000 }
+  limits: {}
 }
 
 const budgetPipelineDefinition: PipelineAgentDefinition = {
@@ -230,7 +230,6 @@ const budgetPipelineDefinition: PipelineAgentDefinition = {
   outputSchema: z.object({ ok: z.boolean() }).strict(),
   proposalSchema: 'test-restart-budget/1',
   limits: {
-    maxWallTimeMs: 60_000,
     tokenBudget: 5
   },
   allowedChildren: [
@@ -431,7 +430,7 @@ function workflowDefinition(id: string, toolId: string): AgentDefinition {
     proposalSchema: 'test-restart/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxWallTimeMs: 60_000 },
+    limits: {},
     toolWorkflow: [{ toolId, input: {} }]
   }
 }

@@ -66,7 +66,6 @@ export const petDirectChatDefinition: AgentDefinition = {
     project: ({ snapshot }) => petDirectChatProjection(snapshot)
   },
   limits: {
-    maxWallTimeMs: 120_000,
     // 持久会话跨轮累积历史，保留显式上限兜底。
     contextBudgetTokens: 32_000
   }
@@ -133,9 +132,7 @@ export const petMemoryExtractDefinition: AgentDefinition = {
       ]
     }
   },
-  limits: {
-    maxWallTimeMs: 120_000
-  }
+  limits: {}
 }
 
 export const petAgentDefinitions: readonly AgentDefinition[] = [

@@ -58,9 +58,6 @@ export interface PreparationPlannerDeps {
 
 const DEFAULT_IDENTITY_ANCHORS = ['保持来源立绘的脸型、五官、发型、发色与服装配色一致']
 
-/** 定义墙钟之外再留一段收尾余量，避免恰好在限制边缘完成的运行永远不被采用。 */
-const FINALIZE_GRACE_MS = 30_000
-
 const BODY_RANGE_TEXT: Record<TargetRequirements['bodyRange'], string> = {
   full_body: '完整全身',
   half_body: '上半身到大腿的中性半身构图',
@@ -477,8 +474,6 @@ export class PreparationPlannerService {
     if (this.deps.editRuns.findByAgentRunId(runId) !== null) return
     const waited = await watchAgentRunUntilTerminal({
       runId,
-      maxWallTimeMs: live2dPreparationPlanDefinition.limits.maxWallTimeMs,
-      graceMs: FINALIZE_GRACE_MS,
       getRun: (id) => this.deps.agent.getRun(id)
     })
     if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return

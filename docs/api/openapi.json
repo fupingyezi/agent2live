@@ -34192,9 +34192,6 @@
           "limits": {
             "type": "object",
             "properties": {
-              "maxWallTimeMs": {
-                "type": "number"
-              },
               "tokenBudget": {
                 "type": "number"
               },
@@ -34205,11 +34202,8 @@
                 "type": "number"
               }
             },
-            "required": [
-              "maxWallTimeMs"
-            ],
             "additionalProperties": false,
-            "description": "步骤、时间、工具和上下文限制"
+            "description": "token 与上下文限制"
           },
           "internal": {
             "type": "boolean",
@@ -34246,7 +34240,6 @@
             "version": "1.0.0"
           },
           "limits": {
-            "maxWallTimeMs": 120000,
             "contextBudgetTokens": 32000
           },
           "internal": false

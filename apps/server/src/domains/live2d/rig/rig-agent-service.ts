@@ -22,9 +22,6 @@ import type { Live2DProjectService } from '../projects'
 import type { RigAgentAdapter } from './rig-agent-adapter'
 import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
-/** 收尾在定义墙钟之外只留短暂余量，避免卡在边界的运行永远停在运行中。 */
-const FINALIZE_GRACE_MS = 30_000
-
 const RECONCILE_LIMIT = 100
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -217,8 +214,6 @@ export class RigAgentService {
   private async finalizeRun(runId: string): Promise<void> {
     const waited = await watchAgentRunUntilTerminal({
       runId,
-      maxWallTimeMs: live2dRigOptimizeDefinition.limits.maxWallTimeMs,
-      graceMs: FINALIZE_GRACE_MS,
       getRun: (id) => this.deps.agent.getRun(id)
     })
     if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return

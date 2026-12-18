@@ -25,8 +25,6 @@ import { live2dBoardPromptHash } from './board-prompt'
 import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 import { generateValidatedImages } from '../../../application/agent/image-provider'
 
-const FINALIZE_GRACE_MS = 30_000
-
 export function boardGenerationSourceRef(runId: string): string {
   return `live2d-board:${runId}`
 }
@@ -190,8 +188,6 @@ export class BoardGenerationService {
   ): Promise<void> {
     const waited = await watchAgentRunUntilTerminal({
       runId,
-      maxWallTimeMs: 900_000,
-      graceMs: FINALIZE_GRACE_MS,
       getRun: (id) => this.deps.agent.getRun(id)
     })
     if (waited.kind !== 'terminal') return

@@ -19,8 +19,6 @@ import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
-const FINALIZE_GRACE_MS = 30_000
-
 function stringOf(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
@@ -299,8 +297,6 @@ export class BoardPromptService {
   ): Promise<void> {
     const waited = await watchAgentRunUntilTerminal({
       runId,
-      maxWallTimeMs: 300_000,
-      graceMs: FINALIZE_GRACE_MS,
       getRun: (id) => this.deps.agent.getRun(id)
     })
     if (waited.kind !== 'terminal') return

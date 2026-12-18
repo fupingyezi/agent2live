@@ -107,7 +107,7 @@ describe('live2d rig pipeline definition', () => {
     expect(live2dRigOptimizeDefinition).toMatchObject({
       kind: 'pipeline',
       outputSchema: live2dRigAgentProposalSchema,
-      limits: { maxWallTimeMs: 900_000, tokenBudget: 500_000 },
+      limits: { tokenBudget: 500_000 },
       allowedChildren: [
         { definitionId: 'live2d.rig.analyze', definitionVersion: '2.0.0' },
         { definitionId: 'live2d.rig.edit', definitionVersion: '2.0.0' },

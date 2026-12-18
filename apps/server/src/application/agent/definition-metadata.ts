@@ -10,7 +10,6 @@ export function createAgentDefinitionDebugMetadata(
   return definitions
     .map((definition) => {
       const limits = {
-        maxWallTimeMs: definition.limits.maxWallTimeMs,
         ...(definition.limits.tokenBudget === undefined
           ? {}
           : { tokenBudget: definition.limits.tokenBudget }),

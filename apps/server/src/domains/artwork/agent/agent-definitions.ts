@@ -231,9 +231,7 @@ const reverseDefinition: SingleAgentDefinition = {
   proposalSchema: 'prompt-reverse-proposal/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: createPromptReverseProjection(ARTWORK_PROMPT_REVERSE_ID, ARTWORK_AGENT_DEFINITION_VERSION),
-  limits: {
-    maxWallTimeMs: 240_000
-  }
+  limits: {}
 }
 
 const suggestionDefinition: SingleAgentDefinition = {
@@ -261,9 +259,7 @@ const suggestionDefinition: SingleAgentDefinition = {
       ]
     }
   },
-  limits: {
-    maxWallTimeMs: 120_000
-  }
+  limits: {}
 }
 
 const syncDefinition: SingleAgentDefinition = {
@@ -300,9 +296,7 @@ const syncDefinition: SingleAgentDefinition = {
       ]
     }
   },
-  limits: {
-    maxWallTimeMs: 150_000
-  }
+  limits: {}
 }
 
 const imageGenerationDefinition: WorkflowAgentDefinition = {
@@ -315,9 +309,7 @@ const imageGenerationDefinition: WorkflowAgentDefinition = {
   proposalSchema: 'artwork-generation-result/1',
   ambiguityPolicy: 'fail_with_questions',
   projection: null,
-  limits: {
-    maxWallTimeMs: 150_000
-  },
+  limits: {},
   toolWorkflow: [
     {
       toolId: ARTWORK_IMAGE_GENERATE_ID,

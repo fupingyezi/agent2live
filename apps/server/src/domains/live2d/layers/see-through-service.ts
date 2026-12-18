@@ -35,11 +35,6 @@ import type { PsdAssetService } from './psd-assets'
 import type { SeeThroughProviderFactory, SeeThroughRemoteProviderMode } from './see-through-provider'
 import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
-export interface SeeThroughFinalizeTiming {
-  now(): number
-  delay(ms: number): Promise<void>
-}
-
 export interface SeeThroughServiceDeps {
   db: Database.Database
   documents: Live2DDocumentService
@@ -51,8 +46,6 @@ export interface SeeThroughServiceDeps {
   providers: SeeThroughProviderFactory
   /** 实际配置的远程模式；未列出的模式在创建运行前就被拒绝。 */
   modes: readonly SeeThroughRemoteProviderMode[]
-  /** 收尾轮询的时钟与等待；测试可注入假时钟验证截止时间。 */
-  timing?: SeeThroughFinalizeTiming
 }
 
 interface DecomposeRunContext {
@@ -66,9 +59,6 @@ interface DecomposeRunContext {
   consentHash: string | null
 }
 
-/** 远程提供方的墙钟结束后仍需给解析与收尾留余量，避免恰好卡在边界时永远停在运行中。 */
-const FINALIZE_GRACE_MS = 30_000
-
 const RECENT_RUN_LIMIT = 20
 
 /** 导入直接写文档，只有分解运行会留下待审查候选。 */
@@ -80,16 +70,6 @@ const LAYER_CANDIDATE_DEFINITION_IDS = [LIVE2D_LAYERS_DECOMPOSE_ID]
 const LAYER_RUN_DEFINITION_IDS = [LIVE2D_LAYERS_IMPORT_PSD_ID, LIVE2D_LAYERS_DECOMPOSE_ID]
 
 const CONSENT_HASH_PATTERN = /^[a-f0-9]{64}$/
-
-function defaultTiming(): SeeThroughFinalizeTiming {
-  return {
-    now: () => Date.now(),
-    delay: (ms) =>
-      new Promise((resolve) => {
-        setTimeout(resolve, ms)
-      })
-  }
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -290,13 +270,8 @@ export class SeeThroughService {
   }
 
   private async finalizeRun(runId: string, ids: RequestIds): Promise<void> {
-    const timing = this.deps.timing ?? defaultTiming()
     const waited = await watchAgentRunUntilTerminal({
       runId,
-      maxWallTimeMs: live2dLayerDecomposeDefinition.limits.maxWallTimeMs,
-      graceMs: FINALIZE_GRACE_MS,
-      now: timing.now,
-      delay: timing.delay,
       getRun: (id) => this.deps.agent.getRun(id)
     })
     if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return

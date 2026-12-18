@@ -21,7 +21,7 @@ function definition(
     proposalSchema: `${id}/1`,
     ambiguityPolicy: 'fail_with_questions',
     projection: { id: `${id}.context`, version: '1.0.0', project: () => [] },
-    limits: { maxWallTimeMs: 10_000 },
+    limits: {},
     ...patch
   } as unknown as AgentDefinition
 }
@@ -38,7 +38,7 @@ function pipeline(
     kind: 'pipeline',
     outputSchema: z.object({ ok: z.boolean() }).strict(),
     proposalSchema: `${id}/1`,
-    limits: { maxWallTimeMs: 10_000, tokenBudget: 10_000 },
+    limits: { tokenBudget: 10_000 },
     allowedChildren: childRefs.map((ref) =>
       typeof ref === 'string' ? { definitionId: ref, definitionVersion: '1.0.0' } : ref
     ),
@@ -107,7 +107,7 @@ describe('validateAgentCatalog', () => {
 
   it('surfaces structural errors from the per-definition validator', () => {
     const issues = validateAgentCatalog({
-      definitions: [definition('agent.one', [], { limits: { maxWallTimeMs: 0 } })],
+      definitions: [definition('agent.one', [], { limits: { tokenBudget: 0 } })],
       toolIds: []
     })
     expect(issues.map((entry) => entry.code)).toContain('DEFINITION_INVALID')

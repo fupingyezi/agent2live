@@ -10,16 +10,11 @@ describe('watchAgentRunUntilTerminal', () => {
   it('keeps waiting through user and approval suspension states', async () => {
     const statuses = ['running', 'waiting_approval', 'waiting_user', 'completed'] as const
     let index = 0
-    let now = 0
     const pending: string[] = []
 
     const result = await watchAgentRunUntilTerminal({
       runId: 'arun_watch',
-      maxWallTimeMs: 1_000,
-      now: () => now,
-      delay: async () => {
-        now += 10
-      },
+      delay: async () => undefined,
       getRun: async () => run(statuses[index++] ?? 'completed'),
       onPending: (current) => {
         pending.push(current.status)
@@ -30,25 +25,24 @@ describe('watchAgentRunUntilTerminal', () => {
     expect(pending).toEqual(['running', 'waiting_approval', 'waiting_user'])
   })
 
-  it('returns a deadline result without rewriting the run', async () => {
-    let now = 0
+  it('keeps polling a long-running task without a deadline', async () => {
+    let polls = 0
     const result = await watchAgentRunUntilTerminal({
       runId: 'arun_watch',
-      maxWallTimeMs: 50,
-      now: () => now,
-      delay: async () => {
-        now += 100
-      },
-      getRun: async () => run('waiting_approval')
+      delay: async () => undefined,
+      getRun: async () => {
+        polls += 1
+        return polls >= 5 ? run('completed') : run('running')
+      }
     })
 
-    expect(result).toEqual({ kind: 'deadline' })
+    expect(result).toEqual({ kind: 'terminal', run: run('completed') })
+    expect(polls).toBe(5)
   })
 
   it('returns missing when the run disappears', async () => {
     const result = await watchAgentRunUntilTerminal({
       runId: 'arun_watch',
-      maxWallTimeMs: 1_000,
       getRun: async () => null
     })
 

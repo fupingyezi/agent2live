@@ -23,9 +23,7 @@ import {
   LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
-  LIVE2D_PREPARATION_DEFINITION_VERSION,
-  live2dPreparationAuditModelDefinition,
-  live2dPreparationAuditScriptDefinition
+  LIVE2D_PREPARATION_DEFINITION_VERSION
 } from './agent-definitions'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { scriptAuditResultSchema } from './agent-tools'
@@ -119,17 +117,9 @@ const AUDIT_COLUMNS = `id, live2d_project_version_id, agent_run_id, subject_asse
 
 const DECISION_COLUMNS = `id, audit_id, decision, check_id, reason, created_at`
 
-/** 定义墙钟之外再留一段收尾余量，避免恰好卡在限制边缘的运行永远停在 running。 */
-const FINALIZE_GRACE_MS = 30_000
-
 const ACTIVE_STATUSES: ReadonlySet<Live2DAuditStatus> = new Set(['queued', 'running'])
 
 const OPEN_CHECK_STATUSES: ReadonlySet<string> = new Set(['warning', 'blocker', 'needs_user'])
-
-const WALL_LIMITS: ReadonlyMap<string, number> = new Map([
-  [live2dPreparationAuditScriptDefinition.id, live2dPreparationAuditScriptDefinition.limits.maxWallTimeMs],
-  [live2dPreparationAuditModelDefinition.id, live2dPreparationAuditModelDefinition.limits.maxWallTimeMs]
-])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -586,17 +576,9 @@ export class Live2DPreparationService {
     const row = this.findAuditRow(auditId)
     if (row === null || !ACTIVE_STATUSES.has(row.status)) return
     const ids = this.internalIds()
-    const initial = await this.deps.agent.getRun(row.agent_run_id)
-    const maxWallTimeMs =
-      initial === null
-        ? live2dPreparationAuditScriptDefinition.limits.maxWallTimeMs
-        : (WALL_LIMITS.get(initial.definitionId) ??
-          live2dPreparationAuditScriptDefinition.limits.maxWallTimeMs)
     let markedRunning = false
     const waited = await watchAgentRunUntilTerminal({
       runId: row.agent_run_id,
-      maxWallTimeMs,
-      graceMs: FINALIZE_GRACE_MS,
       getRun: (id) => this.deps.agent.getRun(id),
       onPending: () => {
         if (!markedRunning && row.status === 'queued') {
@@ -607,10 +589,6 @@ export class Live2DPreparationService {
     })
     if (waited.kind === 'missing') {
       this.failAudit(row, ids, 'AGENT_RUN_NOT_FOUND')
-      return
-    }
-    if (waited.kind === 'deadline') {
-      this.failAudit(row, ids, 'AUDIT_DEADLINE_EXCEEDED')
       return
     }
     await this.settle(row, waited.run, ids)

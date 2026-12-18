@@ -123,7 +123,7 @@ function setup(options: { permission?: 'allow' | 'ask' | 'deny' } = {}): E2ERunt
     proposalSchema: 'test-policy-e2e/1',
     ambiguityPolicy: 'fail_with_questions',
     projection: null,
-    limits: { maxWallTimeMs: 30_000, approvalTimeoutMs: 60_000 },
+    limits: { approvalTimeoutMs: 60_000 },
     toolWorkflow: [{ toolId, input }]
   })
   const store = createAgentStore({ db, clock: systemClock })
