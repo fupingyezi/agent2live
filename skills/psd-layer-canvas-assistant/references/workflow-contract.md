@@ -10,9 +10,10 @@ preview_ready -> accepted | rejected
        |-> stale
 ```
 
-只有 `preview_ready` 且文档 schema 与验证结论重新核对通过的候选可以进入 `accepted`。
-`stale` 表示冻结基底已被修改，候选保留供回看但不能写入。失败、取消与过期候选都不能改变
-当前项目版本。
+候选只要处于 `preview_ready`、schema 可读取、归属当前图层文档且基底 row version / content hash
+一致，就允许由用户接受；`validation.passed`、缺失必需角色、目标范围警告等质量结论不再阻断
+候选接受。`stale` 表示冻结基底已被修改，候选保留供回看但不能写入。失败、取消与过期候选都不能
+改变当前项目版本。
 
 ## 文档模型
 
@@ -39,43 +40,49 @@ preview_ready -> accepted | rejected
 
 如果运行期间基线 Live2DLayerDocument 发生变化，把结果标记为 stale，不得应用。
 
-## 算子与成片生命周期
+## 工具循环与候选生命周期
+
+图层优化是一个单 Agent 工具循环：模型读取文档/原画与选区，选择宿主算子，组合声明式操作，
+调用预览与校验工具检查真实结果后自行修正，最后输出提案。工具错误、预览图片和校验 issues 都
+留在同一运行上下文中，不靠固定阶段或子 run 传输。
 
 像素拆分只通过宿主固定算子完成，算子产物以内容寻址资产登记。
 
 - `layer.reference` 裁剪分层用原画作为查看证据（来源 `live2d-layer-reference:<documentId>`），
   不修改图层，也不能进入声明式操作。
 - `layer.intersect_mask` 把用户选区映射到目标图层本地坐标并登记交集 mask；选区是引导参考，
-  只有走 `layer.split_by_color` 逃生舱时才作为切割范围。
+  只有走 `layer.split_by_color` 时才作为切割范围。
 - `layer.split_by_occlusion` 沿参照层不透明轮廓拆出前片（a）与后片（b），输出两个同画布片段
   及各自 mask、预览资产；`generatedAssetId` 用于补全被遮挡侧缺失像素。
-- `layer.split_by_color` 是颜色/亮度逃生舱，输出两个同画布片段及各自 mask、预览资产；来源
-  绑定本次运行。
+- `layer.split_by_color` 是颜色/亮度路径，输出两个同画布片段及各自 mask、预览资产；来源绑定
+  本次运行。
 - `layer.split_by_path` 只读取本次运行冻结的用户切分线（参数只有 `documentId` 与目标
   `layerId`），沿切分线把目标层拆出前片（a）与后片（b）；片段 provenance 的 `modelRef` 带
   `live2d-layer-cut-path@<w>x<h>:<a|b>:<cutPathHash>`，宿主按此核对最终操作确实消费路径产物。
-- 操作作者只组合声明式 LayerOperation，不拥有资产写入或脚本执行通道。
-- 预览工具返回前后合成图与变更图层的独立预览；完整拆分的前后合成可能一致，独立预览
-  用于核对片段覆盖与接缝。验证工具通过候选 `operations` 读取文档、裁剪与定位尚未落库的
-  新增或替换图层。
-- 运行终态（accepted、rejected、failed、stale 或 blocked）后保留候选证据，不保留临时文件。
+- `layer.preview` 返回前后合成图与变更图层的独立预览；完整拆分的前后合成可能一致，独立预览
+  用于核对片段覆盖与接缝。需要查看候选操作时把 `operations` 传给 `document.read`、
+  `layer.preview`、`layer.crop` 或 `layer.locate`。
+- `layer.validate` 对声明式操作做确定性检查，返回 `live2d-layer-validation/1` 的结构化
+  `issues`：`block` 表示操作无法安全应用（锁定层、资产 provenance/尺寸、切分线约束、未知图层/
+  非法索引等），`warning` 表示目标范围外改动或文档质量提示。该工具不写文档、不落候选。
 
-## 重试规则
+运行收尾时，adapter 只校验候选能否安全应用（proposal schema、基底 hash、证据资产、操作批次与
+锁定层/切分线约束）并渲染预览，然后记录编辑运行；内部质量提示不再作为跳过候选的理由。收尾跳过
+原因写入审计 `live2d_layer_agent.finalize_skipped`。
 
-- 宿主确定性校验失败时停止并返回 `operations: []`，不进入验证子 run。
-- 分析结论未给出遮挡关系、结论为 `missingPixels=absent` 或置信度不足时，不调用
-  `layer.split_by_occlusion`；允许改用一次 `layer.intersect_mask` + `layer.split_by_color`，
-  或在无可拆依据时返回 `operations: []` 与阻塞摘要。
-- 路径模式：只允许 `layer.split_by_path` 拆分目标层，不得改走颜色/遮挡算子；切分线缺失、目标
-  不匹配或几何非法时返回 `operations: []` 并说明错误码。
-- 算子失败（`CUT_PATH_REQUIRED` / `CUT_PATH_TARGET_MISMATCH` / `CUT_PATH_INVALID` /
+## 错误与停止
+
+- 算子失败（如 `CUT_PATH_REQUIRED` / `CUT_PATH_TARGET_MISMATCH` / `CUT_PATH_INVALID` /
   `NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` /
-  `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE`）时停止并报告原因，同一次运行
-  最多一次依据证据的修订，不用其它信号硬拆。
-- 需要生成新像素时调用图像生成工具；生成资产必须标记 `live2d-layer-asset:<runId>` 来源，
-  用户拒绝批准或生成失败时停止并返回 `operations: []`。
-- 选区或版本冲突时立即停止，并刷新画布上下文。
-- 需要 PSD2Live 拓扑修改时停在图层画布边界。
+  `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE`）是工具错误反馈；模型可检查原因、
+  调整参数或改用可行的安全方案，不要求机械停止或返回空操作。
+- `layer.validate` 返回 block issue 时，应先修正操作再输出提案；warning 需要判断是否处理，刻意
+  保留时在摘要中说明。工具校验与收尾校验使用同一套安全规则。
+- 需要生成新像素时调用 `asset.generate`；生成资产必须标记 `live2d-layer-asset:<runId>` 来源，
+  用户拒绝批准或生成失败时作为工具结果反馈，模型选择安全替代方案或说明无法完成。
+- 模型最终可以输出 `operations: []` 与基于事实的摘要来表示确实没有安全可应用的改动；这是正常
+  完成结果，不创建候选。
+- 运行 failed / cancelled 不会改写当前文档；取消、预算耗尽沿用共享 Harness 的终态与审计语义。
 
 ## 资产与选区校验
 
@@ -93,15 +100,14 @@ preview_ready -> accepted | rejected
 
 ## 用户确认
 
-提案必须展示：
+提案展示：
 
 1. 理解到的用户意图。
-2. 将变化的图层。
-3. 修改前后的预览。
-4. 变化像素数（按包围盒估算）和区域。
-5. 校验结果。
-6. 不确定项或新生成内容。
+2. 将变化的图层与改动摘要。
+3. 修改前后的预览与图层对比。
+4. 变化像素数（按包围盒估算）和区域（如有）。
+5. 不确定项或新生成内容（如有）。
 
 接受后候选作为一条操作写入当前 Live2DLayerDocument 的 undo/redo 历史；拒绝时精确保留基线
-文档，不创建也不删除任何图层版本。采用前如果候选失去必需角色或验证未通过，服务端会再次
-拒绝写入。
+文档，不创建也不删除任何图层版本。采用前仍校验候选状态可解析、基底 hash/row version 一致与
+运行就绪；内部校验列表不展示在候选卡上。

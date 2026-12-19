@@ -32,7 +32,7 @@ export { LayerAgentService } from './layers/layer-agent-service'
 export { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from './layers/layer-document'
 export { Live2DLayerImportService } from './layers/layer-imports'
 export { LayerPreviewService } from './layers/preview-service'
-export { createLayerPipelineHost, createLayerProposalValidator } from './layers/layer-proposal-validation'
+export { createLayerProposalValidator } from './layers/layer-proposal-validation'
 export { PsdAssetService, type PsdParse } from './layers/psd-assets'
 export {
   createSeeThroughProvider,
@@ -81,11 +81,11 @@ export { live2dAgentDefinitions } from './agent-definitions'
 export { createLive2DHostDomain, LIVE2D_DOCUMENT_AGENT_SCOPE } from './agent-domain'
 export type { AgentDomainRegistration } from './agent-domain'
 export {
-  LAYER_SCRIPT_TOOL_IDS,
+  LAYER_OPTIMIZE_TOOL_IDS,
   LIVE2D_LAYER_AGENT_SKILL_ID,
   LIVE2D_LAYER_AGENT_SKILL_VERSION,
   live2dLayerAgentDefinitions,
-  live2dLayerScriptDefinition
+  live2dLayerOptimizeDefinition
 } from './layers/agent-definitions'
 export { live2dPreparationAgentDefinitions } from './preparation/agent-definitions'
 export { live2dRigAgentDefinitions } from './rig/agent-definitions'

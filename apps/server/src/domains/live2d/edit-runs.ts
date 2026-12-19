@@ -362,13 +362,13 @@ export class Live2DEditRunService {
       })
     }
     const candidateState = parseDocumentState(run.candidate_state_json)
-    // 采用是候选进入文档的最后一道门：图层文档必须仍满足 schema 与验证结论才允许写入。
+    // 采用是候选进入文档的最后一道门：图层文档结构必须可解析；内部质量提示不阻止用户接受。
     if (document.kind === 'layers') {
       const parsed = live2dLayerDocumentStateSchema.safeParse(candidateState)
-      if (!parsed.success || !parsed.data.validation.passed) {
+      if (!parsed.success) {
         throw new AppError('LIVE2D_EDIT_RUN_NOT_READY', {
           runId: run.id,
-          reason: 'layers candidate failed revalidation'
+          reason: 'layers candidate state is invalid'
         })
       }
     }

@@ -5,6 +5,7 @@ import { hashLive2DDocumentState } from '../../../src/domains/live2d/state'
 import type { RequestIds } from '../../../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from '../../helpers/app'
 import { png } from '../../helpers/files'
+import { validLayerDocumentState } from '../../helpers/layer-document-state'
 import { seedLive2DM0, type Live2DM0Seed } from '../../helpers/seed-live2d-m0'
 
 const IDS: RequestIds = { requestId: 'live2d-edit-runs-test', traceId: 'live2d-edit-runs-test' }
@@ -246,38 +247,23 @@ function operationCount(ctx: TestApp, documentId: string): number {
 }
 
 describe('live2d edit run service', () => {
-  it('revalidates layer document schema and validation before accepting a candidate', async () => {
+  it('accepts schema-valid layer candidates even when internal validation warnings remain', async () => {
     const { ctx, seed } = await fixture()
     try {
-      const requiredItems = ['body', 'face', 'eyes', 'mouth'].map((role) => ({
-        id: `l_${role}`,
-        name: role,
-        role,
-        bbox: [0, 0, 32, 32],
-        visible: true,
-        opacity: 1,
-        blendMode: 'normal',
-        previewAssetId: `preview_${role}`,
-        locked: false
-      }))
-      const failedValidation = {
-        schema: 'live2d-layer-document/1',
-        sourceKind: 'psd_import',
-        width: 32,
-        height: 32,
-        bindingReadyPsdAssetId: 'psd_asset',
-        items: requiredItems,
+      const failedValidation = validLayerDocumentState({
         validation: { passed: false, blockers: ['broken'], warnings: [] }
-      }
+      })
       const { run, document } = await recordFor(ctx, seed, {
         documentId: seed.documentIds.layers,
         candidateState: failedValidation
       })
-      const error = thrownError(() =>
-        ctx.services.live2dEditRuns.accept(seed.documentIds.layers, run.id, document.rowVersion, IDS)
+      const accepted = ctx.services.live2dEditRuns.accept(
+        seed.documentIds.layers,
+        run.id,
+        document.rowVersion,
+        IDS
       )
-      expect(error.code).toBe('LIVE2D_EDIT_RUN_NOT_READY')
-
+      expect(accepted.state).toEqual(failedValidation)
       const malformed = await recordFor(ctx, seed, {
         documentId: seed.documentIds.layers,
         candidateState: { schema: 'live2d-layer-document/1', items: [] }

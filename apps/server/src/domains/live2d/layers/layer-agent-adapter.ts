@@ -18,21 +18,14 @@ import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'
 import {
-  applyLayerOperationBatch,
   createLayerOperationAssetLookup,
-  validateLayerEvidenceAssets,
-  operationsInTargetScope,
   type LayerOperationAssetLookup,
   type LayerOperationRunScope
 } from './operation-validator'
 import { locateLayerOnArtwork } from './locate'
+import { evaluateLayerProposal } from './layer-proposal-validation'
 import type { LayerPreviewService } from './preview-service'
-import {
-  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-  LIVE2D_LAYERS_OPTIMIZE_ID,
-  LIVE2D_LAYERS_VERIFY_ID,
-  live2dLayerVerificationOutputSchema
-} from './agent-definitions'
+import { LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, LIVE2D_LAYERS_OPTIMIZE_ID } from './agent-definitions'
 
 export interface LayerAgentAdapterDeps {
   db: Database.Database
@@ -107,7 +100,6 @@ export class LayerAgentAdapter {
       return this.skip(run, 'intent_mismatch')
     }
     if (proposal.operations.length === 0) return this.skip(run, 'empty_operations')
-    if (!this.verifyChildrenPassed(run.id)) return this.skip(run, 'verify_not_passed')
     let document
     try {
       document = this.deps.documents.get(expected.documentId)
@@ -123,36 +115,23 @@ export class LayerAgentAdapter {
     }
     const baseState = live2dLayerDocumentStateSchema.safeParse(document.state)
     if (!baseState.success) return this.skip(run, 'invalid_base_state')
-    const runScope: LayerOperationRunScope = {
-      id: run.id,
-      assetRunIds: this.childRunIds(run.id)
-    }
-    let candidateState
-    try {
-      validateLayerEvidenceAssets(proposal.evidence.previewAssetIds, this.lookupAsset, {
+    const runScope: LayerOperationRunScope = { id: run.id, assetRunIds: [] }
+    const evaluation = evaluateLayerProposal({
+      operations: proposal.operations,
+      previewAssetIds: proposal.evidence.previewAssetIds,
+      facts: {
         documentId: document.id,
-        run: runScope
-      })
-      // 既有图层只能改运行冻结的目标层；新增图层进入目标判定之外，但其资产仍受严格校验。
-      if (!this.operationsInTargetScope(proposal.operations, expected.targetLayerIds)) {
-        return this.skip(run, 'target_out_of_scope')
-      }
-      candidateState = applyLayerOperationBatch({
-        storedState: document.state,
-        operations: proposal.operations,
-        actor: 'ai',
-        run: runScope,
-        lookupAsset: this.lookupAsset,
-        cutPath: expected.cutPath
-      })
-    } catch (error) {
-      if (error instanceof AppError && error.code === 'REQUEST_INVALID') {
-        return this.skip(run, `invalid_operations:${error.details['reason'] ?? 'rejected'}`)
-      }
-      throw error
-    }
-    // 结果失去必需角色或带有其它阻塞项时不记录候选，避免用户面对不可采用的提案。
-    if (!candidateState.validation.passed) return this.skip(run, 'validation_failed')
+        targetLayerIds: expected.targetLayerIds,
+        cutPath: expected.cutPath,
+        state: baseState.data
+      },
+      runScope,
+      lookupAsset: this.lookupAsset
+    })
+    const blocker = evaluation.issues.find((issue) => issue.severity === 'block')
+    if (blocker !== undefined) return this.skip(run, `invalid_operations:${blocker.message}`)
+    const candidateState = evaluation.candidateState
+    if (candidateState === null) return this.skip(run, 'invalid_candidate_state')
     let preview
     try {
       preview = await this.deps.previews.render({
@@ -331,47 +310,5 @@ export class LayerAgentAdapter {
       proposalHash: output.proposalHash,
       degradedBy: [...new Set([...envelopeDegradedBy, ...(payloadDegradedBy ?? [])])]
     }
-  }
-
-  /** 既有图层只能改冻结目标层；本次运行 add_layer 引入的新层 id 也允许后续重排或改像素。 */
-  private operationsInTargetScope(
-    operations: readonly Live2DLayerAgentProposal['operations'][number][],
-    targetLayerIds: readonly string[]
-  ): boolean {
-    return operationsInTargetScope(operations, targetLayerIds)
-  }
-
-  /** 视觉/确定性验证是候选门禁：缺少或任一 verifier 失败时不能记录候选。 */
-  private verifyChildrenPassed(runId: string): boolean {
-    const rows = this.deps.db
-      .prepare(
-        `select status, output_json from agent_runs
-         where parent_run_id = ? and definition_id = ? and definition_version = ?`
-      )
-      .all(runId, LIVE2D_LAYERS_VERIFY_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION) as Array<{
-      status: string
-      output_json: string | null
-    }>
-    if (rows.length !== 2) return false
-    for (const row of rows) {
-      if (row.status !== 'completed' || row.output_json === null) return false
-      try {
-        const output = JSON.parse(row.output_json) as { kind?: unknown; payload?: unknown }
-        if (output.kind !== 'child_result') return false
-        const parsed = live2dLayerVerificationOutputSchema.safeParse(output.payload)
-        if (!parsed.success || parsed.data.passed !== true) return false
-      } catch {
-        return false
-      }
-    }
-    return true
-  }
-
-  /** 子定义不能继续编排，因此生成资产只可能来自直接子运行；查一次库即可覆盖本轮来源。 */
-  private childRunIds(runId: string): string[] {
-    const rows = this.deps.db
-      .prepare('select id from agent_runs where parent_run_id = ?')
-      .all(runId) as Array<{ id: string }>
-    return rows.map((row) => row.id)
   }
 }

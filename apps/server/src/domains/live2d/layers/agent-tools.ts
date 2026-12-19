@@ -2,6 +2,7 @@
 import sharp from 'sharp'
 import { z } from 'zod'
 import {
+  LAYER_VALIDATE_TOOL_ID,
   layerIntersectMaskInputSchema,
   layerMaskIntersectionSchema,
   layerOperationsSchema,
@@ -13,6 +14,8 @@ import {
   layerSplitByOcclusionResultSchema,
   layerSplitByPathInputSchema,
   layerSplitResultSchema,
+  layerValidateInputSchema,
+  layerValidateResultSchema,
   live2dLayerCutPathSchema,
   live2dLayerDocumentStateSchema,
   validateLayerOperations,
@@ -41,6 +44,7 @@ import { requireImageSelection } from '../image-selection'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { candidateLayerState } from './candidate-state'
 import { locateLayerOnArtwork, layerLocateInputSchema, layerLocateResultSchema } from './locate'
+import type { LayerProposalValidator } from './layer-proposal-validation'
 import type { LayerPreviewService } from './preview-service'
 import { generateValidatedImages } from '../../../application/agent/image-provider'
 import { sourceArtAssetIdOf } from '../preparation/layer-art'
@@ -431,6 +435,7 @@ export interface LayerAgentToolDeps {
   assets: Pick<AssetService, 'getAsset' | 'openContent' | 'ingestGenerated'>
   previews: Pick<LayerPreviewService, 'render'>
   generateAsset: LayerAssetGenerateCallback
+  validateProposal: LayerProposalValidator
 }
 
 export interface LayerAssetGenerateCallbackDeps {
@@ -981,6 +986,39 @@ function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly Too
   return [intersectMask, splitByColor, splitByPath, createSplitByOcclusionTool(input)]
 }
 
+function createLayerValidateTool(input: LayerAgentToolDeps): ToolHandle {
+  return defineTool(
+    {
+      id: LAYER_VALIDATE_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description:
+        '校验声明式图层操作是否可安全应用：返回 block（锁定层、资产、切分线、未知图层等阻断项）与 warning（目标范围外、文档质量提示）；不写文档、不落候选。',
+      inputSchema: layerValidateInputSchema,
+      outputSchema: layerValidateResultSchema,
+      sideEffect: 'read',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_VALIDATE_TOOL_ID),
+      timeoutMs: readTimeoutMs,
+      maxOutputBytes: READ_MAX_OUTPUT_BYTES,
+      concurrency: 'safe'
+    },
+    async (value, context) => {
+      const result = await input.validateProposal({
+        runId: context.runId,
+        snapshot: context.snapshot,
+        operations: value.operations,
+        ...(value.previewAssetIds === undefined ? {} : { previewAssetIds: value.previewAssetIds })
+      })
+      return {
+        schemaVersion: 'live2d-layer-validation/1' as const,
+        documentId: value.documentId,
+        ok: result.ok,
+        issues: result.issues
+      }
+    }
+  )
+}
+
 /**
  * 图层助手的宿主工具：读取与选区检查只读，预览只登记内容寻址的对比图，
  * 新像素生成属于外部副作用因此每次都需要审批。任何工具都不写图层文档；
@@ -1154,7 +1192,8 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     generateAsset,
     createCropLayerTool(input),
     createReferenceLayerTool(input),
-    ...createLayerOperatorToolHandles(input)
+    ...createLayerOperatorToolHandles(input),
+    createLayerValidateTool(input)
   ]
 }
 

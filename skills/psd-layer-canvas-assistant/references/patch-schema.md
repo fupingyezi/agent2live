@@ -1,25 +1,36 @@
 # 图层修改 Manifest 与声明式操作
 
-操作作者通过宿主算子产生两个同画布片段，再把片段资产引用为声明式 LayerOperation，交给宿主
-生成候选。不得直接写图层文档；宿主在用户接受候选后才把操作写入 undo/redo 历史。
+图层 Agent 通过宿主工具产生两个同画布片段，再把片段资产引用为声明式 LayerOperation，交给
+宿主在收尾阶段生成候选。不得直接写图层文档；宿主在用户接受候选后才把操作写入 undo/redo
+历史。
 
-## 宿主算子
+## 宿主工具
 
+- `document.read`：输入 `documentId` 与可选的 `operations`；返回图层索引、包围盒、可见性、锁定
+  与缩略图引用，传 `operations` 可查看套用候选操作后的状态。
+- `selection.inspect`：输入 `documentId`、`maskAssetId`、`selectionLayerId`；返回选区尺寸、
+  包围盒、`origin`、`canvasBbox`、`pixelCount` 与覆盖率。
+- `layer.locate`：输入 `documentId`、`layerIds`、`selectionMaskAssetId`、`selectionLayerId` 与
+  可选 `operations`；返回原画定位叠加图及内外比例。
 - `layer.reference`：输入 `documentId` 与可选的 `region`（原画画布坐标 `[x0, y0, x1, y1]`，
   缺省整张画布）；返回 `live2d-layer-reference/1`（`assetId`、`width`、`height`、
   `sourceAssetId`、`sourceWidth`、`sourceHeight`、`region`），裁剪图单边不超过 1024，来源
   `live2d-layer-reference:<documentId>`。只作查看证据，不能进入声明式操作。
+- `layer.crop`：输入 `documentId`、`layerId`、`region` 与可选 `operations`；按图层实际尺寸裁剪
+  候选图。
+- `layer.preview`：输入 `documentId` 与 `operations`；返回 `live2d-layer-preview/1`
+  （`beforeAssetId`、`afterAssetId`、变更图层独立预览）。
 - `layer.intersect_mask`：输入 `documentId`、`layerId`、`maskAssetId`、`selectionLayerId`；
   返回 `live2d-mask-intersection/1`（`maskAssetId`、`origin`、`bbox`、`pixelCount`、
   `coverage`、`outsideRatio`）。mask 资产画布是目标图层 bbox 尺寸；选区是引导参考，只有走
-  `layer.split_by_color` 逃生舱时才把它当切割范围。
+  `layer.split_by_color` 时才把它当切割范围。
 - `layer.split_by_occlusion`：输入 `documentId`、`layerId`、`referenceLayerId`、`frontRegion`
   （`overlap` | `outside`）、可选的 `generatedAssetId`、`featherRadius`、`minRegionArea`。
   边界由参照层不透明 alpha 轮廓确定性给出，不接受像素坐标。返回 `live2d-layer-split/1`：
   `fragments[0]`（slot `a`）为前片、`fragments[1]`（slot `b`）为后片；每片段带
   `pixelAssetId/previewAssetId/maskAssetId/bbox/contentBbox/pixelCount`。`generatedAssetId`
   宽高必须等于目标层 bbox，用于填补后片原始像素为空的区域。
-- `layer.split_by_color`：逃生舱。输入 `documentId`、`layerId`、`maskAssetId`（null 表示整层）、
+- `layer.split_by_color`：输入 `documentId`、`layerId`、`maskAssetId`（null 表示整层）、
   `strategy`（`ciede2000` | `luma`）以及可缺省的 `threshold`、`initCluster`、
   `minRegionArea`、`featherRadius`。`luma` 策略拒绝 `initCluster`；`ciede2000` threshold ≤100，
   `luma` threshold ≤255。默认值来自本地实测常量表。
@@ -28,23 +39,22 @@
   `fragments[0]`（slot `a`）为前片、`fragments[1]`（slot `b`）为后片；片段 `modelRef` 带
   `live2d-layer-cut-path@<w>x<h>:<a|b>:<cutPathHash>`。路径模式下最终操作必须是前片替换原目标层、
   后片以 `role: other` 新层加入且原层紧邻位于后片之上，否则宿主校验拒绝。
+- `asset.generate`：为局部修补生成新像素；每次需要用户批准，结果只能作为本次运行生成资产引用。
 - 所有拆分算子返回 `live2d-layer-split/1`：`width`、`height` 与两个 `a/b` 片段；所有片段
   资产画布固定为原图层 bbox 尺寸并透明补边，`maskAssetId` 使用目标图层本地尺寸。
 - 像素/预览来源为 `live2d-layer-asset:<runId>`，mask 来源为 `live2d-layer-mask:<runId>`。
-- 算子失败码：`CUT_PATH_REQUIRED`、`CUT_PATH_TARGET_MISMATCH`、`CUT_PATH_INVALID`、
-  `NO_REFERENCE_CONTOUR`、`BOUNDARY_INVALID`、`MISSING_PIXELS_UNSUPPORTED`、
-  `LAYER_SPLIT_UNSUPPORTED`、`NO_REGION`、`MASK_OUTSIDE`、`ASSET_INVALID`、
-  `LAYER_OPERATION_INVALID`；失败时返回 `operations: []` 并说明原因。
+- `layer.validate`：输入 `documentId`、`operations` 与可选 `previewAssetIds`；返回
+  `live2d-layer-validation/1`（`ok`、`issues`）。`block` issue 阻断应用，`warning` issue 只是
+  提示；工具不写文档、不落候选。
 
-## 脚本返回
+算子失败码（`CUT_PATH_REQUIRED`、`CUT_PATH_TARGET_MISMATCH`、`CUT_PATH_INVALID`、
+`NO_REFERENCE_CONTOUR`、`BOUNDARY_INVALID`、`MISSING_PIXELS_UNSUPPORTED`、
+`LAYER_SPLIT_UNSUPPORTED`、`NO_REGION`、`MASK_OUTSIDE`、`ASSET_INVALID`、
+`LAYER_OPERATION_INVALID`）作为工具错误反馈，模型可据此调整参数、更换可行路径或说明无法完成。
 
-脚本子 run 输出 `live2d-layer-script/3`：`operations`、`previewAssetIds`、可选的
-`boundaryBasis` 与 `summary`。`boundaryBasis` 每项记录 `targetLayerId`、`referenceLayerId`、
-`frontRegion` 与 `basis`（参照轮廓依据）；使用 `layer.split_by_occlusion` 时必须填写，验证
-阶段会与分析结论中的遮挡关系核对，超出选区的变化也要靠它说明依据。路径模式不需要
-`boundaryBasis`，但必须消费 `layer.split_by_path` 的前/后片段并满足前片紧邻位于后片之上。
+## 最终提案
 
-## 修改提案
+Agent 最终输出 `live2d-layer-agent-proposal/2`：
 
 ```json
 {
@@ -83,6 +93,8 @@
 ```
 
 运行上下文已经冻结目标层、选区 mask 与锁定图层；提案不再重复声明 scope 或 constraints。
+`previewAssetIds` 应来自本次 `layer.preview` 结果；最终输出前调用 `layer.validate` 检查操作与
+证据。输出不包含 `schemaVersion`、`boundaryBasis` 或脚本字段。
 
 `operations` 的每一项都是 `LayerOperation`，字段必须与下列类型逐项一致；未知字段或未知操作
 类型都会被拒绝。

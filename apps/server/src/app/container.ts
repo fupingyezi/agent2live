@@ -91,7 +91,6 @@ import {
   createLayerAssetGenerateCallback,
   createLayerDocumentCandidate,
   createLayerImportToolHandles,
-  createLayerPipelineHost,
   createLayerProposalValidator,
   createLive2DBuildJob,
   createLive2DHostDomain,
@@ -307,14 +306,10 @@ function asAgentRuntimeError(error: unknown): unknown {
 }
 
 function createLive2DDomain(
-  db: Database.Database,
   documents: Live2DDocumentService,
   tools: NonNullable<Parameters<typeof createLive2DHostDomain>[0]['tools']>
 ): ReturnType<typeof createLive2DHostDomain> {
-  return {
-    ...createLive2DHostDomain({ documents, tools }),
-    pipelineHost: createLayerPipelineHost(createLayerProposalValidator({ db }))
-  }
+  return createLive2DHostDomain({ documents, tools })
 }
 
 function isPsdRejection(error: unknown): boolean {
@@ -605,11 +600,13 @@ export function createServices(deps: ServiceDeps): Services {
     connections: providerConnections,
     registry: providerRegistry
   })
+  const live2dLayerProposalValidator = createLayerProposalValidator({ db })
   const live2dLayerAgentTools = createLayerAgentToolHandles({
     documents: live2dDocuments,
     assets,
     previews: live2dLayerPreviews,
-    generateAsset: generateLayerAsset
+    generateAsset: generateLayerAsset,
+    validateProposal: live2dLayerProposalValidator
   })
   // 绑定预览在隔离 PSD2Live 工程内完成；生产与构建共用同一 worker 管理器。
   const psd2LiveWorkers = new Psd2LiveWorkerManager()
@@ -630,7 +627,7 @@ export function createServices(deps: ServiceDeps): Services {
     assets,
     previews: live2dRigPreview
   })
-  const live2dDomain = createLive2DDomain(db, live2dDocuments, [
+  const live2dDomain = createLive2DDomain(live2dDocuments, [
     ...live2dPreparationTools,
     ...live2dBoardTools,
     ...live2dLayerTools,

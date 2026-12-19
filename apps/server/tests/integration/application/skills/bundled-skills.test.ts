@@ -26,10 +26,10 @@ import { loadConfig } from '../../../../src/app/config'
 import { openDatabase } from '../../../../src/platform/db/client'
 import { migrate } from '../../../../src/platform/db/migrate'
 import {
-  LAYER_SCRIPT_TOOL_IDS,
+  LAYER_OPTIMIZE_TOOL_IDS,
   LIVE2D_LAYER_AGENT_SKILL_ID,
   LIVE2D_LAYER_AGENT_SKILL_VERSION,
-  live2dLayerScriptDefinition
+  live2dLayerOptimizeDefinition
 } from '../../../../src/domains/live2d'
 
 const migrations = fileURLToPath(new URL('../../../../migrations', import.meta.url))
@@ -143,7 +143,7 @@ function expectSkillInvalid(error: AgentRuntimeError): void {
 }
 
 describe('bundled skill installer', () => {
-  it('installs the repository layer skill with only its declared files and loads it for the script definition', async () => {
+  it('installs the repository layer skill with only its declared files and loads it for the layer optimizer', async () => {
     const dataDir = tempDir('bundled-skills-')
     await installBundledSkills({ sourceDir: repoSkillsDir, dataDir })
 
@@ -161,7 +161,7 @@ describe('bundled skill installer', () => {
     )
     expect(manifest.id).toBe(LIVE2D_LAYER_AGENT_SKILL_ID)
     expect(manifest.version).toBe(LIVE2D_LAYER_AGENT_SKILL_VERSION)
-    expect(manifest.allowedTools).toEqual([...LAYER_SCRIPT_TOOL_IDS])
+    expect(manifest.allowedTools).toEqual([...LAYER_OPTIMIZE_TOOL_IDS])
     expect(manifest.references).toEqual(['references/workflow-contract.md', 'references/patch-schema.md'])
 
     // 契约必须描述当前单文档历史与宿主算子路径，不能再引导生成新的不可变图层版本。
@@ -176,12 +176,12 @@ describe('bundled skill installer', () => {
     expect(loaded.skills).toHaveLength(1)
     const skill = loaded.skills[0]!
     expect(skill.instructions).toBe(readFileSync(join(repoSkillDir, 'SKILL.md'), 'utf8'))
-    expect(new Set(skill.allowedTools)).toEqual(new Set(live2dLayerScriptDefinition.allowedTools))
-    expect(runtime.skillToolsAllowed(live2dLayerScriptDefinition, skill)).toBe(true)
-    expect(() => runtime.assertSkillToolsAllowed(live2dLayerScriptDefinition, loaded.skills)).not.toThrow()
+    expect(new Set(skill.allowedTools)).toEqual(new Set(live2dLayerOptimizeDefinition.allowedTools))
+    expect(runtime.skillToolsAllowed(live2dLayerOptimizeDefinition, skill)).toBe(true)
+    expect(() => runtime.assertSkillToolsAllowed(live2dLayerOptimizeDefinition, loaded.skills)).not.toThrow()
   })
 
-  it('materializes the bundled version before the script definition validates a run', async () => {
+  it('materializes the bundled version before the layer optimizer validates a run', async () => {
     const dataDir = tempDir('bundled-startup-')
     const config = loadConfig({
       AGENT2LIVE_DATA_DIR: dataDir,
@@ -191,17 +191,17 @@ describe('bundled skill installer', () => {
     expect(config.bundledSkillsDir).toBe(repoSkillsDir)
 
     const before = startSkill(dataDir)
-    const rejectedBefore = await before.runtime.load(live2dLayerScriptDefinition.skills ?? [])
+    const rejectedBefore = await before.runtime.load(live2dLayerOptimizeDefinition.skills ?? [])
     expect(rejectedBefore.skills).toEqual([])
     expect(rejectedBefore.rejected[0]?.reason).toBe('SKILL_INVALID')
 
     await installBundledSkills({ sourceDir: config.bundledSkillsDir!, dataDir: config.dataDir })
 
     const after = startSkill(dataDir)
-    const loadedAfter = await after.runtime.load(live2dLayerScriptDefinition.skills ?? [])
+    const loadedAfter = await after.runtime.load(live2dLayerOptimizeDefinition.skills ?? [])
     expect(loadedAfter.rejected).toEqual([])
     expect(() =>
-      after.runtime.assertSkillToolsAllowed(live2dLayerScriptDefinition, loadedAfter.skills)
+      after.runtime.assertSkillToolsAllowed(live2dLayerOptimizeDefinition, loadedAfter.skills)
     ).not.toThrow()
   })
 

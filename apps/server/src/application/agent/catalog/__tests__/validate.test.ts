@@ -73,9 +73,11 @@ const PRODUCTION_TOOL_IDS = [
   'layer.split_by_color',
   'layer.split_by_occlusion',
   'layer.split_by_path',
+  'layer.validate',
   'asset.generate',
   'rig.preview_proposals',
-  'rig.read_state'
+  'rig.read_state',
+  'rig.validate'
 ]
 
 describe('validateAgentCatalog', () => {

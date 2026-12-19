@@ -259,3 +259,37 @@ export type LayerSplitByColorResult = LayerSplitResult
 export const layerSplitByOcclusionResultSchema = layerSplitResultSchema
 
 export type LayerSplitByOcclusionResult = LayerSplitResult
+
+export const LAYER_VALIDATE_TOOL_ID = 'layer.validate'
+
+export const layerValidateInputSchema = z
+  .object({
+    documentId: layerAgentEntityIdSchema,
+    operations: layerOperationsSchema,
+    previewAssetIds: z.array(layerAgentEntityIdSchema).max(16).optional()
+  })
+  .strict()
+
+export type LayerValidateInput = z.infer<typeof layerValidateInputSchema>
+
+export const layerValidateIssueSchema = z
+  .object({
+    severity: z.enum(['block', 'warning']),
+    code: z.string().min(1).max(64),
+    message: z.string().min(1).max(500),
+    layerId: layerAgentEntityIdSchema.optional()
+  })
+  .strict()
+
+export type LayerValidateIssue = z.infer<typeof layerValidateIssueSchema>
+
+export const layerValidateResultSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-layer-validation/1'),
+    documentId: layerAgentEntityIdSchema,
+    ok: z.boolean(),
+    issues: z.array(layerValidateIssueSchema).max(64)
+  })
+  .strict()
+
+export type LayerValidateResult = z.infer<typeof layerValidateResultSchema>
