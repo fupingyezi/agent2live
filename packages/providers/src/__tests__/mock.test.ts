@@ -104,61 +104,124 @@ describe('mock chat tool round-trip', () => {
   })
 })
 
-describe('mock live2d child workflows', () => {
-  it('returns child schemas for analyze and verify, and requests preview in the script child', async () => {
+function mockToolSpec(name: string) {
+  return {
+    type: 'function' as const,
+    function: { name, description: name, parameters: { type: 'object', properties: {} } }
+  }
+}
+
+function toolOutputMessage(output: Record<string, unknown>) {
+  return { role: 'tool' as const, content: JSON.stringify({ ok: true, output }) }
+}
+
+describe('mock live2d layer single-agent workflow', () => {
+  it('requests preview, validate and then returns a proposal', async () => {
     const provider = createMockChatProvider()
-    const analyze = await provider.generate(
+    const tools = [mockToolSpec('layer.preview'), mockToolSpec('layer.validate')]
+    const base = [
       {
-        messages: [
-          { role: 'system', content: 'You are a read-only Live2D layer analyst.' },
-          { role: 'user', content: 'documentId=doc_layers\ntargetLayerIds=l_body' }
-        ]
+        role: 'system' as const,
+        content: 'You are the Live2D layer editor agent for one frozen layers document.'
       },
-      { requestId: 'wf-2' }
-    )
-    expect(JSON.parse(analyze.text)).toMatchObject({ schemaVersion: 'live2d-layer-analysis/2' })
-    const verify = await provider.generate(
       {
-        messages: [
-          { role: 'system', content: 'You are a read-only Live2D layer verifier.' },
-          { role: 'user', content: 'documentId=doc_layers' }
-        ]
-      },
-      { requestId: 'wf-3' }
-    )
-    expect(JSON.parse(verify.text)).toMatchObject({
-      schemaVersion: 'live2d-layer-verification/1',
-      passed: true
+        role: 'user' as const,
+        content: [
+          'intent=把身体图层重命名',
+          'documentId=doc_layers kind=layers',
+          'projectVersionId=ver_1',
+          'baseRowVersion=3',
+          `baseContentHash=${'a'.repeat(64)}`,
+          'targetLayerIds=l_body'
+        ].join('\n')
+      }
+    ]
+    const preview = await provider.generate({ messages: base, tools }, { requestId: 'wf-layer-1' })
+    expect(preview.toolCalls?.[0]?.name).toBe('layer.preview')
+    const previewMessage = toolOutputMessage({
+      schemaVersion: 'live2d-layer-preview/1',
+      beforeAssetId: 'before',
+      afterAssetId: 'after'
     })
-    const script = await provider.generate(
-      {
-        messages: [
-          { role: 'system', content: 'You are the Live2D layer script author for one layers document.' },
-          {
-            role: 'user',
-            content: [
-              'intent=把身体图层重命名',
-              'documentId=doc_layers kind=layers',
-              'projectVersionId=ver_1',
-              'baseRowVersion=3',
-              `baseContentHash=${'a'.repeat(64)}`,
-              'targetLayerIds=l_body'
-            ].join('\n')
-          }
-        ],
-        tools: [
-          {
-            type: 'function',
-            function: {
-              name: 'layer.preview',
-              description: 'preview',
-              parameters: { type: 'object', properties: {} }
-            }
-          }
-        ]
-      },
-      { requestId: 'wf-4' }
+    const validate = await provider.generate(
+      { messages: [...base, previewMessage], tools },
+      { requestId: 'wf-layer-2' }
     )
-    expect(script.toolCalls?.[0]?.name).toBe('layer.preview')
+    expect(validate.toolCalls?.[0]?.name).toBe('layer.validate')
+    const validationMessage = toolOutputMessage({
+      schemaVersion: 'live2d-layer-validation/1',
+      ok: true,
+      issues: []
+    })
+    const final = await provider.generate(
+      { messages: [...base, previewMessage, validationMessage], tools },
+      { requestId: 'wf-layer-3' }
+    )
+    expect(JSON.parse(final.text)).toMatchObject({
+      intent: '把身体图层重命名',
+      operations: [{ type: 'rename_layer', layerId: 'l_body' }],
+      evidence: { previewAssetIds: ['before', 'after'] }
+    })
+  })
+})
+
+describe('mock live2d rig single-agent workflow', () => {
+  it('requests read, validate, preview and then returns a proposal', async () => {
+    const provider = createMockChatProvider()
+    const tools = [
+      mockToolSpec('rig.read_state'),
+      mockToolSpec('rig.validate'),
+      mockToolSpec('rig.preview_proposals')
+    ]
+    const base = [
+      {
+        role: 'system' as const,
+        content: 'You are the Live2D rig editor agent for one frozen rig document.'
+      },
+      {
+        role: 'user' as const,
+        content: [
+          'intent=调整眨眼',
+          'documentId=doc_rig kind=rig',
+          'projectVersionId=ver_1',
+          'baseRowVersion=3',
+          `baseContentHash=${'a'.repeat(64)}`,
+          'targetPartIds=part_eyes',
+          'parameter=p_eye_l'
+        ].join('\n')
+      }
+    ]
+    const read = await provider.generate({ messages: base, tools }, { requestId: 'wf-rig-1' })
+    expect(read.toolCalls?.[0]?.name).toBe('rig.read_state')
+    const summary = toolOutputMessage({ schemaVersion: 'live2d-rig-summary/1' })
+    const validate = await provider.generate(
+      { messages: [...base, summary], tools },
+      { requestId: 'wf-rig-2' }
+    )
+    expect(validate.toolCalls?.[0]?.name).toBe('rig.validate')
+    const validation = toolOutputMessage({
+      schemaVersion: 'live2d-rig-validation/1',
+      ok: true,
+      issues: []
+    })
+    const preview = await provider.generate(
+      { messages: [...base, summary, validation], tools },
+      { requestId: 'wf-rig-3' }
+    )
+    expect(preview.toolCalls?.[0]?.name).toBe('rig.preview_proposals')
+    const previewMessage = toolOutputMessage({
+      schemaVersion: 'live2d-rig-preview/1',
+      beforeAssetIds: ['before'],
+      afterAssetIds: ['after']
+    })
+    const final = await provider.generate(
+      { messages: [...base, summary, validation, previewMessage], tools },
+      { requestId: 'wf-rig-4' }
+    )
+    expect(JSON.parse(final.text)).toMatchObject({
+      intent: '调整眨眼',
+      operations: [{ type: 'set_parameter', parameterId: 'p_eye_l' }],
+      evidence: { previewAssetIds: ['before', 'after'] }
+    })
   })
 })

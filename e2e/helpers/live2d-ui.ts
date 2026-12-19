@@ -92,7 +92,7 @@ const API_STAGE: Record<Live2DUiStage, Live2DStage> = {
 
 const SEE_THROUGH_CONSENT_HASH = 'a'.repeat(64)
 
-const LAYER_AGENT_PROPOSAL_SCHEMA = 'live2d-layer-agent-proposal/1'
+const LAYER_AGENT_PROPOSAL_SCHEMA = 'live2d-layer-agent-proposal/2'
 
 /** 纯色 PNG 让脚本审计得到稳定阻塞；立绘裁剪与像素噪声不参与状态构造。 */
 async function solidPng(width: number, height: number, color: string): Promise<Buffer> {

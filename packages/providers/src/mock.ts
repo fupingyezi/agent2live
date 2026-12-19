@@ -539,46 +539,31 @@ function layerMockOperations(context: Record<string, unknown>): Array<Record<str
   return [{ type: 'rename_layer', layerId: first, name: 'AI 优化图层' }]
 }
 
-function layerScriptMock(request: ChatRequest): ChatResult | null {
+function layerOptimizeMock(request: ChatRequest): ChatResult | null {
   const context = layerMockContext(request)
   if (context === null) return null
+  const documentId = context.documentId as string
+  const intent = context.intent as string
   const operations = layerMockOperations(context)
-  const preview = toolResultRecords(request).find(
-    (record) => record['schemaVersion'] === 'live2d-layer-preview/1'
-  )
+  const records = toolResultRecords(request)
+  const preview = records.find((record) => record['schemaVersion'] === 'live2d-layer-preview/1')
   if (preview === undefined) {
     if (!toolAvailable(request, 'layer.preview')) return null
-    return toolCallsResult(request, [
-      { name: 'layer.preview', arguments: { documentId: context.documentId, operations } }
-    ])
+    return toolCallsResult(request, [{ name: 'layer.preview', arguments: { documentId, operations } }])
   }
   const previewAssetIds = [preview['beforeAssetId'], preview['afterAssetId']].filter(
     (entry): entry is string => typeof entry === 'string'
   )
+  const validation = records.find((record) => record['schemaVersion'] === 'live2d-layer-validation/1')
+  if (validation === undefined && toolAvailable(request, 'layer.validate')) {
+    return toolCallsResult(request, [
+      { name: 'layer.validate', arguments: { documentId, operations, previewAssetIds } }
+    ])
+  }
   return finalMockResult(request, {
-    schemaVersion: 'live2d-layer-script/1',
+    intent,
     operations,
-    previewAssetIds,
-    summary: '图层脚本与预览完成'
-  })
-}
-
-function layerAnalyzeMock(request: ChatRequest): ChatResult {
-  return finalMockResult(request, {
-    schemaVersion: 'live2d-layer-analysis/2',
-    findings: [{ category: 'visual', detail: '图层顺序与选区边界可核对', confidence: 0.8 }],
-    occlusions: [],
-    summary: '分析完成'
-  })
-}
-
-function layerVerifyMock(request: ChatRequest): ChatResult {
-  return finalMockResult(request, {
-    schemaVersion: 'live2d-layer-verification/1',
-    passed: true,
-    checks: [{ id: 'operations.valid', status: 'pass', message: '操作未触碰锁定图层' }],
-    visualDelta: { changedAreaRatio: 0.01, edgesContinuous: true, observed: '预览边界连续' },
-    summary: '验证通过'
+    evidence: { summary: '图层脚本与预览完成', previewAssetIds }
   })
 }
 
@@ -623,18 +608,11 @@ function rigPreviewAssetIdsOf(record: Record<string, unknown> | undefined): stri
   return [...before, ...after].filter((entry): entry is string => typeof entry === 'string')
 }
 
-function rigAnalyzeMock(request: ChatRequest): ChatResult {
-  return finalMockResult(request, {
-    schemaVersion: 'live2d-rig-analysis/1',
-    findings: [{ category: 'rig', detail: '参数范围与部件层级可核对', confidence: 0.8 }],
-    summary: '分析完成'
-  })
-}
-
-function rigEditMock(request: ChatRequest): ChatResult | null {
+function rigOptimizeMock(request: ChatRequest): ChatResult | null {
   const context = rigMockContext(request)
   if (context === null) return null
   const documentId = context.documentId as string
+  const intent = context.intent as string
   const operations = rigMockOperations(request)
   const records = toolResultRecords(request)
   const read = records.find((record) => record['schemaVersion'] === 'live2d-rig-summary/1')
@@ -642,6 +620,10 @@ function rigEditMock(request: ChatRequest): ChatResult | null {
     if (!toolAvailable(request, 'rig.read_state')) return null
     return toolCallsResult(request, [{ name: 'rig.read_state', arguments: { documentId } }])
   }
+  const validation = records.find((record) => record['schemaVersion'] === 'live2d-rig-validation/1')
+  if (validation === undefined && toolAvailable(request, 'rig.validate')) {
+    return toolCallsResult(request, [{ name: 'rig.validate', arguments: { documentId, operations } }])
+  }
   const preview = records.find((record) => record['schemaVersion'] === 'live2d-rig-preview/1')
   if (preview === undefined) {
     if (!toolAvailable(request, 'rig.preview_proposals')) return null
@@ -650,50 +632,9 @@ function rigEditMock(request: ChatRequest): ChatResult | null {
     ])
   }
   return finalMockResult(request, {
-    schemaVersion: 'live2d-rig-edit/1',
+    intent,
     operations,
-    previewAssetIds: rigPreviewAssetIdsOf(preview),
-    summary: '已生成类型化绑定操作'
-  })
-}
-
-function rigVerifyMock(request: ChatRequest): ChatResult | null {
-  const context = rigMockContext(request)
-  if (context === null) return null
-  const documentId = context.documentId as string
-  const text = allUserText(request)
-  let operations = rigMockOperations(request)
-  for (const line of text.split('\n')) {
-    const trimmed = line.trim()
-    if (!trimmed.startsWith('{"operations":')) continue
-    try {
-      const parsed = JSON.parse(trimmed) as { operations?: unknown }
-      if (Array.isArray(parsed.operations)) {
-        operations = parsed.operations as Array<Record<string, unknown>>
-      }
-    } catch {
-      // 非 JSON 的提案投影不参与模拟验证；继续使用文档参数推导的操作。
-    }
-  }
-  const records = toolResultRecords(request)
-  const read = records.find((record) => record['schemaVersion'] === 'live2d-rig-summary/1')
-  if (read === undefined) {
-    if (!toolAvailable(request, 'rig.read_state')) return null
-    return toolCallsResult(request, [{ name: 'rig.read_state', arguments: { documentId } }])
-  }
-  const preview = records.find((record) => record['schemaVersion'] === 'live2d-rig-preview/1')
-  if (preview === undefined) {
-    if (!toolAvailable(request, 'rig.preview_proposals')) return null
-    return toolCallsResult(request, [
-      { name: 'rig.preview_proposals', arguments: { documentId, operations } }
-    ])
-  }
-  return finalMockResult(request, {
-    schemaVersion: 'live2d-rig-verification/1',
-    passed: true,
-    checks: [{ id: 'preview.rendered', status: 'pass', message: '前后预览可用' }],
-    previewAssetIds: rigPreviewAssetIdsOf(preview),
-    summary: '绑定探针通过'
+    evidence: { summary: '已生成类型化绑定操作', previewAssetIds: rigPreviewAssetIdsOf(preview) }
   })
 }
 
@@ -702,12 +643,8 @@ export function live2dMockResponse(request: ChatRequest): ChatResult | null {
   if (policy.includes(VISION_POLICY)) return visionAuditMock(request)
   if (policy.includes(READY_ART_POLICY)) return readyArtMock(request)
   if (policy.includes(BOARD_PROMPT_POLICY)) return boardPromptMock(request)
-  if (policy.includes('You are the Live2D layer script author')) return layerScriptMock(request)
-  if (policy.includes('You are a read-only Live2D layer analyst')) return layerAnalyzeMock(request)
-  if (policy.includes('You are a read-only Live2D layer verifier')) return layerVerifyMock(request)
-  if (policy.includes('You are the Live2D rig editor')) return rigEditMock(request)
-  if (policy.includes('You are a read-only Live2D rig analyst')) return rigAnalyzeMock(request)
-  if (policy.includes('You are a read-only Live2D rig verifier')) return rigVerifyMock(request)
+  if (policy.includes('You are the Live2D layer editor agent')) return layerOptimizeMock(request)
+  if (policy.includes('You are the Live2D rig editor agent')) return rigOptimizeMock(request)
   return null
 }
 

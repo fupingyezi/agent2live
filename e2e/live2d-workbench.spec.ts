@@ -148,13 +148,13 @@ const DOMAIN_DEFINITIONS: Record<string, { definitionId: string; tool: string | 
     definitionId: 'live2d.layers.import_psd',
     tool: 'layers.import_psd'
   },
-  'live2d-layer-agent-proposal/1': {
+  'live2d-layer-agent-proposal/2': {
     definitionId: 'live2d.layers.optimize',
-    tool: 'orchestration.dispatch'
+    tool: 'layer.validate'
   },
   'live2d-rig-agent-proposal/1': {
     definitionId: 'live2d.rig.optimize',
-    tool: 'orchestration.dispatch'
+    tool: 'rig.validate'
   }
 }
 
@@ -439,7 +439,6 @@ test.describe('Live2D document workbench chain', () => {
       expect(v1Builds.some((build) => build.id === binderBuild.id && build.status === 'handoff_ready')).toBe(
         true
       )
-
       // 12. 每个 AI 步骤都绑定 agentRunId，契约输出与事件来自共享 Harness。
       const v1Documents = await listDocuments(api, v1)
       const editRuns: Live2DEditRunDto[] = []
@@ -452,7 +451,8 @@ test.describe('Live2D document workbench chain', () => {
         'image.generate',
         'live2d.board.generate',
         'layers.import_psd',
-        'orchestration.dispatch'
+        'layer.validate',
+        'rig.validate'
       ])
       for (const editRun of editRuns) {
         const run = await expectCompletedProposal(api, editRun.agentRunId)
