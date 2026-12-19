@@ -24,7 +24,7 @@ import type {
   McpCallOptions,
   McpClient,
   McpClientFactory,
-  McpSourceConfig,
+  McpServerConfig,
   McpToolCallResult,
   McpToolDescriptor
 } from '../client'
@@ -40,7 +40,7 @@ import {
   mcpContractHash,
   mcpModelName,
   type ToolDefinitionRecord
-} from '../tool-source'
+} from '../tool-server'
 
 const migrations = fileURLToPath(new URL('../../../../migrations', import.meta.url))
 
@@ -51,7 +51,7 @@ afterEach(async () => {
 })
 
 interface RecordedCall {
-  sourceId: string
+  serverId: string
   toolName: string
   args: Record<string, unknown>
   input: McpCallOptions
@@ -70,18 +70,18 @@ class FakeToolSource {
     return [...this.approved]
   }
 
-  async listRemoteTools(sourceId: string): Promise<McpToolDescriptor[]> {
+  async listRemoteTools(serverId: string): Promise<McpToolDescriptor[]> {
     if (this.remoteError) throw this.remoteError
-    return this.remote.get(sourceId) ?? []
+    return this.remote.get(serverId) ?? []
   }
 
   async call(
-    sourceId: string,
+    serverId: string,
     toolName: string,
     args: Record<string, unknown>,
     input: McpCallOptions
   ): Promise<McpToolCallResult> {
-    this.calls.push({ sourceId, toolName, args, input })
+    this.calls.push({ serverId, toolName, args, input })
     if (this.callImpl) return this.callImpl(toolName, args, input)
     return { content: [{ type: 'text', text: `${toolName} ok` }], isError: false }
   }
@@ -100,7 +100,7 @@ class FakeMcpClientFactory implements McpClientFactory {
   readonly behaviours = new Map<string, FakeClientBehaviour>()
   connects = 0
 
-  async connect(source: McpSourceConfig): Promise<McpClient> {
+  async connect(source: McpServerConfig): Promise<McpClient> {
     this.connects += 1
     const behaviour = this.behaviours.get(source.id) ?? { tools: [] }
     return {
@@ -152,14 +152,14 @@ function definitionOf(
   overrides: Partial<ToolDefinitionRecord> = {},
   description = `${toolName} tool`
 ): ToolDefinitionRecord {
-  const sourceId = overrides.sourceId ?? 'figma'
+  const serverId = overrides.serverId ?? 'figma'
   const schemaHash = mcpContractHash({ name: toolName, description, inputSchema })
   definitionSequence += 1
   return {
     id: `tdef_${definitionSequence}`,
-    sourceId,
+    serverId,
     toolName,
-    modelName: mcpModelName(sourceId, toolName),
+    modelName: mcpModelName(serverId, toolName),
     schemaHash,
     approvedSchemaHash: schemaHash,
     risk: 'network',
@@ -253,11 +253,11 @@ function mcpDefinition(modelName: string, input: unknown, allowedTools?: string[
     id: 'test.mcp',
     version: '1.0.0',
     kind: 'workflow',
-    systemPolicy: 'run the approved mcp tool',
+    systemPrompt: 'run the approved mcp tool',
     allowedTools: allowedTools ?? [modelName],
     outputSchema: z.unknown(),
     proposalSchema: 'test-mcp/1',
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: {},
     toolWorkflow: [{ toolId: modelName, input }]
@@ -289,7 +289,7 @@ function prepareApproved(
 ): ToolDefinitionRecord {
   const record = definitionOf('export_psd', schema)
   source.approved = [record]
-  source.remote.set(record.sourceId, [descriptorOf('export_psd', schema)])
+  source.remote.set(record.serverId, [descriptorOf('export_psd', schema)])
   return record
 }
 
@@ -455,7 +455,7 @@ describe('registerApprovedMcpTools', () => {
       expect.objectContaining({
         action: 'tool.registration_skipped',
         outcome: 'denied',
-        metadata: { sourceId: 'figma', reason: 'schema_unsupported' }
+        metadata: { serverId: 'figma', reason: 'schema_unsupported' }
       })
     )
   })
@@ -484,7 +484,7 @@ describe('registerApprovedMcpTools', () => {
     expect(audit.append).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'tool.registration_skipped',
-        metadata: { sourceId: 'figma', reason: 'schema_unsupported' }
+        metadata: { serverId: 'figma', reason: 'schema_unsupported' }
       })
     )
   })
@@ -554,7 +554,7 @@ describe('registerApprovedMcpTools', () => {
     const source = new FakeToolSource()
     const record = definitionOf('export_psd')
     source.approved = [record]
-    source.remoteError = new AppError('TOOL_SOURCE_UNAVAILABLE', { sourceId: 'figma' })
+    source.remoteError = new AppError('TOOL_SOURCE_UNAVAILABLE', { serverId: 'figma' })
     const audit = { append: vi.fn() }
     const { handles, registry } = captureRegistry()
 
@@ -573,7 +573,7 @@ describe('registerApprovedMcpTools', () => {
       expect.objectContaining({
         action: 'tool.registration_skipped',
         outcome: 'denied',
-        metadata: { sourceId: 'figma', reason: 'source_unavailable' }
+        metadata: { serverId: 'figma', reason: 'source_unavailable' }
       })
     )
   })
@@ -616,7 +616,7 @@ describe('registerApprovedMcpTools', () => {
       data: [{ type: 'text', text: 'export_psd ok' }]
     })
     expect(source.calls).toHaveLength(1)
-    expect(source.calls[0]?.sourceId).toBe('figma')
+    expect(source.calls[0]?.serverId).toBe('figma')
     expect(source.calls[0]?.toolName).toBe('export_psd')
     expect(source.calls[0]?.args).toEqual({ query: 'hello' })
     expect(source.calls[0]?.input.timeoutMs).toBe(MCP_TOOL_CALL_TIMEOUT_MS)

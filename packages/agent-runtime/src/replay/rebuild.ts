@@ -21,7 +21,7 @@ interface ReplayRequest {
   maxTokens: number
   responseFormat: ProviderResponseFormat | null
   systemHash: string
-  systemPolicyVersion?: string
+  systemPromptVersion?: string
   contextHash: string
   outputContractHash?: string
 }
@@ -257,9 +257,9 @@ function readRequest(value: unknown, seq: number): ReplayRequest {
     maxTokens,
     responseFormat: parsedResponseFormat,
     systemHash: stringOf(body, 'systemHash', seq),
-    ...(body.systemPolicyVersion === undefined
+    ...(body.systemPromptVersion === undefined
       ? {}
-      : { systemPolicyVersion: stringOf(body, 'systemPolicyVersion', seq) }),
+      : { systemPromptVersion: stringOf(body, 'systemPromptVersion', seq) }),
     contextHash: stringOf(body, 'contextHash', seq),
     ...(body.outputContractHash === undefined
       ? {}
@@ -641,7 +641,7 @@ export function verifyReplay(
 }
 
 /** 恢复前用当前定义的系统提示词复算 hash，与最后一条 assistant 请求记录比对；没有记录视为通过。 */
-export function verifySystemHash(events: PersistedAgentEvent[], systemPolicy: string): boolean {
+export function verifySystemHash(events: PersistedAgentEvent[], systemPrompt: string): boolean {
   let recorded: string | null = null
   for (const event of events) {
     if (event.kind !== 'assistant.message') continue
@@ -651,17 +651,17 @@ export function verifySystemHash(events: PersistedAgentEvent[], systemPolicy: st
     if (!request) fail('REQUEST_INVALID', event.seq)
     recorded = stringOf(request, 'systemHash', event.seq)
   }
-  return recorded === null || recorded === hashCanonical(systemPolicy)
+  return recorded === null || recorded === hashCanonical(systemPrompt)
 }
 
 /**
  * 版本变化优先于 hash 错误：作者显式升级版本即声明提示词变更为兼容改动，恢复继续；
  * 版本未变而 hash 不符说明定义被静默改写，按事件损坏判定。未携带版本的旧事件仍按 hash 校验。
  */
-export function verifySystemPolicy(
+export function verifySystemPrompt(
   events: PersistedAgentEvent[],
-  systemPolicy: string,
-  systemPolicyVersion?: string
+  systemPrompt: string,
+  systemPromptVersion?: string
 ): 'ok' | 'version_changed' | 'system_changed' {
   let recordedVersion: string | undefined
   let recordedHash: string | null = null
@@ -673,17 +673,17 @@ export function verifySystemPolicy(
     if (!request) fail('REQUEST_INVALID', event.seq)
     recordedHash = stringOf(request, 'systemHash', event.seq)
     recordedVersion =
-      request.systemPolicyVersion === undefined
+      request.systemPromptVersion === undefined
         ? undefined
-        : stringOf(request, 'systemPolicyVersion', event.seq)
+        : stringOf(request, 'systemPromptVersion', event.seq)
   }
   if (recordedHash === null) return 'ok'
   if (
     recordedVersion !== undefined &&
-    systemPolicyVersion !== undefined &&
-    recordedVersion !== systemPolicyVersion
+    systemPromptVersion !== undefined &&
+    recordedVersion !== systemPromptVersion
   ) {
     return 'version_changed'
   }
-  return recordedHash === hashCanonical(systemPolicy) ? 'ok' : 'system_changed'
+  return recordedHash === hashCanonical(systemPrompt) ? 'ok' : 'system_changed'
 }

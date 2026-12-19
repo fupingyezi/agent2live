@@ -631,7 +631,7 @@ If-Match: currentActiveVersionId
 | `memory_spaces`            | id, pet_id, model_artifact_id, namespace                                                                                                                                                                                                                      | 隔离空间                                                      |
 | `memory_items`             | id, space_id, kind, content, importance, source, status, expires_at                                                                                                                                                                                           | 可检索长期记忆                                                |
 | `memory_vectors`           | space_id (partition), memory_id, embedding float[768]                                                                                                                                                                                                         | sqlite-vec 虚拟表；当前固定 768 维 cosine                     |
-| `agent_sessions`           | id, surface, scope_kind, scope_id, title, state_json, row_version, archived_at                                                                                                                                                                                | 会话型 Agent 的聊天状态与阶段复用                             |
+| `agent_sessions`           | id, entrypoint, scope_kind, scope_id, title, state_json, row_version, archived_at                                                                                                                                                                             | 会话型 Agent 的聊天状态与阶段复用                             |
 | `agent_runs`               | id, session_id, parent_run_id, depth, definition_id, definition_version, status, input_hash, context_json, caused_by_run_id, lease_expires_at                                                                                                                 | 统一 Harness 的 run 状态、快照引用与租约                      |
 | `agent_events`             | run_id, seq, event_id, kind, payload_json, event_hash, emitted_at                                                                                                                                                                                             | append-only 事件链，恢复与审计依据                            |
 | `agent_tool_invocations`   | id, run_id, tool_id, tool_version, call_id, input_hash, output_hash, status, policy_rule                                                                                                                                                                      | 工具调用审计                                                  |
@@ -1709,7 +1709,7 @@ rig.undo
 
 - 工具层使用对象级 allowlist；默认只允许修改当前选区及其父子对象。
 - 修改范围扩大时必须重新确认。
-- Layer 名称、工具诊断和渲染标注都视为不可信输入，不能覆盖系统策略。
+- Layer 名称、工具诊断和渲染标注都视为不可信输入，不能覆盖系统提示词。
 - 单次批量最多 32 个语义操作、最多 128 个底层 MCP 编辑成员。
 - 超过 10 秒的预览可取消；应用阶段只允许前台短超时，耗时重生成转为后台任务。
 - MCP token 只存在于 Binder Adapter，不暴露给模型或 renderer。
@@ -2275,7 +2275,7 @@ interface AgentHarness {
 interface AgentDefinition {
   id: string
   version: string
-  systemPolicy: string
+  systemPrompt: string
   allowedTools: string[]
   outputSchema: unknown
   limits: {

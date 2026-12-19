@@ -9,14 +9,14 @@ const item: AgentDefinitionDebugDto = {
   id: 'test.debug',
   version: '1.0.0',
   executionMode: 'model',
-  systemPolicy: 'Return a diagnostic result.',
+  systemPrompt: 'Return a diagnostic result.',
   allowedTools: ['tool.preview', 'tool.unregistered'],
   toolSideEffects: [
     { toolId: 'tool.preview', sideEffect: 'none' },
     { toolId: 'tool.unregistered', sideEffect: null }
   ],
   proposalSchema: 'test-debug/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: { id: 'test.debug.context', version: '1.0.0' },
   limits: {
     tokenBudget: 100_000,

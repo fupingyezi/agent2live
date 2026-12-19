@@ -54,7 +54,7 @@ export function createProjectionCache(): ProjectionCache {
 }
 
 export interface AssembleInput {
-  systemPolicy: string
+  systemPrompt: string
   projection: ContextProjection | null
   /** 可选的 run 级投影缓存；同一快照与 step 输入只投影一次。 */
   projectionCache?: ProjectionCache
@@ -162,7 +162,7 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   }
   const userText = parts.filter((part) => part.length > 0).join('\n\n')
 
-  const systemTokens = estimateTokens(input.systemPolicy)
+  const systemTokens = estimateTokens(input.systemPrompt)
   const userTokens = estimateTokens(userText)
   const historyTokens = estimateHistoryTokens(input.history)
   const mediaSections = sections.filter((section) => (section.media?.length ?? 0) > 0)
@@ -225,7 +225,7 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
     images.length > 0 ? { role: 'user', text: userText, images } : { role: 'user', text: userText }
 
   const contextHash = hashCanonical({
-    system: input.systemPolicy,
+    system: input.systemPrompt,
     outputContractHash: input.outputContract?.schemaHash ?? null,
     projection: input.projection ? `${input.projection.id}@${input.projection.version}` : null,
     sections: sections.map((section) => ({
@@ -243,7 +243,7 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   })
 
   return {
-    messages: [{ role: 'system', text: input.systemPolicy }, userMessage, ...input.history],
+    messages: [{ role: 'system', text: input.systemPrompt }, userMessage, ...input.history],
     contextHash,
     truncations,
     estimatedTokens: total()

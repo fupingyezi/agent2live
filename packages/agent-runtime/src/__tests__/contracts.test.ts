@@ -18,11 +18,11 @@ function definition(overrides: Record<string, unknown> = {}): AgentDefinition {
     id: 'test.agent',
     version: '1.0.0',
     kind: 'single',
-    systemPolicy: '你是测试助手',
+    systemPrompt: '你是测试助手',
     allowedTools: [],
     outputSchema: z.object({ ok: z.boolean() }),
     proposalSchema: 'test-proposal/1',
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: {},
     ...overrides
@@ -63,14 +63,14 @@ describe('validateAgentDefinition', () => {
   })
 
   it('rejects ask policy without the ask_user tool', () => {
-    expect(validateAgentDefinition(definition({ ambiguityPolicy: 'ask' }))).toContain(
+    expect(validateAgentDefinition(definition({ ambiguityHandling: 'ask' }))).toContain(
       'AMBIGUITY_ASK_REQUIRES_ASK_USER_TOOL'
     )
   })
 
   it('accepts ask policy when ask_user is allowed', () => {
     const errorCodes = validateAgentDefinition(
-      definition({ ambiguityPolicy: 'ask', allowedTools: ['agent.ask_user'] })
+      definition({ ambiguityHandling: 'ask', allowedTools: ['agent.ask_user'] })
     )
     expect(errorCodes).toEqual([])
   })

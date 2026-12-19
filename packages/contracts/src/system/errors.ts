@@ -1569,13 +1569,13 @@ export const ERROR_REGISTRY = {
     '输出被截断',
     '模型输出达到长度上限，未能形成完整结构'
   ),
-  AGENT_SYSTEM_POLICY_CHANGED: def(
-    'AGENT_SYSTEM_POLICY_CHANGED',
+  AGENT_SYSTEM_PROMPT_CHANGED: def(
+    'AGENT_SYSTEM_PROMPT_CHANGED',
     409,
     'conflict',
     false,
     'warning',
-    'errors.agentSystemPolicyChanged',
+    'errors.agentSystemPromptChanged',
     'none',
     '提示词已变更',
     '定义的系统提示词在运行开始后改变且未声明兼容版本'

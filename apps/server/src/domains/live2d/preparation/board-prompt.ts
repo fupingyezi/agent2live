@@ -89,7 +89,7 @@ export class BoardPromptService {
       input.sessionId === undefined
         ? await this.deps.agent.createSession(
             {
-              surface: 'live2d.prepare',
+              entrypoint: 'live2d.prepare',
               scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
               title: (feedback.length > 0 ? feedback : '角色板提示词').slice(0, 80)
             },

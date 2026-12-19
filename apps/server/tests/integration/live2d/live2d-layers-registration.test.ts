@@ -304,7 +304,7 @@ describe('live2d layers decomposition registration', () => {
     }
   })
 
-  it('creates decomposition runs on the shared harness through the see-through service', async () => {
+  it('creates decomposition runs on the shared harness through the See-through service', async () => {
     const { ctx, seed, preparationId, layerReadyArtAssetId } = await fixture()
     try {
       const started = await ctx.services.live2dSeeThrough.start(

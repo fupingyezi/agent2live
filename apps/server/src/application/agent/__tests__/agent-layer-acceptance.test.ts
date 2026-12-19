@@ -153,11 +153,11 @@ const workflowDefinition: AgentDefinition = {
   id: 'acceptance.workflow',
   version: '1.0.0',
   kind: 'workflow',
-  systemPolicy: 'return the fixed tool result',
+  systemPrompt: 'return the fixed tool result',
   allowedTools: ['acceptance.echo'],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
   proposalSchema: 'acceptance-workflow-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {},
   toolWorkflow: [{ toolId: 'acceptance.echo', input: {} }]
@@ -167,11 +167,11 @@ const modelDefinition: AgentDefinition = {
   id: 'acceptance.model',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: 'return the fixed result',
+  systemPrompt: 'return the fixed result',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
   proposalSchema: 'acceptance-model-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 }
@@ -307,7 +307,7 @@ async function readEventKinds(store: AgentStore, runId: string): Promise<string[
 }
 
 describe('agent layer runtime smoke', () => {
-  it('registers all artwork workbench definitions for the shared run surface', () => {
+  it('registers all artwork workbench definitions for the shared run entrypoint', () => {
     expect(artworkAgentDefinitions.map((definition) => definition.id)).toEqual([
       'artwork.prompt.reverse',
       'artwork.prompt.suggestion',

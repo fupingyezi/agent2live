@@ -9,7 +9,7 @@ import {
   verifyEventChain,
   verifyReplay,
   verifySystemHash,
-  verifySystemPolicy
+  verifySystemPrompt
 } from '../rebuild'
 
 function replayError(run: () => unknown): unknown {
@@ -360,7 +360,7 @@ describe('verifyReplay', () => {
   })
 })
 
-describe('verifySystemPolicy', () => {
+describe('verifySystemPrompt', () => {
   function versionedEvent(version?: string): PersistedAgentEvent[] {
     return [
       {
@@ -377,7 +377,7 @@ describe('verifySystemPolicy', () => {
             maxTokens: 100,
             responseFormat: null,
             systemHash: hashCanonical('policy-v1'),
-            ...(version === undefined ? {} : { systemPolicyVersion: version }),
+            ...(version === undefined ? {} : { systemPromptVersion: version }),
             contextHash: 'c'.repeat(64)
           }
         }
@@ -386,9 +386,9 @@ describe('verifySystemPolicy', () => {
   }
 
   it('reports a version change separately from a raw hash change', () => {
-    expect(verifySystemPolicy(versionedEvent('2'), 'policy-v1', '2')).toBe('ok')
-    expect(verifySystemPolicy(versionedEvent('1'), 'policy-v1', '2')).toBe('version_changed')
-    expect(verifySystemPolicy(versionedEvent(), 'changed')).toBe('system_changed')
+    expect(verifySystemPrompt(versionedEvent('2'), 'policy-v1', '2')).toBe('ok')
+    expect(verifySystemPrompt(versionedEvent('1'), 'policy-v1', '2')).toBe('version_changed')
+    expect(verifySystemPrompt(versionedEvent(), 'changed')).toBe('system_changed')
   })
 })
 
@@ -417,9 +417,9 @@ describe('verifySystemHash', () => {
     ] as never
   }
 
-  it('accepts the recorded system policy and rejects a changed one', () => {
+  it('accepts the recorded system prompt and rejects a changed one', () => {
     expect(verifySystemHash(assistantEvent(hashCanonical('sys')), 'sys')).toBe(true)
-    expect(verifySystemHash(assistantEvent(hashCanonical('旧策略')), 'sys')).toBe(false)
+    expect(verifySystemHash(assistantEvent(hashCanonical('旧提示词')), 'sys')).toBe(false)
   })
 
   it('accepts streams without assistant requests', () => {

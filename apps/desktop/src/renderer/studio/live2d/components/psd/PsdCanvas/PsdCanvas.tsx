@@ -11,7 +11,7 @@ import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
   clampCutPathPoint,
   cssTokenColor,
-  decimateCutPathPoints,
+  simplifyCutPathPoints,
   documentPointFromClient,
   documentPointToLayer,
   formatPixelCount,
@@ -380,7 +380,7 @@ function useCutPathGesture(options: CutPathGestureOptions): {
     const drawn = pointsRef.current
     pointsRef.current = []
     setPoints([])
-    if (drawn.length >= 2) options.onCutPathPoints?.(decimateCutPathPoints(drawn))
+    if (drawn.length >= 2) options.onCutPathPoints?.(simplifyCutPathPoints(drawn))
   }
 
   return { points, clear, pickFront, start, extend, finish }

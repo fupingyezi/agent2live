@@ -236,11 +236,11 @@ function proposalDefinition(): AgentDefinition {
     id: PROPOSAL_DEFINITION_ID,
     version: PROPOSAL_DEFINITION_VERSION,
     kind: 'workflow',
-    systemPolicy: 'produce a preparation candidate from the frozen document snapshot',
+    systemPrompt: 'produce a preparation candidate from the frozen document snapshot',
     allowedTools: [PROPOSAL_TOOL_ID],
     outputSchema: PROPOSAL_PAYLOAD,
     proposalSchema: PROPOSAL_SCHEMA,
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: {},
     toolWorkflow: [

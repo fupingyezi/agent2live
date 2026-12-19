@@ -5,13 +5,13 @@ import { live2dBoardPromptDefinition, live2dPreparationPlanDefinition } from '..
 describe('live2dBoardPromptDefinition', () => {
   it('requires the final prompt value to use Simplified Chinese', () => {
     expect(validateAgentDefinition(live2dBoardPromptDefinition)).toEqual([])
-    expect(live2dBoardPromptDefinition.systemPolicy).toContain(
+    expect(live2dBoardPromptDefinition.systemPrompt).toContain(
       'The JSON prompt value must be written entirely in Simplified Chinese (zh-CN)'
     )
   })
 
   it('states target, identity, single-view and expression-semantics rules', () => {
-    const policy = live2dBoardPromptDefinition.systemPolicy
+    const policy = live2dBoardPromptDefinition.systemPrompt
     expect(policy).toContain('## target')
     expect(policy).toContain('bodyRange')
     expect(policy).toContain('requireHands')
@@ -60,7 +60,7 @@ describe('live2dBoardPromptDefinition', () => {
 
 describe('live2dPreparationPlanDefinition', () => {
   it('requires a user-facing summary', () => {
-    expect(live2dPreparationPlanDefinition.systemPolicy).toContain('Simplified Chinese (zh-CN)')
-    expect(live2dPreparationPlanDefinition.systemPolicy).toContain('1-2 sentences describing the plan')
+    expect(live2dPreparationPlanDefinition.systemPrompt).toContain('Simplified Chinese (zh-CN)')
+    expect(live2dPreparationPlanDefinition.systemPrompt).toContain('1-2 sentences describing the plan')
   })
 })

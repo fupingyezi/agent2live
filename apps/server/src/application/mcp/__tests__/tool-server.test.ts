@@ -37,7 +37,7 @@ import {
   type ToolSourceIds,
   type ToolSourceLogger,
   type ToolSourceService
-} from '../tool-source'
+} from '../tool-server'
 
 const migrations = fileURLToPath(new URL('../../../../migrations', import.meta.url))
 
@@ -59,7 +59,7 @@ interface SourceBehaviour {
 }
 
 interface RecordedCall {
-  sourceId: string
+  serverId: string
   name: string
   args: Record<string, unknown>
   input: McpCallOptions
@@ -69,7 +69,7 @@ class FakeMcpClient implements McpClient {
   closeCount = 0
 
   constructor(
-    private readonly sourceId: string,
+    private readonly serverId: string,
     private readonly behaviour: SourceBehaviour,
     private readonly calls: RecordedCall[]
   ) {}
@@ -84,7 +84,7 @@ class FakeMcpClient implements McpClient {
     args: Record<string, unknown>,
     input: McpCallOptions
   ): Promise<McpToolCallResult> {
-    this.calls.push({ sourceId: this.sourceId, name, args, input })
+    this.calls.push({ serverId: this.serverId, name, args, input })
     if (this.behaviour.callTool) return this.behaviour.callTool(name, args, input)
     return { content: [{ type: 'text', text: name }], isError: false }
   }
@@ -100,11 +100,11 @@ class FakeMcpClientFactory implements McpClientFactory {
   readonly calls: RecordedCall[] = []
   readonly clients: FakeMcpClient[] = []
 
-  behaviour(sourceId: string): SourceBehaviour {
-    const existing = this.behaviours.get(sourceId)
+  behaviour(serverId: string): SourceBehaviour {
+    const existing = this.behaviours.get(serverId)
     if (existing) return existing
     const created: SourceBehaviour = {}
-    this.behaviours.set(sourceId, created)
+    this.behaviours.set(serverId, created)
     return created
   }
 
@@ -300,7 +300,7 @@ describe('tool source discovery', () => {
     const result = await service.sync(sourceOf())
 
     expect(result).toEqual({
-      sourceId: 'figma',
+      serverId: 'figma',
       status: 'healthy',
       discovered: 2,
       created: 2,
@@ -460,13 +460,13 @@ describe('tool source discovery', () => {
     const result = await service.sync(sourceOf())
 
     expect(result).toMatchObject({
-      sourceId: 'figma',
+      serverId: 'figma',
       status: 'unavailable',
       errorCode: 'TOOL_SOURCE_UNAVAILABLE'
     })
     expect(service.listSources()[0]!.status).toBe('unavailable')
     expect(service.listDefinitions()).toEqual([])
-    const unavailable = auditRows(db, 'tool_source.unavailable')
+    const unavailable = auditRows(db, 'mcp_server.unavailable')
     expect(unavailable).toHaveLength(1)
     expect(JSON.parse(unavailable[0]!.metadata_json)).toMatchObject({
       stage: 'discovery',
@@ -489,7 +489,7 @@ describe('tool source discovery', () => {
 
     expect(result).toMatchObject({ status: 'unavailable', errorCode: 'TOOL_SOURCE_UNAVAILABLE' })
     expect(service.listDefinitions()).toEqual([])
-    const unavailable = auditRows(db, 'tool_source.unavailable')
+    const unavailable = auditRows(db, 'mcp_server.unavailable')
     expect(JSON.parse(unavailable[0]!.metadata_json)).toMatchObject({
       stage: 'discovery',
       reason: 'MCP_DISCOVERY_BYTES_LIMIT'
@@ -524,14 +524,14 @@ describe('tool source discovery', () => {
     const results = await service.syncAll([sourceOf('broken'), sourceOf('figma')])
 
     expect(results.map((result) => result.status)).toEqual(['unavailable', 'healthy'])
-    expect(results[0]).toMatchObject({ sourceId: 'broken', errorCode: 'TOOL_SOURCE_UNAVAILABLE' })
-    expect(results[1]).toMatchObject({ sourceId: 'figma', created: 1 })
+    expect(results[0]).toMatchObject({ serverId: 'broken', errorCode: 'TOOL_SOURCE_UNAVAILABLE' })
+    expect(results[1]).toMatchObject({ serverId: 'figma', created: 1 })
     const sources = service.listSources()
     expect(sources.map((source) => [source.id, source.status])).toEqual([
       ['broken', 'unavailable'],
       ['figma', 'healthy']
     ])
-    expect(service.listDefinitions().map((definition) => definition.sourceId)).toEqual(['figma'])
+    expect(service.listDefinitions().map((definition) => definition.serverId)).toEqual(['figma'])
   })
 
   it('marks a source unavailable when listing tools fails and preserves existing definitions', async () => {
@@ -545,7 +545,7 @@ describe('tool source discovery', () => {
     const result = await service.sync(sourceOf())
 
     expect(result).toMatchObject({
-      sourceId: 'figma',
+      serverId: 'figma',
       status: 'unavailable',
       errorCode: 'TOOL_SOURCE_UNAVAILABLE'
     })
@@ -639,7 +639,7 @@ describe('tool source discovery', () => {
     clients.behaviour('figma').tools = [toolOf('export_psd')]
 
     await service.sync(sourceOf())
-    const synced = auditRows(db, 'tool_source.synced')
+    const synced = auditRows(db, 'mcp_server.synced')
     expect(synced).toHaveLength(1)
     expect(synced[0]!.outcome).toBe('success')
     expect(synced[0]!.target_id).toBe('figma')
@@ -654,7 +654,7 @@ describe('tool source discovery', () => {
     const failed = await service.sync({ ...sourceOf(), env: { API_TOKEN: 'secret:sec_env_1' } })
 
     expect(failed.status).toBe('unavailable')
-    const unavailable = auditRows(db, 'tool_source.unavailable')
+    const unavailable = auditRows(db, 'mcp_server.unavailable')
     expect(unavailable).toHaveLength(1)
     expect(unavailable[0]!.outcome).toBe('failed')
     expect(JSON.parse(unavailable[0]!.metadata_json)).toEqual({
@@ -663,9 +663,9 @@ describe('tool source discovery', () => {
       discovered: 0
     })
     expect(logger.warn).toHaveBeenCalledWith(
-      'tool_source.unavailable',
+      'mcp_server.unavailable',
       expect.objectContaining({
-        sourceId: 'figma',
+        serverId: 'figma',
         stage: 'connect',
         code: 'TOOL_SOURCE_UNAVAILABLE',
         cause: 'spawn failed with [REDACTED]'
@@ -730,7 +730,7 @@ describe('tool source secrets', () => {
     const results = await service.syncStored()
 
     expect(results).toHaveLength(1)
-    expect(results[0]).toMatchObject({ sourceId: 'figma', status: 'healthy', created: 1 })
+    expect(results[0]).toMatchObject({ serverId: 'figma', status: 'healthy', created: 1 })
     expect(service.listDefinitions().map((definition) => definition.toolName)).toEqual([
       'export_psd',
       'refresh'
@@ -749,12 +749,12 @@ describe('tool source secrets', () => {
 
     expect(results).toEqual([
       expect.objectContaining({
-        sourceId: 'figma',
+        serverId: 'figma',
         status: 'unavailable',
         errorCode: 'TOOL_SOURCE_CONFIG_INVALID'
       })
     ])
-    const unavailable = auditRows(db, 'tool_source.unavailable')
+    const unavailable = auditRows(db, 'mcp_server.unavailable')
     expect(
       unavailable.some((row) => (JSON.parse(row.metadata_json) as { stage?: string }).stage === 'config')
     ).toBe(true)
@@ -775,7 +775,7 @@ describe('tool approval', () => {
     const mismatch = expectAppError(() => service.approve('figma', 'export_psd', 'f'.repeat(64)))
     expect(mismatch.code).toBe('TOOL_SCHEMA_CHANGED')
     expect(mismatch.details).toEqual({
-      sourceId: 'figma',
+      serverId: 'figma',
       toolName: 'export_psd',
       expectedSchemaHash: 'f'.repeat(64),
       actualSchemaHash: definition.schemaHash
@@ -873,7 +873,7 @@ describe('tool invocation', () => {
 
     expect(value.clients.calls).toHaveLength(2)
     expect(value.clients.calls[0]).toMatchObject({
-      sourceId: 'figma',
+      serverId: 'figma',
       name: 'export_psd',
       args: { query: 'top-secret-arg' }
     })
@@ -884,7 +884,7 @@ describe('tool invocation', () => {
     expect(calls).toHaveLength(2)
     const metadata = JSON.parse(calls[0]!.metadata_json) as Record<string, unknown>
     expect(metadata).toMatchObject({
-      sourceId: 'figma',
+      serverId: 'figma',
       toolName: 'export_psd',
       modelName: 'mcp.figma.export_psd@1',
       outcome: 'completed'
@@ -1204,7 +1204,7 @@ describe('tool invocation', () => {
     await expect(value.service.listRemoteTools('figma')).rejects.toMatchObject({
       code: 'TOOL_SOURCE_UNAVAILABLE'
     })
-    const failures = auditRows(value.db, 'tool_source.list_tools_failed')
+    const failures = auditRows(value.db, 'mcp_server.list_tools_failed')
     expect(failures).toHaveLength(1)
     expect(failures[0]).toMatchObject({ outcome: 'failed', target_id: 'figma' })
 

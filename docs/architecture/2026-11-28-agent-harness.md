@@ -516,7 +516,7 @@ type AgentChunk =
         maxTokens: number
         responseFormat: 'json' | null
         systemHash: string
-        systemPolicyVersion?: string
+        systemPromptVersion?: string
         contextHash: string
         outputContractHash?: string
       }
@@ -826,7 +826,7 @@ interface SkillPackage {
 - 加载前校验 manifest、文件数、大小、编码和路径。
 - Skill 的实际有效工具集是 definition 白名单与所有 active Skill 能力的交集；Skill 不能扩大权限，但可以收窄权限。
 - Skill hash 或允许工具变化后重新审批。
-- Skill 审批记录独立保存 `approved_at` 与 `approval_source`，进入待重审时清空。
+- Skill 审批记录独立保存 `approved_at` 与 `approval_trigger`，进入待重审时清空。
 - 只加载启用版本的指令与参考资源。
 - Skill 可包含脚本示例，但示例默认不执行。
 - 动态脚本由当前 run 生成，保存脚本 hash，不保存源码到业务版本。
@@ -957,7 +957,7 @@ Harness 不把 run 当作发起后只能等待的黑盒。run 期间存在三类
   `usedDefault=true`；无默认值则步骤失败，错误码 `AGENT_ASK_TIMED_OUT`。
 - 问答与答案都是持久结构化事件。答案作为用户上下文参与后续步骤，不作为系统指令。
 - ask_user 不替代审批：需要审批的动作仍走 approval 流程，问答结果不能替代审批或改变工具授权。
-- 调试对话这类交互式定义使用 `ambiguityPolicy: 'ask'`；完成 proposal 或失败结果中的
+- 调试对话这类交互式定义使用 `ambiguityHandling: 'ask'`；完成 proposal 或失败结果中的
   `openQuestions` 由运行面板展示，不能只写入事件链而丢失消费端。
 
 ### 10.2 转向与上下文补充
@@ -982,7 +982,7 @@ Harness 不把 run 当作发起后只能等待的黑盒。run 期间存在三类
 
 ### 10.3 歧义输入策略
 
-AgentDefinition 声明 `ambiguityPolicy`：
+AgentDefinition 声明 `ambiguityHandling`：
 
 - `fail_with_questions`（默认）：输入歧义且无法用只读工具消除时，run 失败，proposal 或错误
   携带 `openQuestions`，业务把问题展示给用户后重新发起。
@@ -1044,7 +1044,7 @@ UI 文本 token delta 可以合并保存，避免无意义碎片；任何能驱�
 
 Harness 包只定义接口，Sidecar 实现：
 
-- `agent_sessions`（surface、scope、标题、状态与归档标记）
+- `agent_sessions`（entrypoint、scope、标题、状态与归档标记）
 - `agent_runs`（`parent_run_id`、`depth`、`caused_by_run_id`、快照引用与租约）
 - `agent_messages`（合并后的消息）
 - `agent_events`（append-only，单调度器写入）
@@ -1196,7 +1196,7 @@ proposal schema，再创建 `Live2DEditRun`。`Live2DEditRun.agent_run_id` 必�
 - 取消和超时先取消 Agent run，再终止工具和沙箱进程树。
 - Binder、Provider 和沙箱产生未知副作用时标为 `unknown_outcome`，不自动重试。
 - 不允许子 Agent 提升权限或读取未分配的上下文。
-- 用户回答、转向指示与注入上下文都是数据：按用户上下文处理，不改变 system policy、工具
+- 用户回答、转向指示与注入上下文都是数据：按用户上下文处理，不改变 system prompt、工具
   白名单或审批等级。
 - 日志和审计脱敏，不保存 secret。
 

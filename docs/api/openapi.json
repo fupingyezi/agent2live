@@ -12230,7 +12230,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "surface": {
+                  "entrypoint": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 64
@@ -12262,7 +12262,7 @@
                   }
                 },
                 "required": [
-                  "surface",
+                  "entrypoint",
                   "scope"
                 ],
                 "additionalProperties": false
@@ -12415,10 +12415,10 @@
           "智能体"
         ],
         "summary": "列出阶段会话历史",
-        "description": "按 surface 与完整 scope 查询有用户消息的 Session，默认排除归档项。",
+        "description": "按 entrypoint 与完整 scope 查询有用户消息的 Session，默认排除归档项。",
         "parameters": [
           {
-            "name": "surface",
+            "name": "entrypoint",
             "in": "query",
             "required": true,
             "schema": {
@@ -34306,9 +34306,9 @@
             ],
             "description": "模型执行或工具工作流执行。取值：`model` 模型循环执行；`tool_workflow` 固定工具工作流执行。"
           },
-          "systemPolicy": {
+          "systemPrompt": {
             "type": "string",
-            "description": "固定的系统策略"
+            "description": "固定的系统提示词"
           },
           "allowedTools": {
             "type": "array",
@@ -34351,7 +34351,7 @@
             "type": "string",
             "description": "输出 proposal schema"
           },
-          "ambiguityPolicy": {
+          "ambiguityHandling": {
             "type": "string",
             "enum": [
               "fail_with_questions",
@@ -34402,11 +34402,11 @@
           "id",
           "version",
           "executionMode",
-          "systemPolicy",
+          "systemPrompt",
           "allowedTools",
           "toolSideEffects",
           "proposalSchema",
-          "ambiguityPolicy",
+          "ambiguityHandling",
           "projection",
           "limits",
           "internal"
@@ -34418,11 +34418,11 @@
           "id": "agent.debug.chat",
           "version": "1.0.0",
           "executionMode": "model",
-          "systemPolicy": "Return one diagnostic JSON object.",
+          "systemPrompt": "Return one diagnostic JSON object.",
           "allowedTools": [],
           "toolSideEffects": [],
           "proposalSchema": "agent-debug-chat/1",
-          "ambiguityPolicy": "fail_with_questions",
+          "ambiguityHandling": "fail_with_questions",
           "projection": {
             "id": "agent.debug.chat.context",
             "version": "1.0.0"
@@ -34516,11 +34516,11 @@
                 "enum": [
                   "system"
                 ],
-                "description": "角色：system。取值：`system` 系统策略。"
+                "description": "角色：system。取值：`system` 系统提示词。"
               },
               "text": {
                 "type": "string",
-                "description": "系统策略正文"
+                "description": "系统提示词正文"
               },
               "at": {
                 "type": "number",
@@ -34710,7 +34710,7 @@
             "type": "string",
             "description": "会话 ID"
           },
-          "surface": {
+          "entrypoint": {
             "type": "string",
             "nullable": true,
             "description": "使用该 Session 的产品区域"
@@ -34793,7 +34793,7 @@
         },
         "required": [
           "id",
-          "surface",
+          "entrypoint",
           "scope",
           "title",
           "titleSource",
@@ -34811,7 +34811,7 @@
         "description": "一段可复用 Agent 上下文及其界面状态。消息包含 system、user、assistant、tool 四类角色，由运行事件投影。",
         "example": {
           "id": "ases_01M8Y3K2E03MJB0B8WXY25D759",
-          "surface": "live2d.layers",
+          "entrypoint": "live2d.layers",
           "scope": {
             "kind": "live2dDocument",
             "id": "l2ddoc_01M8Y3K2E03MJB0B8WXY25D759"
@@ -34872,7 +34872,7 @@
             "type": "string",
             "description": "会话 ID"
           },
-          "surface": {
+          "entrypoint": {
             "type": "string",
             "description": "产品区域"
           },
@@ -34937,7 +34937,7 @@
         },
         "required": [
           "id",
-          "surface",
+          "entrypoint",
           "scope",
           "title",
           "titleSource",
@@ -34953,7 +34953,7 @@
         "description": "阶段历史列表中的一条会话。",
         "example": {
           "id": "ases_01M8Y3K2E03MJB0B8WXY25D759",
-          "surface": "live2d.psd",
+          "entrypoint": "live2d.psd",
           "scope": {
             "kind": "live2dDocument",
             "id": "l2ddoc_01M8Y3K2E03MJB0B8WXY25D759"

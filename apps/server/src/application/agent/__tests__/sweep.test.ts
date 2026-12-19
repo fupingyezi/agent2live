@@ -418,7 +418,7 @@ describe('sweepInterruptedRuns', () => {
       clock,
       ids,
       ownerId: 'worker-a',
-      ownLeasePolicy: 'residual'
+      startupLeaseInterpretation: 'treatAsStale'
     })
 
     expect(results).toEqual([{ runId: 'arun_residual', decision: 'unknown_outcome' }])
@@ -449,7 +449,7 @@ describe('sweepInterruptedRuns', () => {
       clock,
       ids,
       ownerId: 'worker-a',
-      ownLeasePolicy: 'live'
+      startupLeaseInterpretation: 'treatAsActive'
     })
     // 运行期扫描看到的是本进程仍存活的循环：既不收敛也不写审计。
     expect(liveResults).toEqual([])
@@ -464,7 +464,7 @@ describe('sweepInterruptedRuns', () => {
       clock,
       ids,
       ownerId: 'worker-a',
-      ownLeasePolicy: 'residual'
+      startupLeaseInterpretation: 'treatAsStale'
     })
     expect(residualResults).toEqual([
       { runId: 'arun_running', decision: 'unknown_outcome' },
@@ -560,7 +560,7 @@ describe('sweepInterruptedRuns', () => {
   })
 
   it('converges expired own leases in both sweep modes', async () => {
-    for (const ownLeasePolicy of ['live', 'residual'] as const) {
+    for (const startupLeaseInterpretation of ['treatAsActive', 'treatAsStale'] as const) {
       const events = await buildEvents('arun_expired', [
         { kind: 'tool.call.requested', call: { id: 'c1', name: 'psd.patch', argumentsJson: '{}' } },
         { kind: 'tool.call.started', callId: 'c1' }
@@ -576,7 +576,7 @@ describe('sweepInterruptedRuns', () => {
         clock,
         ids,
         ownerId: 'worker-a',
-        ownLeasePolicy
+        startupLeaseInterpretation
       })
 
       expect(results).toEqual([{ runId: 'arun_expired', decision: 'unknown_outcome' }])
@@ -836,7 +836,7 @@ describe('sweepInterruptedRuns with the real store', () => {
       clock,
       ids,
       ownerId: 'boot',
-      ownLeasePolicy: 'residual'
+      startupLeaseInterpretation: 'treatAsStale'
     })
 
     expect(results).toEqual([{ runId: 'arun_residual', decision: 'unknown_outcome' }])

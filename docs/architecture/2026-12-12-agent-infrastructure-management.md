@@ -61,7 +61,7 @@ Agent Management API
 | Provider 管理    | `apps/server/src/domains/provider`                        | API 和存储保持不变，只移动 renderer 路由                           |
 | Agent Harness    | `packages/agent-runtime/src/harness`                      | 继续作为唯一运行门面                                               |
 | Agent 工具与审批 | `agent_tool_invocations`、`agent_approvals`、PolicyEngine | 不新增执行通道                                                     |
-| MCP 工具发现     | `apps/server/src/application/mcp/tool-source.ts`          | 扩展 transport 与 server 管理                                      |
+| MCP 工具发现     | `apps/server/src/application/mcp/tool-server.ts`          | 扩展 transport 与 server 管理                                      |
 | MCP JSON Schema  | `application/mcp/json-schema.ts`                          | 自定义 HTTP 工具也复用                                             |
 | Skill Runtime    | `agent_skills`、`createDiskSkillStore`                    | 增加来源、安装、删除和桌宠投影                                     |
 | 外部 Agent 接口  | `packages/agent-runtime/src/external/adapter.ts`          | 实现 Claude/Codex Adapter 与注册                                   |
@@ -192,7 +192,7 @@ packages/contracts/src/agent/
 - 所有 DTO `.strict()`。
 - 扩展 DTO 的 `source` 为 `builtin | custom`，`extensionKind` 为 `tool | mcp | skill`。
 - 智能体 DTO 的 `source` 为 `builtin | external`；不再使用 `external-app`。
-- 公开路由已经限定为桌宠管理面，DTO 不携带 `surface`、`stage` 或 `workbench` 字段。
+- 公开路由已经限定为桌宠管理面，DTO 不携带 `entrypoint`、`stage` 或 `workbench` 字段。
 - 所有时间保持 Unix ms，由服务端统一 JSON serializer 决定输出表示。
 - secret 字段只允许出现在服务端内部类型，不进入 renderer DTO。
 
@@ -246,7 +246,7 @@ apps/server/src/application/mcp/
   safe-fetch.ts      HTTPS/loopback、DNS、重定向校验
   server-config.ts   discriminated union 与持久化归一化
   config-import.ts   mcpServers/servers/single 导入解析
-  tool-source.ts     工具发现、命名与注册
+  tool-server.ts     工具发现、命名与注册
   register.ts        启动时注册可用工具
   json-schema.ts     MCP 与自定义 HTTP 工具共用
 ```
@@ -1342,7 +1342,7 @@ apps/desktop/src/renderer/studio/assets/providers/
 
 - MCP 和自定义 HTTP 工具结果继续标记 `trust: untrusted-external`。
 - 超限结果进入 artifact，只返回摘要。
-- Skill 内容只作为上下文数据，不能改变 system policy 或工具权限。
+- Skill 内容只作为上下文数据，不能改变 system prompt 或工具权限。
 - renderer 不展示原始 secret、进程环境或命令完整输出。
 
 ### 15.4 审计
@@ -1398,7 +1398,7 @@ HTTP 层会落成 `SYS_INTERNAL`；`PET_RESOURCE_IN_USE` 也没有实现。两�
 ### 17.1 Contracts
 
 - 所有 DTO 拒绝额外字段。
-- DTO 不包含 `surface`、`stage` 或 `workbench` 字段。
+- DTO 不包含 `entrypoint`、`stage` 或 `workbench` 字段。
 - `PetExtensionItem` 按 `extensionKind` 正确收窄，不接受 `metadata: unknown` 绕过类型约束。
 - `source=builtin` 的 DTO 固定 `readOnly=true`，`source=custom` 固定 `readOnly=false`。
 - 自定义工具 manifest 只接受 HTTP 执行。

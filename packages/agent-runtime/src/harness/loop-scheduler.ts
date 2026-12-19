@@ -34,7 +34,7 @@ import {
   rebuildHistory,
   verifyEventChain,
   verifyReplay,
-  verifySystemPolicy
+  verifySystemPrompt
 } from '../replay/rebuild'
 import type { SkillRuntime } from '../skills/runtime'
 import type { LoadedSkill } from '../skills/types'
@@ -161,13 +161,13 @@ async function loadSessionPrefix(input: {
         seq: replay.seq
       })
     }
-    const systemCheck = verifySystemPolicy(
+    const systemCheck = verifySystemPrompt(
       input.existing,
-      input.definition.systemPolicy,
-      input.definition.systemPolicyVersion
+      input.definition.systemPrompt,
+      input.definition.systemPromptVersion
     )
     if (systemCheck === 'system_changed') {
-      throw new AgentRuntimeError('AGENT_SYSTEM_POLICY_CHANGED', {
+      throw new AgentRuntimeError('AGENT_SYSTEM_PROMPT_CHANGED', {
         reason: 'SYSTEM_HASH_MISMATCH'
       })
     }
@@ -539,7 +539,7 @@ export async function startLoop(
       outputContract: compileOutputContract(definition.outputSchema, definition.proposalSchema),
       assemble: async (input) => {
         const assembled = await assembleContext({
-          systemPolicy: definition.systemPolicy,
+          systemPrompt: definition.systemPrompt,
           projection: definition.projection,
           snapshot: input.snapshot,
           steers: input.steers,

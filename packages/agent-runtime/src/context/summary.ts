@@ -16,7 +16,7 @@ import type { CompiledOutputContract } from '../output/contract'
 /** 单次摘要请求的输出上限：结构化摘要不需要长文本。 */
 export const SUMMARY_MAX_TOKENS = 2048
 
-export const RUN_CONTEXT_SUMMARY_SYSTEM_POLICY = [
+export const RUN_CONTEXT_SUMMARY_SYSTEM_PROMPT = [
   '你是上下文压缩器。把给定对话片段压缩成结构化摘要。',
   '返回 JSON 对象：summary 为总体摘要，messages 按片段顺序给出每条消息的角色与要点。',
   '保留任务目标、关键约束、工具调用与结果结论、未决问题；不要编造未出现的信息。'
@@ -74,7 +74,7 @@ export interface StructuredSummaryRequest<T> {
   signal: AbortSignal
   schema: z.ZodType<T>
   responseSchemaName: string
-  systemPolicy: string
+  systemPrompt: string
   outputContract: CompiledOutputContract
   userPayload: unknown
   maxTokens?: number
@@ -130,7 +130,7 @@ async function summaryChat(
 export async function requestStructuredSummary<T>(
   input: StructuredSummaryRequest<T>
 ): Promise<{ value: T; usage: AgentUsage | null }> {
-  const systemText = `${input.systemPolicy}\n\n${input.outputContract.promptText}`
+  const systemText = `${input.systemPrompt}\n\n${input.outputContract.promptText}`
   const messages: AgentMessage[] = [
     { role: 'system', text: systemText },
     { role: 'user', text: JSON.stringify(input.userPayload) }

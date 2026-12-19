@@ -35,11 +35,11 @@ const definition: AgentDefinition = {
   id: 'test',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: '',
+  systemPrompt: '',
   allowedTools: ['layer.read', 'layer.preview'],
   outputSchema: z.object({}),
   proposalSchema: 'test-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 }

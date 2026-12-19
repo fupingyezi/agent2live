@@ -37,11 +37,11 @@ const definition: AgentDefinition = {
   id: 'test.lease',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: 'sys',
+  systemPrompt: 'sys',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }),
   proposalSchema: 'test-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 }
@@ -50,7 +50,7 @@ const askDefinition: AgentDefinition = {
   ...definition,
   id: 'test.lease.ask',
   allowedTools: ['agent.ask_user'],
-  ambiguityPolicy: 'ask',
+  ambiguityHandling: 'ask',
   limits: {}
 }
 
@@ -190,14 +190,14 @@ function memoryStore(now: () => number) {
     async ensureSession(record: NewAgentSessionRecord) {
       const existing = [...sessions.values()].find(
         (session) =>
-          session.surface === record.surface &&
+          session.entrypoint === record.entrypoint &&
           session.scope?.kind === record.scope.kind &&
           session.scope.id === record.scope.id
       )
       if (existing) return { session: existing, created: false }
       const session = {
         id: record.id,
-        surface: record.surface,
+        entrypoint: record.entrypoint,
         scope: record.scope,
         title: record.title,
         titleSource: record.titleSource,
@@ -259,7 +259,7 @@ function memoryStore(now: () => number) {
       if (!sessions.has(record.sessionId)) {
         sessions.set(record.sessionId, {
           id: record.sessionId,
-          surface: null,
+          entrypoint: null,
           scope: null,
           title: '新会话',
           titleSource: 'auto',

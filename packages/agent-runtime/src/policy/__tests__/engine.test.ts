@@ -7,11 +7,11 @@ const definition = {
   id: 'test',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: '',
+  systemPrompt: '',
   allowedTools: ['t'],
   outputSchema: z.object({}),
   proposalSchema: 'test-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 } satisfies AgentDefinition

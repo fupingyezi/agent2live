@@ -38,11 +38,11 @@ const definitions: AgentDefinitionDebugDto[] = [
     id: 'test.agent',
     version: '1.0.0',
     executionMode: 'model',
-    systemPolicy: 'test policy',
+    systemPrompt: 'test policy',
     allowedTools: ['document.read'],
     toolSideEffects: [{ toolId: 'document.read', sideEffect: 'read' }],
     proposalSchema: 'test-proposal/1',
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: { tokenBudget: 10_000 },
     internal: false
@@ -156,7 +156,7 @@ async function seedSession(store: AgentStore): Promise<string> {
   const sessionId = newId('agentSession')
   await store.ensureSession({
     id: sessionId,
-    surface: 'agent.debug',
+    entrypoint: 'agent.debug',
     scope: { kind: 'test', id: sessionId },
     title: '审计测试',
     titleSource: 'auto',

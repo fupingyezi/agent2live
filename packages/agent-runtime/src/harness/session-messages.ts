@@ -146,13 +146,13 @@ function finalAssistantMessage(
 }
 
 function systemMessage(run: AgentRunRecord, definition: AgentDefinition | null): AgentSessionMessage | null {
-  if (definition === null || definition.kind === 'pipeline' || definition.systemPolicy.length === 0) {
+  if (definition === null || definition.kind === 'pipeline' || definition.systemPrompt.length === 0) {
     return null
   }
   return {
     id: `sys:${run.id}`,
     role: 'system',
-    text: definition.systemPolicy.slice(0, AGENT_SESSION_LIMITS.messageText),
+    text: definition.systemPrompt.slice(0, AGENT_SESSION_LIMITS.messageText),
     at: run.createdAt,
     runId: run.id
   }

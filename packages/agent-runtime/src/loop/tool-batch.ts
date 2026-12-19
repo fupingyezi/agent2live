@@ -573,7 +573,7 @@ function pushToolResultMessage(
   const message = toolResultMessage(call, result)
   history.push(message)
   const seq = toolResultSeqs?.get(call.id)
-  if (seq !== undefined) input.historyOrigins?.set(message, seq)
+  if (seq !== undefined) input.messageEventSeq?.set(message, seq)
 }
 
 /**
@@ -853,7 +853,7 @@ async function appendToolAdditionalContexts(
     source: 'tool',
     contextHash: hashCanonical({ toolContexts: normalized })
   })
-  input.historyOrigins?.set(message, input.emitter.state().lastSeq)
+  input.messageEventSeq?.set(message, input.emitter.state().lastSeq)
 }
 
 /** 按原调用顺序处理一次 assistant 消息的全部工具调用；返回非空表示本 run 在此终止。 */

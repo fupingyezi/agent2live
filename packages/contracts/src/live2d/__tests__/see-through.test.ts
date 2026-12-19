@@ -9,7 +9,7 @@ import {
 const SHA = 'a'.repeat(64)
 const NOW = '2026-11-09T10:00:00.000Z'
 
-describe('see-through v1 contract', () => {
+describe('See-through v1 contract', () => {
   it('accepts a strict upload response', () => {
     expect(
       uploadResponseSchema.parse({

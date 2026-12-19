@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import {
-  markModelHandoffReadyInputSchema,
+  markHandoffReadyInputSchema,
   recordModelStageValidationInputSchema,
   startLive2DRigAgentRunInputSchema,
   startModelBuildInputSchema
@@ -113,7 +113,7 @@ export function registerLive2DRigRoutes(app: FastifyInstance, deps: Live2DRigRou
   app.post('/api/v1/live2d-project-versions/:id/handoff-ready', async (request, reply) => {
     const { id } = request.params as { id: string }
     const expected = ifMatch(request)
-    const input = markModelHandoffReadyInputSchema.parse(request.body ?? {})
+    const input = markHandoffReadyInputSchema.parse(request.body ?? {})
     const body = deps.live2dBuilds.markHandoffReady(id, input.buildId, expected, idsOf(request))
     reply.header('etag', etagFor(body.rowVersion))
     return body

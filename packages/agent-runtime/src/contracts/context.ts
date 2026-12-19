@@ -20,6 +20,7 @@ export interface ProjectionInput {
   injected: readonly string[]
 }
 
+/** 上下文投影：从业务快照派生出交给模型的上下文节，版本标识参与请求 hash。 */
 export interface ContextProjection {
   id: string
   version: string

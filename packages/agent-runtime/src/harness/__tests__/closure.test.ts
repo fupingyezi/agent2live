@@ -54,11 +54,11 @@ const definition: AgentDefinition = {
   id: 'fixture.closure',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: 'fixture system',
+  systemPrompt: 'fixture system',
   allowedTools: ['fixture.echo'],
   outputSchema: z.object({ echo: z.string() }),
   proposalSchema: 'fixture-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection,
   limits: {}
 }
@@ -87,14 +87,14 @@ function memoryStore() {
     async ensureSession(record: NewAgentSessionRecord) {
       const existing = [...sessions.values()].find(
         (session) =>
-          session.surface === record.surface &&
+          session.entrypoint === record.entrypoint &&
           session.scope?.kind === record.scope.kind &&
           session.scope.id === record.scope.id
       )
       if (existing) return { session: existing, created: false }
       const session = {
         id: record.id,
-        surface: record.surface,
+        entrypoint: record.entrypoint,
         scope: record.scope,
         title: record.title,
         titleSource: record.titleSource,
@@ -153,7 +153,7 @@ function memoryStore() {
       if (!sessions.has(record.sessionId)) {
         sessions.set(record.sessionId, {
           id: record.sessionId,
-          surface: null,
+          entrypoint: null,
           scope: null,
           title: '新会话',
           titleSource: 'auto',

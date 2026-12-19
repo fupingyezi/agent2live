@@ -12,11 +12,11 @@ function definition(
     id,
     version: '1.0.0',
     kind: 'single',
-    systemPolicy: `${id} policy`,
+    systemPrompt: `${id} policy`,
     allowedTools,
     outputSchema: z.object({ ok: z.boolean() }).strict(),
     proposalSchema: `${id}/1`,
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: { id: `${id}.context`, version: '1.0.0', project: () => [] },
     limits: {},
     ...patch
@@ -37,7 +37,7 @@ describe('createAgentDefinitionDebugMetadata', () => {
 
     expect(items.map((item) => item.id)).toEqual(['a.agent', 'agent.session.compact', 'b.agent'])
     expect(items[0]).toMatchObject({
-      systemPolicy: 'a.agent policy',
+      systemPrompt: 'a.agent policy',
       projection: { id: 'a.agent.context', version: '1.0.0' },
       toolSideEffects: [
         { toolId: 'tool.one', sideEffect: 'workspace-write' },

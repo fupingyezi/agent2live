@@ -58,7 +58,7 @@ export interface ContextManagerOptions {
   history: AgentMessage[]
   toolResultSeqs: ReadonlyMap<string, number>
   assistantSeqs: Map<number, AgentMessage>
-  historyOrigins: WeakMap<AgentMessage, number>
+  messageEventSeq: WeakMap<AgentMessage, number>
   fromIndex: number
   signal: AbortSignal
   summary: Omit<SummaryCompactionContext, 'stepIndex'> | null
@@ -127,7 +127,7 @@ function compactionInputOf(
   emitter: ChunkEmitter
   budget: RunBudget
   signal: AbortSignal
-  historyOrigins: WeakMap<AgentMessage, number>
+  messageEventSeq: WeakMap<AgentMessage, number>
   summary: (Omit<SummaryCompactionContext, 'stepIndex'> & { stepIndex: number }) | null
 } {
   const { options, calibrator } = runtime
@@ -141,7 +141,7 @@ function compactionInputOf(
     emitter: options.emitter,
     budget: options.budget,
     signal: options.signal,
-    historyOrigins: options.historyOrigins,
+    messageEventSeq: options.messageEventSeq,
     summary:
       options.summary === null ? null : { ...options.summary, stepIndex: options.budget.snapshot().steps }
   }

@@ -50,7 +50,9 @@ const EXPECTED_MIGRATIONS = [
   '0034_remove_agent_approval_proofs',
   '0035_agent_tool_diagnostics',
   '0036_provider_invocation_cache',
-  '0037_pet_model_update'
+  '0037_pet_model_update',
+  '0038_rename_agent_session_entrypoint',
+  '0039_rename_skill_approval_trigger'
 ] as const
 
 let db: Database.Database | null = null
@@ -1388,7 +1390,11 @@ describe('Pet model binding migration', () => {
         database.pragma('foreign_keys = ON')
       }
       expect(database.pragma('foreign_key_check')).toEqual([])
-      expect(migrate(database, migrations).applied).toEqual(['0037_pet_model_update'])
+      expect(migrate(database, migrations).applied).toEqual([
+        '0037_pet_model_update',
+        '0038_rename_agent_session_entrypoint',
+        '0039_rename_skill_approval_trigger'
+      ])
       assertMigratedPetModels(database)
     } finally {
       database.close()

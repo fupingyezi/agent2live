@@ -118,7 +118,7 @@ export class RigAgentService {
       input.sessionId === undefined
         ? await this.deps.agent.createSession(
             {
-              surface: 'live2d.rig',
+              entrypoint: 'live2d.rig',
               scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
               title: intent.slice(0, 80)
             },

@@ -21,7 +21,7 @@ const runParams = params({ id: id('arun') })
 const sessionParams = params({ id: id('ases') })
 
 const sessionListQuerySchema = z.object({
-  surface: z.string().min(1).max(64),
+  entrypoint: z.string().min(1).max(64),
   scopeKind: z.string().min(1).max(64),
   scopeId: z.string().min(1).max(64),
   includeArchived: z.enum(['true', 'false']).optional(),
@@ -116,7 +116,7 @@ export const agentOperations: OperationSpec[] = [
     operationId: 'agent.session.list',
     tag: '智能体',
     summary: '列出阶段会话历史',
-    description: '按 surface 与完整 scope 查询有用户消息的 Session，默认排除归档项。',
+    description: '按 entrypoint 与完整 scope 查询有用户消息的 Session，默认排除归档项。',
     query: sessionListQuerySchema,
     responses: { 200: json('AgentSessionSummaryListResponse') }
   },

@@ -32,7 +32,7 @@ const DEFAULT_MODEL = { connectionId: 'conn_1', modelId: 'vision-1' }
 function summary(overrides: Partial<AgentSessionSummaryDto> = {}): AgentSessionSummaryDto {
   return {
     id: 'ases_1',
-    surface: 'live2d.psd',
+    entrypoint: 'live2d.psd',
     scope: { kind: 'live2dDocument', id: 'doc_1' },
     title: '会话一',
     titleSource: 'auto',
@@ -49,7 +49,7 @@ function summary(overrides: Partial<AgentSessionSummaryDto> = {}): AgentSessionS
 function sessionView(overrides: Partial<AgentSessionViewDto> = {}): AgentSessionViewDto {
   return {
     id: 'ases_1',
-    surface: 'live2d.psd',
+    entrypoint: 'live2d.psd',
     scope: { kind: 'live2dDocument', id: 'doc_1' },
     title: '会话一',
     titleSource: 'auto',
@@ -78,7 +78,7 @@ function renderController() {
   return renderHook(
     () =>
       useAgentSessions({
-        surface: 'live2d.psd',
+        entrypoint: 'live2d.psd',
         scopeKind: 'live2dDocument',
         scopeId: 'doc_1'
       }),

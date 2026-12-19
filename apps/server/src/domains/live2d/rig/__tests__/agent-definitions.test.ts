@@ -44,12 +44,12 @@ describe('live2d rig optimize definition', () => {
   })
 
   it('describes tool-based self-checking and binder-state restrictions', () => {
-    expect(live2dRigOptimizeDefinition.systemPolicy).toContain('rig.validate')
-    expect(live2dRigOptimizeDefinition.systemPolicy).toContain('rig.preview_proposals')
-    expect(live2dRigOptimizeDefinition.systemPolicy).toContain('set_binder_state')
-    expect(live2dRigOptimizeDefinition.systemPolicy).toContain('rootCause')
-    expect(live2dRigOptimizeDefinition.systemPolicy).not.toContain('live2d-rig-edit/1')
-    expect(live2dRigOptimizeDefinition.systemPolicy).not.toContain('verification/1')
+    expect(live2dRigOptimizeDefinition.systemPrompt).toContain('rig.validate')
+    expect(live2dRigOptimizeDefinition.systemPrompt).toContain('rig.preview_proposals')
+    expect(live2dRigOptimizeDefinition.systemPrompt).toContain('set_binder_state')
+    expect(live2dRigOptimizeDefinition.systemPrompt).toContain('rootCause')
+    expect(live2dRigOptimizeDefinition.systemPrompt).not.toContain('live2d-rig-edit/1')
+    expect(live2dRigOptimizeDefinition.systemPrompt).not.toContain('verification/1')
   })
 
   it('projects the frozen rig snapshot and target parts', () => {

@@ -287,9 +287,9 @@ describe('disk skill management', () => {
     await expect(store.getSkill('../outside', ref.version)).resolves.toBeNull()
     expect(
       db
-        .prepare('select approved_at, approval_source from agent_skills where id = ? and version = ?')
+        .prepare('select approved_at, approval_trigger from agent_skills where id = ? and version = ?')
         .get(ref.id, ref.version)
-    ).toEqual({ approved_at: 1234, approval_source: 'manual' })
+    ).toEqual({ approved_at: 1234, approval_trigger: 'manual' })
   })
 
   it('refuses approval when the disk hash no longer matches the reviewed hash', async () => {
@@ -329,9 +329,9 @@ describe('disk skill management', () => {
     })
     expect(
       db
-        .prepare('select approved_at, approval_source from agent_skills where id = ? and version = ?')
+        .prepare('select approved_at, approval_trigger from agent_skills where id = ? and version = ?')
         .get(ref.id, ref.version)
-    ).toEqual({ approved_at: null, approval_source: null })
+    ).toEqual({ approved_at: null, approval_trigger: null })
   })
 
   it('inserts a pending row when content changes before the first approval', async () => {
@@ -420,11 +420,11 @@ describe('run skill bindings', () => {
       id: 'test.skill',
       version: '1.0.0',
       kind: 'single',
-      systemPolicy: 'sys',
+      systemPrompt: 'sys',
       allowedTools: ['layer.read'],
       outputSchema: z.object({ ok: z.boolean() }),
       proposalSchema: 'test-proposal/1',
-      ambiguityPolicy: 'fail_with_questions',
+      ambiguityHandling: 'fail_with_questions',
       projection: null,
       skills: [ref],
       limits: {}

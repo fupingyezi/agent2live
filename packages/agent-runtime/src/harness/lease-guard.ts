@@ -7,7 +7,7 @@ export function assureLeaseHeld(state: HarnessState, runId: string): void {
   if (state.lostLeases.has(runId)) throw new AgentRuntimeError('AGENT_LEASE_LOST', { runId })
 }
 
-/** 循环拿到的是带护栏的 emitter：标记设置后连 ephemeral 通道也不再写。 */
+/** fencing：用租约序号拒绝过期持有者的写操作。循环拿到的是带护栏的 emitter，标记设置后连 ephemeral 通道也不再写。 */
 export function fencedEmitter(state: HarnessState, runId: string, emitter: ChunkEmitter): ChunkEmitter {
   return {
     async emit(body) {

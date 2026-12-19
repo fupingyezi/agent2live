@@ -189,7 +189,7 @@ interface ModelLoopState {
   toolResultSeqs: Map<string, number>
   runtimeMedia: RuntimeMediaTracker
   assistantSeqs: Map<number, AgentMessage>
-  historyOrigins: WeakMap<AgentMessage, number>
+  messageEventSeq: WeakMap<AgentMessage, number>
   contextManager: ContextManager
   warningAnnounced: boolean
   outputRepairs: number
@@ -218,7 +218,7 @@ interface TurnRequest {
     maxTokens: number
     responseFormat: NonNullable<ProviderChatInput['responseFormat']>
     systemHash: string
-    systemPolicyVersion?: string
+    systemPromptVersion?: string
     contextHash: string
     outputContractHash: string
   }
@@ -262,7 +262,7 @@ function createLoopContextManager(
   input: LoopInput,
   provider: { connectionId: string; modelId: string },
   resources: LoopResources,
-  state: Pick<ModelLoopState, 'history' | 'toolResultSeqs' | 'assistantSeqs' | 'historyOrigins'>
+  state: Pick<ModelLoopState, 'history' | 'toolResultSeqs' | 'assistantSeqs' | 'messageEventSeq'>
 ): ContextManager {
   const strategy = resolveCompactionStrategy(input.definition.limits.compactionStrategy)
   return createContextManager({
@@ -279,7 +279,7 @@ function createLoopContextManager(
     history: state.history,
     toolResultSeqs: state.toolResultSeqs,
     assistantSeqs: state.assistantSeqs,
-    historyOrigins: state.historyOrigins,
+    messageEventSeq: state.messageEventSeq,
     fromIndex: input.historyBaseLength ?? input.initialHistory?.length ?? 0,
     signal: input.signal,
     summary: {
@@ -302,13 +302,13 @@ function createModelLoopState(
   const history: AgentMessage[] = [...(input.initialHistory ?? [])]
   // toolResultSeqs 与 assistantSeqs 跨恢复继续填充，压缩事件据此定位持久事件。
   const toolResultSeqs = new Map(input.initialToolResultSeqs ?? [])
-  const historyOrigins = new WeakMap<AgentMessage, number>()
+  const messageEventSeq = new WeakMap<AgentMessage, number>()
   const assistantSeqs = new Map<number, AgentMessage>(input.initialAssistantSeqs)
   const stateInput: LoopInput = {
     ...input,
     capabilities: resources.capabilities,
     messageBudgetTokens: resources.messageBudgetTokens,
-    historyOrigins
+    messageEventSeq
   }
   const baseState = {
     input: stateInput,
@@ -318,7 +318,7 @@ function createModelLoopState(
     toolResultSeqs,
     runtimeMedia: createRuntimeMediaTracker(),
     assistantSeqs,
-    historyOrigins,
+    messageEventSeq,
     warningAnnounced: false,
     outputRepairs: 0,
     outputContinuations: 0,
@@ -432,7 +432,7 @@ async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<Tu
     .listFor(input.allowedTools ?? input.definition.allowedTools)
     .map(toolSpecOf)
   const toolSchemaHash = hashCanonical(toolSpecs)
-  const systemHash = hashCanonical(input.definition.systemPolicy)
+  const systemHash = hashCanonical(input.definition.systemPrompt)
   const responseFormat = responseFormatOf()
   const ordered = chronologicalMessages(step.assembled.messages)
   // requestHash 覆盖请求参数与序列化后的非 system 对话，恢复按同一口径复算校验。
@@ -442,9 +442,9 @@ async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<Tu
     maxTokens: state.resources.maxTokens,
     responseFormat,
     systemHash,
-    ...(input.definition.systemPolicyVersion === undefined
+    ...(input.definition.systemPromptVersion === undefined
       ? {}
-      : { systemPolicyVersion: input.definition.systemPolicyVersion }),
+      : { systemPromptVersion: input.definition.systemPromptVersion }),
     contextHash: step.assembled.contextHash,
     outputContractHash: state.resources.outputContract.schemaHash
   }
@@ -502,7 +502,7 @@ function appendContextUser(
     ...(retainedText === undefined ? {} : { retainedText })
   }
   state.history.push(contextUser)
-  state.historyOrigins.set(contextUser, seq)
+  state.messageEventSeq.set(contextUser, seq)
 }
 
 /** Provider 报上下文超限时走反应式压缩；成功后重放当前用户上下文并让循环重新装配。 */
@@ -564,7 +564,7 @@ async function continueAfterLength(
       stepIndex: step.stepIndex
     })
     const continuationSeq = input.emitter.state().lastSeq
-    state.historyOrigins.set(continuationMessage, continuationSeq)
+    state.messageEventSeq.set(continuationMessage, continuationSeq)
     state.assistantSeqs.set(continuationSeq, continuationMessage)
   }
   // 续写提示以 repair 来源 user 事件落链，保证模型请求与持久历史逐条对齐。
@@ -576,7 +576,7 @@ async function continueAfterLength(
     source: 'repair',
     contextHash: step.assembled.contextHash
   })
-  state.historyOrigins.set(continuationPrompt, input.emitter.state().lastSeq)
+  state.messageEventSeq.set(continuationPrompt, input.emitter.state().lastSeq)
   return null
 }
 
@@ -592,7 +592,7 @@ async function handleToolCallsTurn(
   appendContextUser(state, turn.userMessage, turn.retainedText, turn.emittedUserSeq)
   const assistant: AgentMessage = { role: 'assistant', text: responseText, toolCalls }
   state.history.push(assistant)
-  state.historyOrigins.set(assistant, emittedAssistantSeq)
+  state.messageEventSeq.set(assistant, emittedAssistantSeq)
   state.assistantSeqs.set(emittedAssistantSeq, assistant)
   return runToolBatches(
     state.input,
@@ -635,7 +635,7 @@ async function repairRejectedOutput(
   appendContextUser(state, turn.userMessage, retainedUserText(step.stepInput), turn.emittedUserSeq)
   const rejectedAssistant: AgentMessage = { role: 'assistant', text: responseText }
   state.history.push(rejectedAssistant)
-  state.historyOrigins.set(rejectedAssistant, emittedAssistantSeq)
+  state.messageEventSeq.set(rejectedAssistant, emittedAssistantSeq)
   const repair: AgentMessage = {
     role: 'user',
     text: repairMessage(parsed.issues, state.resources.outputContract.jsonSchema)
@@ -647,7 +647,7 @@ async function repairRejectedOutput(
     source: 'repair',
     contextHash: step.assembled.contextHash
   })
-  state.historyOrigins.set(repair, input.emitter.state().lastSeq)
+  state.messageEventSeq.set(repair, input.emitter.state().lastSeq)
   return null
 }
 

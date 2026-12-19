@@ -19,7 +19,7 @@ import {
   sanitizeAgentContent,
   useAgentSessions
 } from '@renderer/shared'
-import { AGENT_SURFACES } from '../../../agent-surfaces'
+import { AGENT_ENTRYPOINTS } from '../../../agent-entrypoints'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import { startLayerAgentRun } from '../../../api/mutations'
@@ -442,7 +442,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const [selectedCandidateId, setSelectedCandidateId] = React.useState<string | null>(null)
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
   const chat = useAgentSessions({
-    surface: AGENT_SURFACES.psd,
+    entrypoint: AGENT_ENTRYPOINTS.psd,
     scopeKind: 'live2dDocument',
     scopeId: document.id
   })

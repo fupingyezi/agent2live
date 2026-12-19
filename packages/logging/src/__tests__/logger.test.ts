@@ -80,7 +80,7 @@ it('redacts secret keys after normalizing case and punctuation', () => {
   })
 })
 
-it('redacts approval proof and cookie keys', () => {
+it('redacts proof and cookie keys', () => {
   const redacted = redactLogValue({
     proof: 'p',
     cookie: 'c',

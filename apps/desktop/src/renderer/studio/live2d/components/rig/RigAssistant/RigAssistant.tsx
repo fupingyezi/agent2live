@@ -26,7 +26,7 @@ import {
   projectAgentMessages,
   useAgentSessions
 } from '@renderer/shared'
-import { AGENT_SURFACES } from '../../../agent-surfaces'
+import { AGENT_ENTRYPOINTS } from '../../../agent-entrypoints'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
 import { AssetCanvas } from '../../preparation'
 import { EDIT_RUN_STATUS_LABELS, EDIT_RUN_STATUS_TONES } from '../../../edit-run-presentation'
@@ -98,7 +98,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
   const chat = useAgentSessions({
-    surface: AGENT_SURFACES.rig,
+    entrypoint: AGENT_ENTRYPOINTS.rig,
     scopeKind: 'live2dDocument',
     scopeId: document.id
   })

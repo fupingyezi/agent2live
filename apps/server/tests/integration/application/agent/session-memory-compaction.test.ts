@@ -39,11 +39,11 @@ const layerDefinition: AgentDefinition = {
   id: 'test.layer.session',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: 'Layer Session test assistant.',
+  systemPrompt: 'Layer Session test assistant.',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean(), note: z.string() }).strict(),
   proposalSchema: 'test-layer-session/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: {
     id: 'test.layer.session.context',
     version: '1.0.0',
@@ -187,7 +187,7 @@ describe('Session memory compaction integration', () => {
     const { db, store, harness, definition, summaryMode, summaryCalls, mainCalls, mediaCalls } = runtime
     const scope = { kind: 'live2dDocument', id: 'doc_session_memory' }
     const ensured = await harness.ensureSession({
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope
     })
     const sessionId = ensured.session.id
@@ -305,7 +305,7 @@ describe('Session memory compaction integration', () => {
     const { db, store, harness, definition, summaryMode, summaryCalls, mainCalls } = runtime
     const scope = { kind: 'live2dDocument', id: 'doc_session_failure' }
     const ensured = await harness.ensureSession({
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope
     })
     const sessionId = ensured.session.id

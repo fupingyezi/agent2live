@@ -13,7 +13,7 @@ import { compactAssistantHistory, compactHistory } from '../persistence/compacti
 import { budgetErrorCode, type RunBudget } from '../loop/step-budget'
 import { autoCompactThresholdTokens, estimateHistoryTokens, estimateTokens } from './tokens'
 import {
-  RUN_CONTEXT_SUMMARY_SYSTEM_POLICY,
+  RUN_CONTEXT_SUMMARY_SYSTEM_PROMPT,
   SUMMARY_MAX_TOKENS,
   contextSummaryMessageText,
   requestStructuredSummary,
@@ -51,7 +51,7 @@ export interface CompactionRunInput {
   budget: RunBudget
   signal: AbortSignal
   /** 消息对象到来源事件 seq 的映射；实时执行与重放按同一来源核对摘要。 */
-  historyOrigins: WeakMap<AgentMessage, number>
+  messageEventSeq: WeakMap<AgentMessage, number>
   summary: SummaryCompactionContext | null
 }
 
@@ -77,7 +77,7 @@ interface SummarySegmentEntry {
 
 /** 消息来源 seq 优先取显式记录，其次按 assistant/tool 映射回退。 */
 function resolveMessageSeq(input: CompactionRunInput, message: AgentMessage): number | null {
-  const origin = input.historyOrigins.get(message)
+  const origin = input.messageEventSeq.get(message)
   if (origin !== undefined) return origin
   if (message.role === 'assistant') {
     for (const [seq, candidate] of input.assistantSeqs) {
@@ -142,7 +142,7 @@ async function summarizeSegment(
     signal: input.signal,
     schema: runContextSummaryOutputSchema,
     responseSchemaName: 'agent_context_summary',
-    systemPolicy: RUN_CONTEXT_SUMMARY_SYSTEM_POLICY,
+    systemPrompt: RUN_CONTEXT_SUMMARY_SYSTEM_PROMPT,
     outputContract: runSummaryContract,
     userPayload: summaryPayloadOf(segment, input.messageBudgetTokens),
     maxTokens: Math.min(SUMMARY_MAX_TOKENS, input.messageBudgetTokens),
@@ -192,7 +192,7 @@ async function summarizeSegment(
     text: summaryText
   }
   input.history.splice(firstIndex, lastIndex - firstIndex + 1, summaryMessage)
-  input.historyOrigins.set(summaryMessage, eventSeq)
+  input.messageEventSeq.set(summaryMessage, eventSeq)
   return true
 }
 

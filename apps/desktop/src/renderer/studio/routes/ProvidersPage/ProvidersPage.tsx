@@ -90,7 +90,7 @@ const ProviderRow: React.FC<ProviderRowProps> = ({
   >
     <ResourceRow
       logo={model.logo}
-      monogram={model.displayName}
+      avatarLabel={model.displayName}
       name={model.displayName}
       chips={
         <>

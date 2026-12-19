@@ -375,7 +375,7 @@ function readGoldenModelJson(goldenDir: string): Record<string, unknown> {
   return JSON.parse(readFileSync(entries[0]!, 'utf8')) as Record<string, unknown>
 }
 
-/** 模型声明的参数组决定构建校验的必需参数；黄金模型至少要声明一个组 ID。 */
+/** golden = 已知正确的参考模型基线；模型声明的参数组决定构建校验的必需参数，至少要声明一个组 ID。 */
 export function goldenModelParameterId(goldenDir: string): string {
   const model = readGoldenModelJson(goldenDir)
   const groups = Array.isArray(model['Groups']) ? model['Groups'] : []
@@ -900,7 +900,8 @@ export interface PendingApprovalDto {
   runId: string
   toolId: string
   status: string
-  requiresProof: boolean
+  createdAt: number
+  resolvedAt: number | null
 }
 
 export async function pendingApproval(api: ApiClient, runId: string): Promise<PendingApprovalDto | null> {
@@ -912,10 +913,7 @@ export async function pendingApproval(api: ApiClient, runId: string): Promise<Pe
   ).body
 }
 
-export async function approvePendingTool(
-  api: ApiClient,
-  runId: string
-): Promise<{ approval: PendingApprovalDto; proofId: string | null }> {
+export async function approvePendingTool(api: ApiClient, runId: string): Promise<PendingApprovalDto> {
   const outcome = await waitFor(
     async () => ({
       approval: await pendingApproval(api, runId),
@@ -935,12 +933,10 @@ export async function approvePendingTool(
     )
   }
   const approval: PendingApprovalDto = outcome.approval
-  const proof = await api.json<{ proofId: string | null }>(
-    'POST',
-    `/api/v1/agent-approvals/${encodeURIComponent(approval.id)}/decide`,
-    { body: { decision: 'approved' } }
-  )
-  return { approval, proofId: proof.body.proofId }
+  await api.json<undefined>('POST', `/api/v1/agent-approvals/${encodeURIComponent(approval.id)}/decide`, {
+    body: { decision: 'approved' }
+  })
+  return approval
 }
 
 /** SSE 读取到终态帧为止；持久事件按 seq 去重，调用方只断言事实。 */

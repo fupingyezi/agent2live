@@ -101,7 +101,7 @@ export class PetMemoryExtractService {
       if (source.provider === null) throw new Error('source chat provider is unavailable')
 
       const { session: extractionSession } = await this.deps.agent.ensureSession({
-        surface: 'pet.memory.extract',
+        entrypoint: 'pet.memory.extract',
         scope: { kind: 'pet', id: payload.petId }
       })
       const extractionRun = await this.deps.agent.createRun({

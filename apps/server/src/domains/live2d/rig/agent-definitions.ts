@@ -179,7 +179,7 @@ function rigAgentProjection(id: string, version: string): ContextProjection {
   }
 }
 
-const RIG_OPTIMIZE_SYSTEM_POLICY = [
+const RIG_OPTIMIZE_SYSTEM_PROMPT = [
   'You are the Live2D rig editor agent for one frozen rig document.',
   'Use rig.read_state to confirm parameters, parts, layers and binder dependency facts. Never invent ids, layer ids or ranges.',
   'Author typed RigOperations: add, set or remove parameters and parts, and adjust deformers or physics when needed. Target part ids guide part operations; parameter, deformer and physics operations are document-wide. Prefer keeping part edits within the target parts.',
@@ -197,11 +197,11 @@ export const live2dRigOptimizeDefinition: SingleAgentDefinition = {
   id: LIVE2D_RIG_OPTIMIZE_ID,
   version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
   kind: 'single',
-  systemPolicy: RIG_OPTIMIZE_SYSTEM_POLICY,
+  systemPrompt: RIG_OPTIMIZE_SYSTEM_PROMPT,
   allowedTools: [...RIG_OPTIMIZE_TOOL_IDS],
   outputSchema: live2dRigAgentProposalSchema,
   proposalSchema: LIVE2D_RIG_AGENT_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: rigAgentProjection(LIVE2D_RIG_OPTIMIZE_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION),
   limits: {
     tokenBudget: 500_000,

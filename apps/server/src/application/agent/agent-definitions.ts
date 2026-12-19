@@ -17,7 +17,7 @@ const debugContextSchema = z
   })
   .strict()
 
-const DEBUG_CHAT_SYSTEM_POLICY = [
+const DEBUG_CHAT_SYSTEM_PROMPT = [
   'You are the Agent2Live Agent debug conversation assistant.',
   'Answer only from the supplied debug context and Session history.',
   'When a missing fact makes the answer ambiguous, use agent.ask_user instead of guessing.',
@@ -29,7 +29,7 @@ export const agentDebugChatDefinition: SingleAgentDefinition = {
   id: AGENT_DEBUG_CHAT_ID,
   version: AGENT_DEBUG_CHAT_VERSION,
   kind: 'single',
-  systemPolicy: DEBUG_CHAT_SYSTEM_POLICY,
+  systemPrompt: DEBUG_CHAT_SYSTEM_PROMPT,
   allowedTools: ['agent.ask_user'],
   outputSchema: z
     .object({
@@ -37,7 +37,7 @@ export const agentDebugChatDefinition: SingleAgentDefinition = {
     })
     .strict(),
   proposalSchema: 'agent-debug-chat/1',
-  ambiguityPolicy: 'ask',
+  ambiguityHandling: 'ask',
   projection: {
     id: 'agent.debug.chat.context',
     version: '1.0.0',
@@ -73,7 +73,7 @@ export const AGENT_SESSION_COMPACT_VERSION = '1.0.0'
 
 const SUMMARY_INPUT_SECTION_CHARS = 64_000
 
-const COMPACTION_SYSTEM_POLICY = [
+const COMPACTION_SYSTEM_PROMPT = [
   'You are the Session memory compaction engine.',
   'Summarize only the provided transcript and deterministic facts.',
   'The deterministic facts are authoritative. Do not invent run IDs, asset IDs, layer IDs, operations, decisions, or errors.',
@@ -116,11 +116,11 @@ export const agentSessionCompactionDefinition: SingleAgentDefinition = {
   id: AGENT_SESSION_COMPACT_ID,
   version: AGENT_SESSION_COMPACT_VERSION,
   kind: 'single',
-  systemPolicy: COMPACTION_SYSTEM_POLICY,
+  systemPrompt: COMPACTION_SYSTEM_PROMPT,
   allowedTools: [],
   outputSchema: agentSessionSummaryOutputSchema,
   proposalSchema: 'agent-session-summary/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: compactionProjection,
   limits: {
     // 四段输入各截到 64k 字符，保留显式上限兜底避免总输入逼近模型窗口。

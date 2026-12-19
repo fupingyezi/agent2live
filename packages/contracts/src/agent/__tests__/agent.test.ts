@@ -160,7 +160,7 @@ const baseRunDto = {
 
 const baseSessionDto = {
   id: 'ases_01J',
-  surface: 'live2d.layers',
+  entrypoint: 'live2d.layers',
   scope: { kind: 'live2dDocument', id: 'doc_1' },
   title: '图层修改',
   titleSource: 'auto',
@@ -239,7 +239,7 @@ describe('agentSessionDtoSchema', () => {
   it('requires a complete session scope', () => {
     expect(() =>
       createAgentSessionInputSchema.parse({
-        surface: 'live2d.layers',
+        entrypoint: 'live2d.layers',
         scope: { kind: 'live2dDocument', id: '' }
       })
     ).toThrow()
@@ -248,7 +248,7 @@ describe('agentSessionDtoSchema', () => {
   it('accepts a stage history summary and trims its title', () => {
     const summary = agentSessionSummaryDtoSchema.parse({
       id: 'ases_1',
-      surface: 'live2d.psd',
+      entrypoint: 'live2d.psd',
       scope: { kind: 'live2dDocument', id: 'doc_layers' },
       title: '  修复眼睛高光  ',
       titleSource: 'auto',
@@ -265,7 +265,7 @@ describe('agentSessionDtoSchema', () => {
   it('rejects a session title over 80 characters', () => {
     expect(() =>
       createAgentSessionInputSchema.parse({
-        surface: 'live2d.psd',
+        entrypoint: 'live2d.psd',
         scope: { kind: 'live2dDocument', id: 'doc_layers' },
         title: 'x'.repeat(81)
       })
@@ -327,7 +327,7 @@ describe('agentSessionDtoSchema', () => {
       agentSessionDtoSchema.parse({
         ...baseSessionDto,
         id: 'ases_internal',
-        surface: null,
+        entrypoint: null,
         scope: null,
         runs: []
       }).scope

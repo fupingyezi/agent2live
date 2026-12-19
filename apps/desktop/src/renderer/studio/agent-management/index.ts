@@ -23,7 +23,7 @@ export type { AboutDto, PetExtensionGroups } from './api'
 /** 管理面页面骨架、资源卡与行内控件。 */
 export {
   ManagementPage,
-  Monogram,
+  InitialsAvatar,
   PageBar,
   ResourceCard,
   ResourceRow,
@@ -35,7 +35,7 @@ export {
 export type {
   ChipTone,
   ManagementPageProps,
-  MonogramProps,
+  InitialsAvatarProps,
   PageBarProps,
   ResourceCardProps,
   ResourceRowProps,

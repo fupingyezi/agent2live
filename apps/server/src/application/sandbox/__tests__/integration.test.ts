@@ -470,11 +470,11 @@ export async function main(ctx) {
         id: 'test.sandboxHarness',
         version: '1.0.0',
         kind: 'single',
-        systemPolicy: 'run one sandbox script and propose the result',
+        systemPrompt: 'run one sandbox script and propose the result',
         allowedTools: ['sandbox.execute_script'],
         outputSchema: z.object({ summary: z.string() }).strict(),
         proposalSchema: 'sandbox-harness/1',
-        ambiguityPolicy: 'fail_with_questions',
+        ambiguityHandling: 'fail_with_questions',
         projection: null,
         limits: {}
       }

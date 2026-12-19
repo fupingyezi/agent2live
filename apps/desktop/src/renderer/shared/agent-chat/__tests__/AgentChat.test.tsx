@@ -10,7 +10,7 @@ import { AgentChat } from '../components'
 function session(overrides: Partial<AgentSessionSummaryDto> = {}): AgentSessionSummaryDto {
   return {
     id: 'ases_old',
-    surface: 'live2d.psd',
+    entrypoint: 'live2d.psd',
     scope: { kind: 'live2dDocument', id: 'doc_1' },
     title: '旧会话',
     titleSource: 'auto',

@@ -8,7 +8,7 @@ import {
   live2dBoardPromptInputSchema,
   live2dBoardPromptReplaceInputSchema,
   markLive2DPreparationReadyInputSchema,
-  markModelHandoffReadyInputSchema,
+  markHandoffReadyInputSchema,
   openLive2DProjectVersionInputSchema,
   patchLive2DDocumentInputSchema,
   planPreparationInputSchema,
@@ -583,7 +583,7 @@ export const live2dOperations: OperationSpec[] = [
     description:
       '要求构建属于该版本、仍在 validation_pending、必需探针已通过且文档输入未变化；成功后构建与版本进入 handoff_ready，不写入 handed_off。If-Match 是构建当前行版本。',
     params: params({ id: id('l2dpv') }),
-    request: { kind: 'json', schema: markModelHandoffReadyInputSchema },
+    request: { kind: 'json', schema: markHandoffReadyInputSchema },
     headers: ['if-match'],
     responseHeaders: ['etag'],
     responses: { 200: json('Live2DProjectVersionDto') }

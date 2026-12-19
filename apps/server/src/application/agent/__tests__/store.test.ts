@@ -63,7 +63,7 @@ describe('agent session state', () => {
     const { db, store } = setupWithDatabase()
     const record = (id: string, title: string) => ({
       id,
-      surface: 'live2d.psd',
+      entrypoint: 'live2d.psd',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
       title,
       titleSource: 'auto' as const,
@@ -75,7 +75,7 @@ describe('agent session state', () => {
     expect([first.created, second.created]).toEqual([true, true])
 
     const filter = {
-      surface: 'live2d.psd',
+      entrypoint: 'live2d.psd',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
       includeArchived: false,
       limit: 20
@@ -131,7 +131,7 @@ describe('agent session state', () => {
     const created = await store.createSession(
       {
         id: 'ases_touch',
-        surface: 'live2d.psd',
+        entrypoint: 'live2d.psd',
         scope: { kind: 'live2dDocument', id: 'doc_touch' },
         title: '运行时间',
         titleSource: 'auto',
@@ -155,11 +155,11 @@ describe('agent session state', () => {
     expect((await store.getSession(created.session.id))?.updatedAt).toBe(5000)
   })
 
-  it('ensures one scoped session per surface and scope', async () => {
+  it('ensures one scoped session per entrypoint and scope', async () => {
     const store = setup()
     const input = {
       id: 'ases_scope_a',
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
       title: '新会话',
       titleSource: 'auto' as const,
@@ -179,7 +179,7 @@ describe('agent session state', () => {
     const store = setup()
     const created = await store.ensureSession({
       id: 'ases_patch',
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
       title: '新会话',
       titleSource: 'auto' as const,
@@ -204,7 +204,7 @@ describe('agent session memory persistence', () => {
     const store = setup()
     await store.ensureSession({
       id: 'ases_memory_images',
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
       title: '新会话',
       titleSource: 'auto' as const,
@@ -239,7 +239,7 @@ describe('agent session memory persistence', () => {
     const store = setup()
     await store.ensureSession({
       id: 'ases_memory',
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
       title: '新会话',
       titleSource: 'auto' as const,
@@ -441,7 +441,7 @@ describe('createAgentStore', () => {
 
     expect(await store.getSession('ases_shared')).toEqual({
       id: 'ases_shared',
-      surface: null,
+      entrypoint: null,
       scope: null,
       title: '新会话',
       titleSource: 'auto',

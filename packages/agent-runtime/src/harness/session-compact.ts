@@ -119,7 +119,7 @@ async function requestSessionSummary(
     signal,
     schema: agentSessionSummaryOutputSchema,
     responseSchemaName: 'session_summary',
-    systemPolicy: definition.systemPolicy,
+    systemPrompt: definition.systemPrompt,
     outputContract: contract,
     userPayload: {
       previousCheckpoint:

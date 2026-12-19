@@ -44,17 +44,17 @@ export const queryKeys = {
 } as const
 
 export const agentChatKeys = {
-  sessions: (surface: string, scopeKind: string, scopeId: string) =>
-    ['agent-chat', 'sessions', surface, scopeKind, scopeId] as const,
+  sessions: (entrypoint: string, scopeKind: string, scopeId: string) =>
+    ['agent-chat', 'sessions', entrypoint, scopeKind, scopeId] as const,
   session: (sessionId: string) => ['agent-chat', 'session', sessionId] as const
 } as const
 
 export async function listAgentSessions(
-  filter: { surface: string; scopeKind: string; scopeId: string; limit?: number },
+  filter: { entrypoint: string; scopeKind: string; scopeId: string; limit?: number },
   signal?: AbortSignal
 ): Promise<AgentSessionSummaryDto[]> {
   const query = new URLSearchParams({
-    surface: filter.surface,
+    entrypoint: filter.entrypoint,
     scopeKind: filter.scopeKind,
     scopeId: filter.scopeId,
     limit: String(filter.limit ?? 50)
@@ -74,7 +74,7 @@ export function getAgentSession(id: string, signal?: AbortSignal): Promise<Agent
 }
 
 export function createAgentSession(
-  input: { surface: string; scope: { kind: string; id: string }; title?: string },
+  input: { entrypoint: string; scope: { kind: string; id: string }; title?: string },
   idempotencyKey = newIdempotencyKey()
 ): Promise<AgentSessionViewDto> {
   return api.request<AgentSessionViewDto>('/api/v1/agent-sessions', {

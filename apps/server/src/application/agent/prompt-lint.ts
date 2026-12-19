@@ -7,8 +7,8 @@ export interface PromptLintIssue {
   sentences: [string, string]
 }
 
-function normalizedSentences(policy: string): string[] {
-  return policy
+function normalizedSentences(prompt: string): string[] {
+  return prompt
     .split(/\n+/)
     .flatMap((line) => line.match(/[^.!?。！？]+[.!?。！？]?/gu) ?? [])
     .map((sentence) => sentence.replace(/\s+/g, ' ').trim())
@@ -24,7 +24,7 @@ export function lintAgentPrompts(definitions: readonly AgentDefinition[]): Promp
   const issues: PromptLintIssue[] = []
   for (const definition of definitions) {
     if (definition.kind === 'pipeline') continue
-    const sentences = normalizedSentences(definition.systemPolicy)
+    const sentences = normalizedSentences(definition.systemPrompt)
     for (let index = 1; index < sentences.length; index += 1) {
       const previous = sentences[index - 1]!
       const current = sentences[index]!

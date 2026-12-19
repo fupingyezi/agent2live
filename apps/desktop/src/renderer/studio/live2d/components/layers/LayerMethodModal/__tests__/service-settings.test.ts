@@ -24,7 +24,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('see-through service settings', () => {
+describe('See-through service settings', () => {
   it('loads independent settings for both services', () => {
     const storage = memoryStorage({
       [SEE_THROUGH_SETTINGS_STORAGE_KEY]: JSON.stringify({

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { PET_CHAT_SCOPE_KIND, PET_CHAT_SURFACE, type PetRuntimeDto } from '@agent2live/contracts'
+import { PET_CHAT_SCOPE_KIND, PET_CHAT_ENTRYPOINT, type PetRuntimeDto } from '@agent2live/contracts'
 import type { LoadedLive2D, Live2DMetrics } from '@agent2live/live2d-runtime'
 import {
   PET_WINDOW_PANEL_ZONE_WIDTH,
@@ -305,7 +305,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
   const playTap = usePetMotion(model)
   usePetTestControls(model)
   const chat = useAgentSessions({
-    surface: PET_CHAT_SURFACE,
+    entrypoint: PET_CHAT_ENTRYPOINT,
     scopeKind: PET_CHAT_SCOPE_KIND,
     scopeId: runtime.petId
   })

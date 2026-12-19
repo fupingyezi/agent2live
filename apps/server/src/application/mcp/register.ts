@@ -11,7 +11,7 @@ import { AppError } from '../../platform/errors'
 import type { AuditService } from '../../platform/services/audit'
 import type { McpToolCallResult, McpToolDescriptor } from './client'
 import { convertMcpInputSchema, type ConvertedMcpInputSchema } from './json-schema'
-import { mcpContractHash, type ToolDefinitionRecord, type ToolSourceService } from './tool-source'
+import { mcpContractHash, type ToolDefinitionRecord, type ToolSourceService } from './tool-server'
 
 export const MCP_TOOL_VERSION = '1.0.0'
 
@@ -54,7 +54,7 @@ export type McpRegistrationSkipReason =
 
 export interface McpRegistrationSkip {
   definitionId: string
-  sourceId: string
+  serverId: string
   toolName: string
   modelName: string
   reason: McpRegistrationSkipReason
@@ -126,7 +126,7 @@ function appendSkipAudit(audit: Pick<AuditService, 'append'> | undefined, skip: 
       outcome: 'denied',
       requestId: newId('request'),
       traceId: newId('trace'),
-      metadata: { sourceId: skip.sourceId, reason: skip.reason }
+      metadata: { serverId: skip.serverId, reason: skip.reason }
     })
   } catch {
     // 审计不可用不能阻断其余工具注册；跳过原因仍通过返回值暴露给调用方。
@@ -160,7 +160,7 @@ function createHandle(input: {
     async (args, context) => {
       let outcome: McpToolCallResult
       try {
-        outcome = await toolSource.call(definition.sourceId, definition.toolName, args, {
+        outcome = await toolSource.call(definition.serverId, definition.toolName, args, {
           signal: context.signal,
           timeoutMs: MCP_TOOL_CALL_TIMEOUT_MS
         })
@@ -238,7 +238,7 @@ export async function registerApprovedMcpTools(
   const recordSkip = (definition: ToolDefinitionRecord, reason: McpRegistrationSkipReason): void => {
     const skip: McpRegistrationSkip = {
       definitionId: definition.id,
-      sourceId: definition.sourceId,
+      serverId: definition.serverId,
       toolName: definition.toolName,
       modelName: definition.modelName,
       reason
@@ -248,7 +248,7 @@ export async function registerApprovedMcpTools(
   }
 
   const seen = new Set<string>()
-  const bySource = new Map<string, ToolDefinitionRecord[]>()
+  const byServer = new Map<string, ToolDefinitionRecord[]>()
   for (const definition of toolSource.listApproved()) {
     if (definition.status !== 'approved') {
       recordSkip(definition, 'not_approved')
@@ -267,15 +267,15 @@ export async function registerApprovedMcpTools(
       continue
     }
     seen.add(definition.modelName)
-    const group = bySource.get(definition.sourceId)
+    const group = byServer.get(definition.serverId)
     if (group) group.push(definition)
-    else bySource.set(definition.sourceId, [definition])
+    else byServer.set(definition.serverId, [definition])
   }
 
-  for (const [sourceId, definitions] of bySource) {
+  for (const [serverId, definitions] of byServer) {
     let remoteTools: McpToolDescriptor[]
     try {
-      remoteTools = await toolSource.listRemoteTools(sourceId)
+      remoteTools = await toolSource.listRemoteTools(serverId)
     } catch {
       for (const definition of definitions) recordSkip(definition, 'source_unavailable')
       continue

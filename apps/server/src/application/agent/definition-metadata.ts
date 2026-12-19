@@ -25,11 +25,11 @@ export function createAgentDefinitionDebugMetadata(
           id: definition.id,
           version: definition.version,
           executionMode: 'pipeline' as const,
-          systemPolicy: '',
+          systemPrompt: '',
           allowedTools: [],
           toolSideEffects: [],
           proposalSchema: definition.proposalSchema,
-          ambiguityPolicy: 'fail_with_questions' as const,
+          ambiguityHandling: 'fail_with_questions' as const,
           projection: null,
           limits,
           internal: INTERNAL_DEFINITION_IDS.has(definition.id)
@@ -40,14 +40,14 @@ export function createAgentDefinitionDebugMetadata(
         version: definition.version,
         // 调试面板仍按执行引擎展示：kind 是角色，executionMode 是它选定的引擎。
         executionMode: definition.kind === 'workflow' ? ('tool_workflow' as const) : ('model' as const),
-        systemPolicy: definition.systemPolicy,
+        systemPrompt: definition.systemPrompt,
         allowedTools: [...definition.allowedTools],
         toolSideEffects: definition.allowedTools.map((toolId) => ({
           toolId,
           sideEffect: sideEffectOf(toolId)
         })),
         proposalSchema: definition.proposalSchema,
-        ambiguityPolicy: definition.ambiguityPolicy,
+        ambiguityHandling: definition.ambiguityHandling,
         projection:
           definition.projection === null
             ? null

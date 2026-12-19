@@ -19,6 +19,7 @@
 - 密钥不写入数据库，只保存 `secret_ref`。
 - 可变业务实体带 `row_version INTEGER NOT NULL DEFAULT 1` 做乐观并发。
 - 删除默认软删除：`deleted_at INTEGER NULL`；只有纯派生数据允许硬删除。
+- 术语区分：`asset` 指用户上传或系统持有的原始素材（blob、图片、PSD），`artifact` 指 AI 或工具生成的过程产物或结果。
 
 ### 1.1.1 单用户与工作区边界
 
@@ -171,7 +172,7 @@ erDiagram
   MEMORY_ITEMS ||--o| MEMORY_VECTORS : "生成向量"
 ```
 
-Direct 聊天正文、Forward 零写入和 Agent 运行投影是三条独立数据边界，不能只根据图中的 PETS 关系推断它们共享存储。本节 PETS/CONVERSATION/MEMORY 表属于 Phase 3 规划，当前迁移尚未创建；未来桌宠会话可通过 `agent_sessions.surface`、`scope_kind` 与 `scope_id` 定位，不以 `pet_id` 外键建立关系。
+Direct 聊天正文、Forward 零写入和 Agent 运行投影是三条独立数据边界，不能只根据图中的 PETS 关系推断它们共享存储。本节 PETS/CONVERSATION/MEMORY 表属于 Phase 3 规划，当前迁移尚未创建；未来桌宠会话可通过 `agent_sessions.entrypoint`、`scope_kind` 与 `scope_id` 定位，不以 `pet_id` 外键建立关系。
 
 ### 2.5 工具、Skill 与扩展
 
@@ -183,7 +184,7 @@ erDiagram
 ```
 
 MCP 工具的 schema 审批记录在 `mcp_tools.approved_schema_hash`，Skill 审批记录在
-`agent_skills.approved_at` / `approval_source`；扩展启用状态在 `pet_extension_settings`。
+`agent_skills.approved_at` / `approval_trigger`；扩展启用状态在 `pet_extension_settings`。
 统一 Harness 的工具调用与审批审计使用 `agent_tool_invocations` 与 `agent_approvals`，
 不再维护 `tool_grants` / `tool_invocations` / `tool_approvals` 这组旧表。
 
@@ -1137,7 +1138,7 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 | 字段                      | 类型         | 必填 | 约束          | 说明                             |
 | ------------------------- | ------------ | ---- | ------------- | -------------------------------- |
 | `id`                      | TEXT         | 是   | PK            |                                  |
-| `surface`                 | TEXT NULL    | 否   |               | 会话所属 UI 表面，如 studio、pet |
+| `entrypoint`              | TEXT NULL    | 否   |               | 会话所属功能入口，如 studio、pet |
 | `scope_kind`              | TEXT NULL    | 否   |               | 领域作用域类型                   |
 | `scope_id`                | TEXT NULL    | 否   |               | 领域作用域 ID                    |
 | `state_json`              | TEXT         | 是   | JSON          | 草稿、模型选择与滚动位置         |
@@ -1150,8 +1151,8 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 | `created_at`              | INTEGER      | 是   |               |                                  |
 | `updated_at`              | INTEGER      | 是   |               |                                  |
 
-部分唯一索引 `(surface, scope_kind, scope_id)` 只约束 `creation_key IS NULL` 的隐式会话，
-保证同一阶段表面复用同一会话；显式创建不受该索引限制。
+部分唯一索引 `(entrypoint, scope_kind, scope_id)` 只约束 `creation_key IS NULL` 的隐式会话，
+保证同一功能入口复用同一会话；显式创建不受该索引限制。
 
 ### 9.2 `agent_runs`
 
@@ -1276,21 +1277,21 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 
 `agent_skills`：
 
-| 字段              | 类型         | 必填 | 约束                     | 说明                        |
-| ----------------- | ------------ | ---- | ------------------------ | --------------------------- |
-| `id`              | TEXT         | 是   | PK（与 version 联合）    |                             |
-| `version`         | TEXT         | 是   | PK（与 id 联合）         | SemVer                      |
-| `hash`            | TEXT         | 是   |                          | 整包 hash                   |
-| `manifest_json`   | TEXT         | 是   | JSON                     | `skill-manifest/1`          |
-| `status`          | TEXT         | 是   | enum                     | `active/pending_reapproval` |
-| `source`          | TEXT         | 是   | `builtin/custom`         |                             |
-| `included_in_pet` | INTEGER      | 是   | 0/1                      |                             |
-| `model_invocable` | INTEGER      | 是   | 0/1                      |                             |
-| `user_invocable`  | INTEGER      | 是   | 0/1                      |                             |
-| `approved_at`     | INTEGER NULL | 否   |                          |                             |
-| `approval_source` | TEXT NULL    | 否   | `manual/auto_activation` |                             |
-| `lifecycle`       | TEXT         | 是   | `active/deleted`         |                             |
-| `created_at`      | INTEGER      | 是   |                          |                             |
+| 字段               | 类型         | 必填 | 约束                     | 说明                        |
+| ------------------ | ------------ | ---- | ------------------------ | --------------------------- |
+| `id`               | TEXT         | 是   | PK（与 version 联合）    |                             |
+| `version`          | TEXT         | 是   | PK（与 id 联合）         | SemVer                      |
+| `hash`             | TEXT         | 是   |                          | 整包 hash                   |
+| `manifest_json`    | TEXT         | 是   | JSON                     | `skill-manifest/1`          |
+| `status`           | TEXT         | 是   | enum                     | `active/pending_reapproval` |
+| `source`           | TEXT         | 是   | `builtin/custom`         |                             |
+| `included_in_pet`  | INTEGER      | 是   | 0/1                      |                             |
+| `model_invocable`  | INTEGER      | 是   | 0/1                      |                             |
+| `user_invocable`   | INTEGER      | 是   | 0/1                      |                             |
+| `approved_at`      | INTEGER NULL | 否   |                          |                             |
+| `approval_trigger` | TEXT NULL    | 否   | `manual/auto_activation` |                             |
+| `lifecycle`        | TEXT         | 是   | `active/deleted`         |                             |
+| `created_at`       | INTEGER      | 是   |                          |                             |
 
 `agent_skill_bindings`：
 
@@ -1530,14 +1531,14 @@ CREATE INDEX agent_run_inputs_queue
 CREATE INDEX agent_session_images_recent
   ON agent_session_images(session_id, created_at DESC);
 CREATE INDEX agent_sessions_stage_history
-  ON agent_sessions(surface, scope_kind, scope_id, archived_at, updated_at DESC);
+  ON agent_sessions(entrypoint, scope_kind, scope_id, archived_at, updated_at DESC);
 CREATE UNIQUE INDEX agent_sessions_creation_key
   ON agent_sessions(creation_key)
   WHERE creation_key IS NOT NULL;
 CREATE UNIQUE INDEX agent_sessions_implicit_scope
-  ON agent_sessions(surface, scope_kind, scope_id)
+  ON agent_sessions(entrypoint, scope_kind, scope_id)
   WHERE creation_key IS NULL
-    AND surface IS NOT NULL
+    AND entrypoint IS NOT NULL
     AND scope_kind IS NOT NULL
     AND scope_id IS NOT NULL;
 CREATE INDEX mcp_tools_server

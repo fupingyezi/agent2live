@@ -166,13 +166,13 @@ export interface HarnessDeps {
 /** 唯一 Agent 运行时门面：run 生命周期、运行中交互与事件订阅。 */
 export interface AgentHarness {
   ensureSession(input: {
-    surface: string
+    entrypoint: string
     scope: { kind: string; id: string }
     state?: AgentSessionState
   }): Promise<{ session: AgentSessionRecord; created: boolean }>
   createSession(
     input: {
-      surface: string
+      entrypoint: string
       scope: { kind: string; id: string }
       title?: string
       state?: AgentSessionState

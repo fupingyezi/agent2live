@@ -41,11 +41,11 @@ const definition: NonPipelineAgentDefinition = {
   id: 'test.session',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: 'sys',
+  systemPrompt: 'sys',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }),
   proposalSchema: 'test-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection,
   limits: {}
 }
@@ -74,14 +74,14 @@ function memoryStore() {
     async ensureSession(record: NewAgentSessionRecord) {
       const existing = [...sessions.values()].find(
         (session) =>
-          session.surface === record.surface &&
+          session.entrypoint === record.entrypoint &&
           session.scope?.kind === record.scope.kind &&
           session.scope.id === record.scope.id
       )
       if (existing) return { session: existing, created: false }
       const session = {
         id: record.id,
-        surface: record.surface,
+        entrypoint: record.entrypoint,
         scope: record.scope,
         title: record.title,
         titleSource: record.titleSource,
@@ -140,7 +140,7 @@ function memoryStore() {
       if (!sessions.has(record.sessionId)) {
         sessions.set(record.sessionId, {
           id: record.sessionId,
-          surface: null,
+          entrypoint: null,
           scope: null,
           title: '新会话',
           titleSource: 'auto',
@@ -387,7 +387,7 @@ function assistantEvent(
         modelId: 'm',
         maxTokens: 12_000,
         responseFormat: 'json',
-        systemHash: hashCanonical(definition.systemPolicy),
+        systemHash: hashCanonical(definition.systemPrompt),
         contextHash
       }
     }
@@ -551,7 +551,7 @@ describe('session prefix replay', () => {
       modelId: 'm',
       maxTokens: 12_000,
       responseFormat: 'json',
-      systemHash: hashCanonical(definition.systemPolicy),
+      systemHash: hashCanonical(definition.systemPrompt),
       contextHash,
       messages: serializableMessages([...prefix, { role: 'user', text: '' }]),
       toolSchemaHash: hashCanonical([])

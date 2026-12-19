@@ -81,7 +81,7 @@ interface AgentHarness {
 interface AgentDefinition {
   id: string
   version: string
-  systemPolicy: string
+  systemPrompt: string
   allowedTools: readonly string[]
   outputSchema: unknown
   limits: {

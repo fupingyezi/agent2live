@@ -89,13 +89,13 @@ export const recordModelStageValidationInputSchema = z
 
 export type RecordModelStageValidationInput = z.infer<typeof recordModelStageValidationInputSchema>
 
-export const markModelHandoffReadyInputSchema = z
+export const markHandoffReadyInputSchema = z
   .object({
     buildId: z.string().regex(/^bld_[0-9A-HJKMNP-TV-Z]{26}$/)
   })
   .strict()
 
-export type MarkModelHandoffReadyInput = z.infer<typeof markModelHandoffReadyInputSchema>
+export type MarkHandoffReadyInput = z.infer<typeof markHandoffReadyInputSchema>
 
 export interface Live2DProjectDto {
   id: string

@@ -25,7 +25,7 @@ describe('agentDebugChatDefinition', () => {
       version: AGENT_DEBUG_CHAT_VERSION,
       kind: 'single',
       allowedTools: ['agent.ask_user'],
-      ambiguityPolicy: 'ask'
+      ambiguityHandling: 'ask'
     })
     expect(validateAgentDefinition(agentDebugChatDefinition)).toEqual([])
   })
@@ -70,7 +70,7 @@ describe('agentSessionCompactionDefinition', () => {
       kind: 'single',
       allowedTools: [],
       proposalSchema: 'agent-session-summary/1',
-      ambiguityPolicy: 'fail_with_questions',
+      ambiguityHandling: 'fail_with_questions',
       limits: {
         contextBudgetTokens: 96_000
       }
@@ -78,10 +78,10 @@ describe('agentSessionCompactionDefinition', () => {
     expect(validateAgentDefinition(agentSessionCompactionDefinition)).toEqual([])
   })
 
-  it('forbids tools, invented facts and image inputs in the system policy', () => {
-    expect(agentSessionCompactionDefinition.systemPolicy).toContain('Do not call tools')
-    expect(agentSessionCompactionDefinition.systemPolicy).toContain('Do not invent')
-    expect(agentSessionCompactionDefinition.systemPolicy).toContain('images are not available')
+  it('forbids tools, invented facts and image inputs in the system prompt', () => {
+    expect(agentSessionCompactionDefinition.systemPrompt).toContain('Do not call tools')
+    expect(agentSessionCompactionDefinition.systemPrompt).toContain('Do not invent')
+    expect(agentSessionCompactionDefinition.systemPrompt).toContain('images are not available')
   })
 
   it('rejects empty and unknown summary output', () => {

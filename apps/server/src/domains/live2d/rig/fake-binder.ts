@@ -303,7 +303,7 @@ export function createFakeBinder(options: { goldenDir: string; now?: () => numbe
   }
 }
 
-/** 仅当显式启用且黄金模型目录可用时返回配置；生产和普通测试保持 PSD2Live 默认。 */
+/** golden 是已知正确的参考基线；仅当显式启用且参考模型目录可用时返回配置，生产和普通测试保持 PSD2Live 默认。 */
 export function resolveFakeBinderConfig(env: FakeBinderEnvironment): FakeBinderConfig | null {
   if (env['AGENT2LIVE_FAKE_BINDER'] !== '1') return null
   const goldenDir = env['AGENT2LIVE_GOLDEN_MODEL_DIR']?.trim() ?? ''

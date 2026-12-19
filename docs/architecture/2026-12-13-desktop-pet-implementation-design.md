@@ -461,7 +461,7 @@ interface PetDirectChatContext {
 
 1. `POST /pets/:id/chat-runs` 读取当前 binding、PersonaVersion 和 provider。
 2. 从 `memorySpaceId` 检索记忆；检索失败时以空记忆继续。
-3. 创建或复用 `agent_session(surface='pet.chat', scope=pets:<id>)`。
+3. 创建或复用 `agent_session(entrypoint='pet.chat', scope=pets:<id>)`。
 4. 通过 Agent Harness 启动 Definition，返回 `sessionId + runId`。
 5. Pet 订阅现有 agent run 事件；首字前显示思考态，文本 delta 进入气泡或对话卡，完成后进入 idle。
 6. 运行结束后创建 `pet.memory.extract` Job；Job handler 启动独立的 `pet.memory.extract` Agent Run，抽取出候选记忆时只写 `status=pending`，D-13 显示来源和管理动作。

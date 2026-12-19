@@ -35,7 +35,7 @@ export const petDirectChatContextSchema = z
 
 export type PetDirectChatContext = z.infer<typeof petDirectChatContextSchema>
 
-const DIRECT_CHAT_SYSTEM_POLICY = [
+const DIRECT_CHAT_SYSTEM_PROMPT = [
   'You are the desktop companion character described by the persona section.',
   'Stay in character. Answer as that character, in Simplified Chinese (zh-CN) unless the user writes another language.',
   'Use the long-term memory section only when it is relevant; never claim a memory that is not listed.',
@@ -55,11 +55,11 @@ export const petDirectChatDefinition: AgentDefinition = {
   id: PET_DIRECT_CHAT_ID,
   version: PET_AGENT_DEFINITION_VERSION,
   kind: 'single',
-  systemPolicy: DIRECT_CHAT_SYSTEM_POLICY,
+  systemPrompt: DIRECT_CHAT_SYSTEM_PROMPT,
   allowedTools: [],
   outputSchema: agentMessageOutputSchema,
   proposalSchema: 'pet-direct-chat/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: {
     id: `${PET_DIRECT_CHAT_ID}.context`,
     version: PET_AGENT_DEFINITION_VERSION,
@@ -105,7 +105,7 @@ export const petMemoryExtractDefinition: AgentDefinition = {
   id: PET_MEMORY_EXTRACT_ID,
   version: PET_AGENT_DEFINITION_VERSION,
   kind: 'single',
-  systemPolicy: [
+  systemPrompt: [
     'Extract only durable facts, preferences, events, or summaries from one finished chat turn.',
     'Never invent a memory or copy transient chit-chat.',
     'Return at most eight candidates and prefer the fewest items that preserve the durable information.',
@@ -114,7 +114,7 @@ export const petMemoryExtractDefinition: AgentDefinition = {
   allowedTools: [],
   outputSchema: petMemoryExtractOutputSchema,
   proposalSchema: 'pet.memory.extract/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: {
     id: `${PET_MEMORY_EXTRACT_ID}.context`,
     version: PET_AGENT_DEFINITION_VERSION,

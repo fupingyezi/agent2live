@@ -15,11 +15,11 @@ function definition(
     id,
     version: '1.0.0',
     kind: 'single',
-    systemPolicy: `${id} policy`,
+    systemPrompt: `${id} policy`,
     allowedTools,
     outputSchema: z.object({ ok: z.boolean() }).strict(),
     proposalSchema: `${id}/1`,
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: { id: `${id}.context`, version: '1.0.0', project: () => [] },
     limits: {},
     ...patch
@@ -108,7 +108,7 @@ describe('validateAgentCatalog', () => {
     expect(issues.map((entry) => entry.code)).toEqual(['DEFINITION_ID_INVALID', 'DEFINITION_VERSION_INVALID'])
   })
 
-  it('surfaces structural errors from the per-definition validator', () => {
+  it('entrypoints structural errors from the per-definition validator', () => {
     const issues = validateAgentCatalog({
       definitions: [definition('agent.one', [], { limits: { tokenBudget: 0 } })],
       toolIds: []

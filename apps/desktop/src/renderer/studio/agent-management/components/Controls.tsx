@@ -62,14 +62,14 @@ export const RowIconButton: React.FC<RowIconButtonProps> = ({
   </Icon>
 )
 
-export interface MonogramProps {
+export interface InitialsAvatarProps {
   label: string
   className?: string
 }
 
 /** 服务商等没有图标的资源用字母圆形标识，取展示名前两个字符。 */
-export const Monogram: React.FC<MonogramProps> = ({ label, className }) => (
-  <span aria-hidden="true" className={joinClass(styles.monogram, className)}>
+export const InitialsAvatar: React.FC<InitialsAvatarProps> = ({ label, className }) => (
+  <span aria-hidden="true" className={joinClass(styles.initials, className)}>
     {label.slice(0, 2)}
   </span>
 )

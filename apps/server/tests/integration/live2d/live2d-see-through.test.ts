@@ -632,7 +632,7 @@ describe('bounded remote PSD streaming', () => {
   })
 })
 
-describe('see-through worker runs', () => {
+describe('See-through worker runs', () => {
   it('decomposes the accepted layer-ready art into exactly one AI candidate', async () => {
     const psd = fixturePsdBytes()
     const worker = await startWorkerServer(psd)
@@ -877,7 +877,7 @@ describe('see-through worker runs', () => {
   })
 })
 
-describe('see-through hugging face provider', () => {
+describe('See-through hugging face provider', () => {
   it('records the space revision when a scripted SSE result completes', async () => {
     const psd = fixturePsdBytes()
     const hf = await startHfServer({ stream: sseComplete('/tmp/layers.psd'), psd })
@@ -1034,7 +1034,7 @@ describe('see-through hugging face provider', () => {
   })
 })
 
-describe('see-through service guards', () => {
+describe('See-through service guards', () => {
   it('starts a hugging face run without an upload consent hash', async () => {
     const { ctx, seed } = await fixture(undefined)
     try {
@@ -1095,7 +1095,7 @@ describe('see-through service guards', () => {
     }
   })
 
-  it('starts a see-through run over HTTP without an upload consent', async () => {
+  it('starts a See-through run over HTTP without an upload consent', async () => {
     const { ctx, seed } = await fixture(undefined)
     try {
       await acceptLayerReadyArt(ctx, seed)
@@ -1121,7 +1121,7 @@ describe('see-through service guards', () => {
   })
 })
 
-describe('see-through provider availability', () => {
+describe('See-through provider availability', () => {
   it('uses a per-run worker URL and resolves its token reference', async () => {
     const worker = await startWorkerServer(fixturePsdBytes())
     const tokenRef = newId('secretRef')

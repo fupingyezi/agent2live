@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ERROR_REGISTRY, buildProblem } from '../../system/errors'
-import { MCP_TOOL_NAME, externalRunSummarySchema, mcpSourceIdSchema, toolSourceDtoSchema } from '../external'
+import { MCP_TOOL_NAME, externalRunSummarySchema, mcpServerIdSchema, toolServerDtoSchema } from '../external'
 import { ID_PREFIXES, isId, newId } from '../../system/ids'
 
 const sha256 = 'b'.repeat(64)
@@ -65,42 +65,42 @@ describe('MCP tool naming', () => {
   })
 })
 
-describe('mcpSourceIdSchema', () => {
+describe('mcpServerIdSchema', () => {
   it('accepts lowercase short identifiers', () => {
-    expect(mcpSourceIdSchema.parse('figma-designer')).toBe('figma-designer')
-    expect(mcpSourceIdSchema.parse('ab')).toBe('ab')
-    expect(mcpSourceIdSchema.parse('a'.repeat(32))).toBe('a'.repeat(32))
+    expect(mcpServerIdSchema.parse('figma-designer')).toBe('figma-designer')
+    expect(mcpServerIdSchema.parse('ab')).toBe('ab')
+    expect(mcpServerIdSchema.parse('a'.repeat(32))).toBe('a'.repeat(32))
   })
 
   it('rejects uppercase, leading digits, separators and overlong ids', () => {
     for (const id of ['Figma', 'a', '1fig', 'fig_ma', 'fig.ma', 'fig ma', 'a'.repeat(33), '']) {
-      expect(() => mcpSourceIdSchema.parse(id)).toThrow()
+      expect(() => mcpServerIdSchema.parse(id)).toThrow()
     }
   })
 })
 
-describe('toolSourceDtoSchema', () => {
+describe('toolServerDtoSchema', () => {
   it('accepts a healthy mcp stdio source', () => {
-    expect(toolSourceDtoSchema.parse(toolSource)).toEqual(toolSource)
+    expect(toolServerDtoSchema.parse(toolSource)).toEqual(toolSource)
   })
 
   it('accepts an unavailable source with no tools', () => {
     const unavailable = { ...toolSource, status: 'unavailable', toolCount: 0 }
-    expect(toolSourceDtoSchema.parse(unavailable)).toEqual(unavailable)
+    expect(toolServerDtoSchema.parse(unavailable)).toEqual(unavailable)
   })
 
   it('rejects unknown fields, unsupported kinds and unknown statuses', () => {
-    expect(() => toolSourceDtoSchema.parse({ ...toolSource, command: 'npx' })).toThrow()
-    expect(() => toolSourceDtoSchema.parse({ ...toolSource, kind: 'mcp-http' })).toThrow()
-    expect(() => toolSourceDtoSchema.parse({ ...toolSource, status: 'degraded' })).toThrow()
+    expect(() => toolServerDtoSchema.parse({ ...toolSource, command: 'npx' })).toThrow()
+    expect(() => toolServerDtoSchema.parse({ ...toolSource, kind: 'mcp-http' })).toThrow()
+    expect(() => toolServerDtoSchema.parse({ ...toolSource, status: 'degraded' })).toThrow()
   })
 
   it('rejects invalid ids, counts and timestamps', () => {
-    expect(() => toolSourceDtoSchema.parse({ ...toolSource, id: '' })).toThrow()
-    expect(() => toolSourceDtoSchema.parse({ ...toolSource, id: 'x'.repeat(33) })).toThrow()
-    expect(() => toolSourceDtoSchema.parse({ ...toolSource, toolCount: -1 })).toThrow()
-    expect(() => toolSourceDtoSchema.parse({ ...toolSource, toolCount: 1.5 })).toThrow()
-    expect(() => toolSourceDtoSchema.parse({ ...toolSource, createdAt: -1 })).toThrow()
+    expect(() => toolServerDtoSchema.parse({ ...toolSource, id: '' })).toThrow()
+    expect(() => toolServerDtoSchema.parse({ ...toolSource, id: 'x'.repeat(33) })).toThrow()
+    expect(() => toolServerDtoSchema.parse({ ...toolSource, toolCount: -1 })).toThrow()
+    expect(() => toolServerDtoSchema.parse({ ...toolSource, toolCount: 1.5 })).toThrow()
+    expect(() => toolServerDtoSchema.parse({ ...toolSource, createdAt: -1 })).toThrow()
   })
 })
 

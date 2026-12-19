@@ -29,7 +29,7 @@ import {
   type ToolDefinitionRecord,
   type ToolSourceService,
   type ToolSourceSyncResult
-} from '../../mcp/tool-source'
+} from '../../mcp/tool-server'
 import { createAgentRuntime, createServerMediaResolver } from '../adapter'
 import { createServerProviderGateway } from '../gateway-provider'
 
@@ -87,11 +87,11 @@ function fakeDomainDefinition(overrides: Record<string, unknown> = {}): AgentDef
     id: 'test.domain.agent',
     version: '1.0.0',
     kind: 'workflow',
-    systemPolicy: 'domain',
+    systemPrompt: 'domain',
     allowedTools: ['test.domain.tool'],
     outputSchema: z.object({ ok: z.boolean() }),
     proposalSchema: 'test-domain/1',
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: {},
     toolWorkflow: [{ toolId: 'test.domain.tool', input: {} }],
@@ -654,7 +654,7 @@ function approvedRecord(inputSchema: Record<string, unknown>): ToolDefinitionRec
   })
   return {
     id: 'tdef_1',
-    sourceId: 'figma',
+    serverId: 'figma',
     toolName: 'export_psd',
     modelName: 'mcp.figma.export_psd@1',
     schemaHash,
@@ -745,7 +745,7 @@ describe('createAgentRuntime', () => {
     }
     const syncResults: ToolSourceSyncResult[] = [
       {
-        sourceId: 'figma',
+        serverId: 'figma',
         status: 'healthy',
         discovered: 1,
         created: 0,
@@ -786,13 +786,13 @@ describe('createAgentRuntime', () => {
     expect(bundle.sideEffectOf('sandbox.execute_script')).toBe('proposal')
   })
 
-  it('surfaces unavailable sources without failing and treats zero sources as a no-op', async () => {
+  it('entrypoints unavailable sources without failing and treats zero sources as a no-op', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'agent-adapter-'))
     const db = openDatabase(join(dir, 'adapter.sqlite'))
     migrate(db, migrations)
     cleanups.push(() => db.close())
     const unavailable: ToolSourceSyncResult = {
-      sourceId: 'broken',
+      serverId: 'broken',
       status: 'unavailable',
       discovered: 0,
       created: 0,
@@ -1182,11 +1182,11 @@ const appErrorDefinition: AgentDefinition = {
   id: 'test.apperror.agent',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: 'test policy',
+  systemPrompt: 'test policy',
   allowedTools: ['test.apperror.tool'],
   outputSchema: z.object({ done: z.boolean() }).strict(),
   proposalSchema: 'test-apperror/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 }

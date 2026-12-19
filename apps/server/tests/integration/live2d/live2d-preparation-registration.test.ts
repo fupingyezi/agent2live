@@ -446,7 +446,7 @@ describe('live2d preparation definitions', () => {
     expect(live2dPreparationAuditModelDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA
     )
-    expect(live2dPreparationAuditModelDefinition.ambiguityPolicy).toBe('fail_with_questions')
+    expect(live2dPreparationAuditModelDefinition.ambiguityHandling).toBe('fail_with_questions')
     expect(live2dPreparationAuditModelDefinition.limits).toEqual({})
     expect(live2dPreparationAuditModelDefinition.limits).not.toHaveProperty('contextBudgetTokens')
     expect(live2dPreparationAuditModelDefinition.projection).not.toBeNull()

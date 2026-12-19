@@ -216,11 +216,11 @@ describe('vision audit runtime ownership', () => {
     expect(validateAgentDefinition(definition)).toEqual([])
   })
 
-  it('documents the single subject image and fixed check ids in the system policy', () => {
-    const policy = live2dPreparationAuditModelDefinition.systemPolicy
-    expect(policy).toContain('single supplied subject image')
-    expect(policy).toContain('image.observe')
-    expect(policy).toContain('head, hands and feet')
-    for (const id of SUITABILITY_CHECK_IDS) expect(policy).toContain(id)
+  it('documents the single subject image and fixed check ids in the system prompt', () => {
+    const prompt = live2dPreparationAuditModelDefinition.systemPrompt
+    expect(prompt).toContain('single supplied subject image')
+    expect(prompt).toContain('image.observe')
+    expect(prompt).toContain('head, hands and feet')
+    for (const id of SUITABILITY_CHECK_IDS) expect(prompt).toContain(id)
   })
 })

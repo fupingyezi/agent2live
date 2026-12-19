@@ -188,11 +188,11 @@ const askDefinition: AgentDefinition = {
   id: 'test.restart.ask',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: 'ask the operator, then answer',
+  systemPrompt: 'ask the operator, then answer',
   allowedTools: ['agent.ask_user'],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
   proposalSchema: 'test-restart/1',
-  ambiguityPolicy: 'ask',
+  ambiguityHandling: 'ask',
   projection: null,
   limits: {}
 }
@@ -201,11 +201,11 @@ const steerDefinition: AgentDefinition = {
   id: 'test.restart.steer',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: 'follow the latest operator direction',
+  systemPrompt: 'follow the latest operator direction',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
   proposalSchema: 'test-restart-steer/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 }
@@ -214,11 +214,11 @@ const budgetChildDefinition: ChildAgentDefinition = {
   id: 'test.restart.child',
   version: '1.0.0',
   kind: 'child',
-  systemPolicy: 'return a fixed child result',
+  systemPrompt: 'return a fixed child result',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
   proposalSchema: 'test-restart-child/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 }
@@ -424,11 +424,11 @@ function workflowDefinition(id: string, toolId: string): AgentDefinition {
     id,
     version: '1.0.0',
     kind: 'workflow',
-    systemPolicy: `run ${toolId}`,
+    systemPrompt: `run ${toolId}`,
     allowedTools: [toolId],
     outputSchema: z.object({ ok: z.boolean() }).strict(),
     proposalSchema: 'test-restart/1',
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: {},
     toolWorkflow: [{ toolId, input: {} }]
@@ -1075,7 +1075,7 @@ describe('interrupted run sweep on restart', () => {
       clock: runtime.clock,
       ids: { next: (kind) => newId(kind) },
       ownerId: 'crash-writer',
-      ownLeasePolicy: 'residual'
+      startupLeaseInterpretation: 'treatAsStale'
     })
     expect(results).toContainEqual({ runId: run.id, decision: 'unknown_outcome' })
     const settled = await runtime.store.getRun(run.id)
@@ -1103,7 +1103,7 @@ describe('interrupted run sweep on restart', () => {
       clock: runtime.clock,
       ids: { next: (kind) => newId(kind) },
       ownerId: 'crash-reader',
-      ownLeasePolicy: 'residual'
+      startupLeaseInterpretation: 'treatAsStale'
     })
     expect(results).toContainEqual({ runId: run.id, decision: 'resume' })
     const settled = await runtime.store.getRun(run.id)
@@ -1130,7 +1130,7 @@ describe('interrupted run sweep on restart', () => {
       clock: runtime.clock,
       ids: { next: (kind) => newId(kind) },
       ownerId: 'crash-approval',
-      ownLeasePolicy: 'residual'
+      startupLeaseInterpretation: 'treatAsStale'
     })
     expect(results).toContainEqual({ runId: run.id, decision: 'unknown_outcome' })
     const settled = await runtime.store.getRun(run.id)

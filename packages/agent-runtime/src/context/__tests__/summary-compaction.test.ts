@@ -95,7 +95,7 @@ function compactionInput(overrides: Partial<CompactionRunInput> = {}): {
       emitter,
       budget,
       signal: new AbortController().signal,
-      historyOrigins: origins,
+      messageEventSeq: origins,
       summary: {
         gateway,
         provider: { connectionId: 'conn_1', modelId: 'm' },
@@ -270,7 +270,7 @@ describe('summary compaction invariants', () => {
       emitter,
       budget: createRunBudget({}),
       signal: new AbortController().signal,
-      historyOrigins: origins,
+      messageEventSeq: origins,
       summary: {
         gateway,
         provider: { connectionId: 'conn_1', modelId: 'm' },

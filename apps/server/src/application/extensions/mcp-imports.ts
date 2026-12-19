@@ -3,7 +3,7 @@ import { hashCanonical } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
 import type { Clock } from '../../platform/services/clock'
 import { normalizeMcpImport } from '../mcp/config-import'
-import type { ToolSourceService } from '../mcp/tool-source'
+import type { ToolSourceService } from '../mcp/tool-server'
 
 export interface McpImportService {
   preview(input: unknown): ReturnType<typeof normalizeMcpImport>

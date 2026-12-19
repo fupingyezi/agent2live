@@ -627,14 +627,14 @@ export interface AgentDefinitionDebugDto {
   id: string
   version: string
   executionMode: 'model' | 'tool_workflow'
-  systemPolicy: string
+  systemPrompt: string
   allowedTools: string[]
   toolSideEffects: Array<{
     toolId: string
     sideEffect: 'none' | 'read' | 'proposal' | 'workspace-write' | 'external' | null
   }>
   proposalSchema: string
-  ambiguityPolicy: 'fail_with_questions' | 'ask'
+  ambiguityHandling: 'fail_with_questions' | 'ask'
   projection: { id: string; version: string } | null
   limits: {
     tokenBudget?: number
@@ -696,7 +696,7 @@ export type AgentSessionMessageResponse =
 
 export interface AgentSessionResponse {
   id: string
-  surface: string | null
+  entrypoint: string | null
   scope: { kind: string; id: string } | null
   title: string
   titleSource: 'auto' | 'manual'
@@ -712,7 +712,7 @@ export interface AgentSessionResponse {
 
 export interface AgentSessionSummaryResponse {
   id: string
-  surface: string
+  entrypoint: string
   scope: { kind: string; id: string }
   title: string
   titleSource: 'auto' | 'manual'

@@ -40,11 +40,11 @@ function definition(overrides: Record<string, unknown> = {}): NonPipelineAgentDe
     id: 'test.loop',
     version: '1.0.0',
     kind: 'single',
-    systemPolicy: 'sys',
+    systemPrompt: 'sys',
     allowedTools: [],
     outputSchema,
     proposalSchema: 'test-proposal/1',
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: {},
     ...overrides
@@ -171,7 +171,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
         outputContract
       }: Parameters<LoopInput['assemble']>[0]) => {
         const assembled = await assembleContext({
-          systemPolicy: active.systemPolicy,
+          systemPrompt: active.systemPrompt,
           projection: active.projection,
           snapshot,
           steers,

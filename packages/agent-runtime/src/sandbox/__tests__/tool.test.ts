@@ -68,11 +68,11 @@ const definition: AgentDefinition = {
   id: 'agent.sandbox-test',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: '',
+  systemPrompt: '',
   allowedTools: [SANDBOX_APPEND_SCRIPT_TOOL_ID, SANDBOX_EXECUTE_TOOL_ID],
   outputSchema: z.object({}),
   proposalSchema: 'sandbox-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 }

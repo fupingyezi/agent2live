@@ -76,7 +76,7 @@ describe('Live2D character board preparation routes', () => {
     })
     expect(session.statusCode).toBe(200)
     expect(session.json()).toMatchObject({
-      surface: 'live2d.prepare',
+      entrypoint: 'live2d.prepare',
       scope: { kind: 'live2dDocument', id: seed.documentIds.preparation },
       title: '角色板提示词'
     })
@@ -109,7 +109,7 @@ describe('Live2D character board preparation routes', () => {
       url: `/api/v1/agent-sessions/${firstBody.sessionId}`,
       headers: ctx.auth
     })
-    expect(session.json()).toMatchObject({ surface: 'live2d.prepare', title: '全身正面' })
+    expect(session.json()).toMatchObject({ entrypoint: 'live2d.prepare', title: '全身正面' })
   })
 
   it('replaces the full board prompt with If-Match', async () => {

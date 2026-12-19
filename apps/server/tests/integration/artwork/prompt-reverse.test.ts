@@ -220,7 +220,7 @@ describe('prompt reverse', () => {
     }
   })
 
-  it('surfaces provider authentication failures without downgrading the code', async () => {
+  it('entrypoints provider authentication failures without downgrading the code', async () => {
     const ctx = await createTestApp()
     try {
       const { project } = await prepareDraft(ctx)
@@ -242,7 +242,7 @@ describe('prompt reverse', () => {
     }
   })
 
-  it('surfaces provider resolution failures without downgrading the code', async () => {
+  it('entrypoints provider resolution failures without downgrading the code', async () => {
     const ctx = await createTestApp()
     try {
       const { project } = await prepareDraft(ctx)

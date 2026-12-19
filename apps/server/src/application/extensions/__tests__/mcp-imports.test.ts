@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { McpServerConfig } from '../../mcp/server-config'
-import type { ToolSourceService, ToolSourceSyncResult } from '../../mcp/tool-source'
+import type { ToolSourceService, ToolSourceSyncResult } from '../../mcp/tool-server'
 import { createTestDatabase, type TestDatabase } from '../../../../tests/helpers/app'
 import { FakeClock } from '../../../platform/services/clock'
 import { createMcpImportService } from '../mcp-imports'
@@ -31,7 +31,7 @@ describe('MCP import service', () => {
       async sync(config: McpServerConfig): Promise<ToolSourceSyncResult> {
         if (config.id === 'broken') {
           return {
-            sourceId: config.id,
+            serverId: config.id,
             status: 'unavailable',
             discovered: 0,
             created: 0,
@@ -44,7 +44,7 @@ describe('MCP import service', () => {
         }
         insertServer(config)
         return {
-          sourceId: config.id,
+          serverId: config.id,
           status: 'healthy',
           discovered: 1,
           created: 1,

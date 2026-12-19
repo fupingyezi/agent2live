@@ -26,7 +26,7 @@ const run: AgentRunRecord = {
 const definition = {
   id: 'test.session',
   version: '1.0.0',
-  systemPolicy: '只修改选区。'
+  systemPrompt: '只修改选区。'
 } as AgentDefinition
 
 function event(

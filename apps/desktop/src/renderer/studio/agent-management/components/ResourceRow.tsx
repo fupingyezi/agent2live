@@ -1,11 +1,12 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
-import { Monogram } from './Controls'
+import { InitialsAvatar } from './Controls'
 import styles from './management.module.scss'
 
 export interface ResourceRowProps {
   icon?: React.ReactNode
-  monogram?: string
+  /** 无 logo 时用于派生字母标识的展示名。 */
+  avatarLabel?: string
   logo?: string | undefined
   name: React.ReactNode
   chips?: React.ReactNode
@@ -19,7 +20,7 @@ export interface ResourceRowProps {
 /** 管理面资源行：前置图标、字母标识或品牌 logo + 名称/状态签 + 元信息 + 行尾动作。 */
 export const ResourceRow: React.FC<ResourceRowProps> = ({
   icon,
-  monogram,
+  avatarLabel,
   logo,
   name,
   chips,
@@ -32,16 +33,16 @@ export const ResourceRow: React.FC<ResourceRowProps> = ({
   const content = (
     <>
       {logo === undefined ? (
-        monogram === undefined ? (
+        avatarLabel === undefined ? (
           icon === undefined ? null : (
             <span className={styles.rowIcon!}>{icon}</span>
           )
         ) : (
-          <Monogram label={monogram} />
+          <InitialsAvatar label={avatarLabel} />
         )
       ) : (
-        <span aria-hidden="true" className={styles.monogram!}>
-          <img className={styles.monogramLogo!} src={logo} alt="" width={20} height={20} />
+        <span aria-hidden="true" className={styles.initials!}>
+          <img className={styles.initialsLogo!} src={logo} alt="" width={20} height={20} />
         </span>
       )}
       <div className={styles.rowMain!}>

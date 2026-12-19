@@ -52,7 +52,7 @@ import {
   MessageActions,
   useAgentSessions
 } from '@renderer/shared'
-import { AGENT_SURFACES } from '../../agent-surfaces'
+import { AGENT_ENTRYPOINTS } from '../../agent-entrypoints'
 import { AgentRunPanel } from '../../components/assistant'
 import {
   BoardCompareModal,
@@ -284,7 +284,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     queryFn: ({ signal }) => listProviders(signal)
   })
   const chat = useAgentSessions({
-    surface: AGENT_SURFACES.prepare,
+    entrypoint: AGENT_ENTRYPOINTS.prepare,
     scopeKind: 'live2dDocument',
     scopeId: documentId
   })

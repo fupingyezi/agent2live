@@ -4,12 +4,12 @@
  * 注入时遇到未登记的签名直接报错，新增枚举必须同步补充含义。
  */
 export const enumValueMeanings: Record<string, Record<string, string>> = {
-  system: { system: '系统策略' },
+  system: { system: '系统提示词' },
   user: { user: '用户输入' },
   assistant: { assistant: '助手输出' },
   tool: { tool: '工具结果' },
   'system|user|assistant|tool': {
-    system: '系统策略',
+    system: '系统提示词',
     user: '用户输入',
     assistant: '助手输出',
     tool: '工具结果'

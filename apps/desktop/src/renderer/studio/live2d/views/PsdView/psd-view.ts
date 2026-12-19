@@ -657,7 +657,7 @@ export function clampCutPathPoint(
 }
 
 /** 自由描线按最小间距抽稀，超限时均匀采样并保留首尾端点。 */
-export function decimateCutPathPoints(
+export function simplifyCutPathPoints(
   points: readonly LayerCutPathPoint[],
   limit = CUT_PATH_MAX_POINTS
 ): LayerCutPathPoint[] {

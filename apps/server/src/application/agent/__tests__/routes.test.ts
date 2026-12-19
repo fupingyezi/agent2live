@@ -51,11 +51,11 @@ const echoDefinition: AgentDefinition = {
   id: 'test.echo',
   version: '1.0.0',
   kind: 'workflow',
-  systemPolicy: 'return the fixed tool result',
+  systemPrompt: 'return the fixed tool result',
   allowedTools: ['test.echo'],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
   proposalSchema: 'test-echo-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {},
   toolWorkflow: [{ toolId: 'test.echo', input: {} }]
@@ -65,11 +65,11 @@ const echoChildDefinition: ChildAgentDefinition = {
   id: 'test.echo.child',
   version: '1.0.0',
   kind: 'child',
-  systemPolicy: 'return the fixed child result',
+  systemPrompt: 'return the fixed child result',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }).strict(),
   proposalSchema: 'test-echo-child/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 }
@@ -161,11 +161,11 @@ function testServices(
             id: 'test.echo',
             version: '1.0.0',
             executionMode: 'tool_workflow',
-            systemPolicy: 'return the fixed tool result',
+            systemPrompt: 'return the fixed tool result',
             allowedTools: ['test.echo'],
             toolSideEffects: [{ toolId: 'test.echo', sideEffect: 'none' }],
             proposalSchema: 'test-echo-proposal/1',
-            ambiguityPolicy: 'fail_with_questions',
+            ambiguityHandling: 'fail_with_questions',
             projection: null,
             limits: {},
             internal: false
@@ -400,7 +400,7 @@ describe('agent run routes', () => {
         'idempotency-key': 'create-continuation'
       },
       body: JSON.stringify({
-        surface: 'test.debug',
+        entrypoint: 'test.debug',
         scope: { kind: 'test', id: 'continuation' }
       })
     })
@@ -500,7 +500,7 @@ describe('agent run routes', () => {
       items: [
         {
           id: 'test.echo',
-          systemPolicy: 'return the fixed tool result',
+          systemPrompt: 'return the fixed tool result',
           toolSideEffects: [{ toolId: 'test.echo', sideEffect: 'none' }]
         }
       ]
@@ -947,7 +947,7 @@ describe('agent session routes', () => {
       'content-type': 'application/json'
     }
     const body = {
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' }
     }
     const first = await fetch(`${base}/api/v1/agent-sessions`, {
@@ -986,7 +986,7 @@ describe('agent session routes', () => {
       method: 'POST',
       headers: { ...headers, 'idempotency-key': 'create-patch' },
       body: JSON.stringify({
-        surface: 'live2d.layers',
+        entrypoint: 'live2d.layers',
         scope: { kind: 'live2dDocument', id: 'doc_1' }
       })
     })
@@ -1023,13 +1023,13 @@ describe('agent session routes', () => {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        surface: 'live2d.psd',
+        entrypoint: 'live2d.psd',
         scope: { kind: 'live2dDocument', id: 'doc_1' }
       })
     })
     const session = (await created.json()) as { id: string; rowVersion: number }
     const query = new URLSearchParams({
-      surface: 'live2d.psd',
+      entrypoint: 'live2d.psd',
       scopeKind: 'live2dDocument',
       scopeId: 'doc_1'
     })
@@ -1120,7 +1120,7 @@ describe('agent session routes', () => {
     expect(response.status).toBe(200)
     const dto = (await response.json()) as {
       id: string
-      surface: string | null
+      entrypoint: string | null
       scope: Record<string, unknown> | null
       state: Record<string, unknown>
       messages: Array<Record<string, unknown>>
@@ -1131,7 +1131,7 @@ describe('agent session routes', () => {
       runs: Array<Record<string, unknown>>
     }
     expect(dto.id).toBe(sessionId)
-    expect(dto.surface).toBeNull()
+    expect(dto.entrypoint).toBeNull()
     expect(dto.scope).toBeNull()
     expect(dto.state).toEqual({ draft: '', model: null, scrollTop: 0 })
     expect(dto.messages).toEqual([])

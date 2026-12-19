@@ -16,6 +16,7 @@ export const SUITABILITY_CHECK_IDS = [
   'identity.anchors'
 ] as const
 
+/** 立绘是否满足 Live2D 拆分与绑定的前置条件。 */
 export type SuitabilityCheckId = (typeof SUITABILITY_CHECK_IDS)[number]
 
 /** not_applicable 只由本地报告使用；视觉观察只回答可检测的四种状态。 */

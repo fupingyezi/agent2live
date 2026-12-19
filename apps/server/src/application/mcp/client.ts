@@ -11,18 +11,13 @@ import type {
 } from './server-config'
 import { createSafeMcpFetch, type McpFetch } from './safe-fetch'
 
+/** MCP server 启动参数：stdio/http/sse 的 union 与细分类型均定义并导出自 server-config.ts。 */
 export type {
   HttpMcpServerConfig,
   McpServerConfig,
   SseMcpServerConfig,
   StdioMcpServerConfig
 } from './server-config'
-
-/**
- * 外部工具来源的启动参数。env 是已解析的具体环境变量值，子进程不会隐式继承宿主环境；
- * secret 引用只存在于持久化配置里，连接前必须由调用方解析成这里的实际值。
- */
-export type McpSourceConfig = StdioMcpServerConfig
 
 /** 一次发现返回的工具形状；inputSchema 是 MCP 原样的 JSON Schema。 */
 export interface McpToolDescriptor {

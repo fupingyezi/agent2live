@@ -34,11 +34,11 @@ function definition(overrides: Partial<SingleAgentDefinition> = {}): SingleAgent
     id: 'test.compaction',
     version: '1.0.0',
     kind: 'single',
-    systemPolicy: 'sys',
+    systemPrompt: 'sys',
     allowedTools: [],
     outputSchema,
     proposalSchema: 'test-proposal/1',
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: {},
     ...overrides
@@ -161,7 +161,7 @@ function baseInput(
     isChild: false,
     assemble: async ({ definition: definitionOfRun, snapshot, steers, injected, history }) => {
       const assembled = await assembleContext({
-        systemPolicy: definitionOfRun.systemPolicy,
+        systemPrompt: definitionOfRun.systemPrompt,
         projection: definitionOfRun.projection,
         snapshot,
         steers,

@@ -82,7 +82,7 @@ export interface LoopInput {
   /** 检查点记录的快照引用 hash；null 表示上下文内联在 run 行里。 */
   snapshotRefHash?: string | null
   /** 本 run 追加的消息到来源事件 seq 的映射；摘要压缩据此记录源消息定位。 */
-  historyOrigins?: WeakMap<AgentMessage, number>
+  messageEventSeq?: WeakMap<AgentMessage, number>
   /** 绑定 Skill 的指令摘要；每步装配都原样附加，本身不参与预算截断。 */
   skillSections?: ContextSection[]
   /** 绑定 Skill 后实际可调用的工具集；Skill 只能收窄定义白名单。 */

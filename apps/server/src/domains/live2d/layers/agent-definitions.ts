@@ -279,7 +279,7 @@ function layerAgentProjection(id: string, version: string): ContextProjection {
   }
 }
 
-const LAYER_OPTIMIZE_SYSTEM_POLICY = [
+const LAYER_OPTIMIZE_SYSTEM_PROMPT = [
   'You are the Live2D layer editor agent for one frozen layers document.',
   'Follow the bound layer skill: keep the user selection as a guide anchor, respect pinned constraints and never modify locked layers.',
   'Start by reading the layer document; use selection.inspect, layer.reference, layer.crop, layer.locate and layer.preview whenever you need to verify facts or inspect images. Never invent layer ids or asset ids.',
@@ -298,11 +298,11 @@ export const live2dLayerOptimizeDefinition: SingleAgentDefinition = {
   id: LIVE2D_LAYERS_OPTIMIZE_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   kind: 'single',
-  systemPolicy: LAYER_OPTIMIZE_SYSTEM_POLICY,
+  systemPrompt: LAYER_OPTIMIZE_SYSTEM_PROMPT,
   allowedTools: [...LAYER_OPTIMIZE_TOOL_IDS],
   outputSchema: live2dLayerAgentProposalSchema,
   proposalSchema: LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   skills: [{ id: LIVE2D_LAYER_AGENT_SKILL_ID, version: LIVE2D_LAYER_AGENT_SKILL_VERSION }],
   skillsRequired: true,
   projection: layerAgentProjection(LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION),
@@ -394,10 +394,10 @@ export function layersDecomposeInput(snapshot: unknown): LayersDecomposeInput {
   }
 }
 
-const IMPORT_PSD_SYSTEM_POLICY =
+const IMPORT_PSD_SYSTEM_PROMPT =
   'Import the frozen PSD asset into a normalized layer document candidate without editing any stored document.'
 
-const DECOMPOSE_SYSTEM_POLICY =
+const DECOMPOSE_SYSTEM_PROMPT =
   'Decompose the frozen layer-ready artwork into a PSD candidate through the chosen external provider without editing any stored document.'
 
 /** PSD 导入是单步读取工具：输出即候选，接受仍由用户经编辑运行完成。 */
@@ -405,11 +405,11 @@ export const live2dLayerImportPsdDefinition: AgentDefinition = {
   id: LIVE2D_LAYERS_IMPORT_PSD_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   kind: 'workflow',
-  systemPolicy: IMPORT_PSD_SYSTEM_POLICY,
+  systemPrompt: IMPORT_PSD_SYSTEM_PROMPT,
   allowedTools: [LAYERS_IMPORT_PSD_TOOL_ID],
   outputSchema: live2dLayerDocumentStateSchema,
   proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {},
   toolWorkflow: [
@@ -425,11 +425,11 @@ export const live2dLayerDecomposeDefinition: AgentDefinition = {
   id: LIVE2D_LAYERS_DECOMPOSE_ID,
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   kind: 'workflow',
-  systemPolicy: DECOMPOSE_SYSTEM_POLICY,
+  systemPrompt: DECOMPOSE_SYSTEM_PROMPT,
   allowedTools: [LAYERS_DECOMPOSE_TOOL_ID],
   outputSchema: live2dLayerDecompositionSchema,
   proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {},
   toolWorkflow: [

@@ -87,7 +87,7 @@ function validateModelDefinition(definition: ModelDefinition): string[] {
   if (definition.skillsRequired === true && (definition.skills?.length ?? 0) === 0) {
     errors.push('SKILLS_REQUIRED_WITHOUT_SKILLS')
   }
-  if (definition.ambiguityPolicy === 'ask' && !definition.allowedTools.includes('agent.ask_user')) {
+  if (definition.ambiguityHandling === 'ask' && !definition.allowedTools.includes('agent.ask_user')) {
     errors.push('AMBIGUITY_ASK_REQUIRES_ASK_USER_TOOL')
   }
   return errors
@@ -128,7 +128,7 @@ const PIPELINE_LEGACY_FIELDS = [
   'childFailurePolicy',
   'role',
   'allowedTools',
-  'systemPolicy',
+  'systemPrompt',
   'projection',
   'skills',
   'toolWorkflow'

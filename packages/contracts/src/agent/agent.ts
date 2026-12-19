@@ -14,6 +14,7 @@ export const AGENT_RUN_STATUSES = [
 
 export type AgentRunStatus = (typeof AGENT_RUN_STATUSES)[number]
 
+/** unknown_outcome = 有副作用的工具中断后无法确认是否生效。 */
 export const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'unknown_outcome'] as const
 
 export function isTerminalRunStatus(status: AgentRunStatus): boolean {
@@ -147,7 +148,7 @@ export const AGENT_SESSION_LIMITS = {
   messageText: 20_000,
   draftText: 4_000,
   stateBytes: 64 * 1024,
-  surface: 64,
+  entrypoint: 64,
   scopeKind: 64,
   scopeId: 64
 } as const
@@ -188,6 +189,7 @@ export const agentSessionTitleSourceSchema = z.enum(AGENT_SESSION_TITLE_SOURCES)
 
 export type AgentSessionTitleSource = z.infer<typeof agentSessionTitleSourceSchema>
 
+/** 会话消息来源：steer = 运行中追加的转向消息，inject = 注入的补充上下文。 */
 export const AGENT_SESSION_MESSAGE_SOURCES = ['input', 'steer', 'inject', 'repair', 'tool'] as const
 
 export const agentSessionMessageSourceSchema = z.enum(AGENT_SESSION_MESSAGE_SOURCES)
@@ -248,7 +250,7 @@ export const agentSessionMessagesSchema = z
 
 export const createAgentSessionInputSchema = z
   .object({
-    surface: z.string().min(1).max(AGENT_SESSION_LIMITS.surface),
+    entrypoint: z.string().min(1).max(AGENT_SESSION_LIMITS.entrypoint),
     scope: agentScopeSchema,
     title: agentSessionTitleSchema.optional()
   })
@@ -274,7 +276,7 @@ export const AGENT_SESSION_RUN_LIMIT = 100
 export const agentSessionDtoSchema = z
   .object({
     id: z.string().min(1).max(64),
-    surface: z.string().min(1).max(AGENT_SESSION_LIMITS.surface).nullable(),
+    entrypoint: z.string().min(1).max(AGENT_SESSION_LIMITS.entrypoint).nullable(),
     scope: agentScopeSchema.nullable(),
     title: agentSessionTitleSchema,
     titleSource: agentSessionTitleSourceSchema,
@@ -294,7 +296,7 @@ export type AgentSessionDto = z.infer<typeof agentSessionDtoSchema>
 export const agentSessionSummaryDtoSchema = z
   .object({
     id: z.string().min(1).max(64),
-    surface: z.string().min(1).max(AGENT_SESSION_LIMITS.surface),
+    entrypoint: z.string().min(1).max(AGENT_SESSION_LIMITS.entrypoint),
     scope: agentScopeSchema,
     title: agentSessionTitleSchema,
     titleSource: agentSessionTitleSourceSchema,

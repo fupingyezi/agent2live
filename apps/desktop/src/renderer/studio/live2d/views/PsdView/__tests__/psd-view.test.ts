@@ -6,7 +6,7 @@ import {
   clampCutPathPoint,
   cutPathFailureMessage,
   cutPathRequestOf,
-  decimateCutPathPoints,
+  simplifyCutPathPoints,
   documentPointFromClient,
   documentPointToLayer,
   formatPixelCount,
@@ -580,7 +580,7 @@ describe('cut path draft helpers', () => {
   it('clamps points to the target bbox and samples beyond the point cap keeping endpoints', () => {
     expect(clampCutPathPoint({ x: -5, y: 40 }, [0, 0, 32, 32])).toEqual({ x: 0, y: 32 })
     const points = Array.from({ length: 300 }, (_, index) => ({ x: index, y: index % 2 }))
-    const sampled = decimateCutPathPoints(points)
+    const sampled = simplifyCutPathPoints(points)
     expect(sampled).toHaveLength(256)
     expect(sampled[0]).toEqual({ x: 0, y: 0 })
     expect(sampled.at(-1)).toEqual({ x: 299, y: 1 })

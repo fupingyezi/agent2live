@@ -15,5 +15,11 @@ export { ResourceRow } from './ResourceRow'
 export type { ResourceRowProps } from './ResourceRow'
 
 /** 管理面行内基础控件：状态签、文字键、图标按钮与字母标识。 */
-export { StatusChip, TextKey, RowIconButton, Monogram } from './Controls'
-export type { ChipTone, StatusChipProps, TextKeyProps, RowIconButtonProps, MonogramProps } from './Controls'
+export { StatusChip, TextKey, RowIconButton, InitialsAvatar } from './Controls'
+export type {
+  ChipTone,
+  StatusChipProps,
+  TextKeyProps,
+  RowIconButtonProps,
+  InitialsAvatarProps
+} from './Controls'

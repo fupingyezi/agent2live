@@ -219,7 +219,7 @@ export function createSkillInstaller(options: SkillInstallerOptions): SkillInsta
           db.prepare(
             `insert into agent_skills
              (id, version, hash, manifest_json, status, created_at, source, included_in_pet,
-              model_invocable, user_invocable, lifecycle, approved_at, approval_source)
+              model_invocable, user_invocable, lifecycle, approved_at, approval_trigger)
              values (?, ?, ?, ?, 'active', ?, 'custom', 1, ?, ?, 'active', ?, 'manual')
              on conflict(id, version) do update set
                hash = excluded.hash,
@@ -231,7 +231,7 @@ export function createSkillInstaller(options: SkillInstallerOptions): SkillInsta
                user_invocable = excluded.user_invocable,
                lifecycle = 'active',
                approved_at = excluded.approved_at,
-               approval_source = 'manual'`
+               approval_trigger = 'manual'`
           ).run(
             preview.id,
             preview.version,

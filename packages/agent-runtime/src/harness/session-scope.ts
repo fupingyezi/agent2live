@@ -18,7 +18,7 @@ import { projectSessionMessages } from './session-messages'
 
 /** 确保会话存在的输入；state 省略时使用契约里的空会话状态。 */
 export interface EnsureSessionInput {
-  surface: string
+  entrypoint: string
   scope: { kind: string; id: string }
   state?: AgentSessionState
 }
@@ -69,7 +69,7 @@ export function createSessionScope(deps: SessionScopeDeps): SessionScope {
   ): Promise<{ session: AgentSessionRecord; created: boolean }> {
     return deps.runStore.ensureSession({
       id: deps.ids.next('agentSession'),
-      surface: input.surface,
+      entrypoint: input.entrypoint,
       scope: input.scope,
       title: '新会话',
       titleSource: 'auto',
@@ -88,7 +88,7 @@ export function createSessionScope(deps: SessionScopeDeps): SessionScope {
     return deps.runStore.createSession(
       {
         id: deps.ids.next('agentSession'),
-        surface: input.surface,
+        entrypoint: input.entrypoint,
         scope: input.scope,
         title: input.title ?? '新会话',
         titleSource: input.title === undefined ? 'auto' : 'manual',

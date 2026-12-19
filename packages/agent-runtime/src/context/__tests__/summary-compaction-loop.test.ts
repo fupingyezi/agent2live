@@ -100,11 +100,11 @@ function loopInput(overrides: Partial<LoopInput> = {}) {
     id: 'test.summary.loop',
     version: '1.0.0',
     kind: 'single' as const,
-    systemPolicy: 'sys',
+    systemPrompt: 'sys',
     allowedTools: ['test.blob'],
     outputSchema: z.object({ answer: z.number() }),
     proposalSchema: 'test-proposal/1',
-    ambiguityPolicy: 'fail_with_questions' as const,
+    ambiguityHandling: 'fail_with_questions' as const,
     projection: null,
     limits: { contextBudgetTokens: 400, compactionStrategy: 'summary' as const }
   }
@@ -234,7 +234,7 @@ function managerInput(
       [1, assistant],
       [3, latest]
     ]),
-    historyOrigins: origins,
+    messageEventSeq: origins,
     fromIndex: 0,
     signal: new AbortController().signal,
     summary: {

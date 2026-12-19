@@ -55,11 +55,11 @@ describe('live2d layer optimize definition', () => {
   })
 
   it('describes tool-based self-checking rather than a fixed script or verifier gate', () => {
-    expect(live2dLayerOptimizeDefinition.systemPolicy).toContain('layer.validate')
-    expect(live2dLayerOptimizeDefinition.systemPolicy).toContain('layer.preview')
-    expect(live2dLayerOptimizeDefinition.systemPolicy).toContain('layer.split_by_occlusion')
-    expect(live2dLayerOptimizeDefinition.systemPolicy).not.toContain('live2d-layer-script/3')
-    expect(live2dLayerOptimizeDefinition.systemPolicy).not.toContain('verification/1')
+    expect(live2dLayerOptimizeDefinition.systemPrompt).toContain('layer.validate')
+    expect(live2dLayerOptimizeDefinition.systemPrompt).toContain('layer.preview')
+    expect(live2dLayerOptimizeDefinition.systemPrompt).toContain('layer.split_by_occlusion')
+    expect(live2dLayerOptimizeDefinition.systemPrompt).not.toContain('live2d-layer-script/3')
+    expect(live2dLayerOptimizeDefinition.systemPrompt).not.toContain('verification/1')
   })
 })
 

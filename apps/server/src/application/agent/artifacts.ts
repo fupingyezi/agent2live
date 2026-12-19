@@ -78,7 +78,7 @@ export function createFileArtifactStore(input: { dataDir: string; clock: Clock }
         bytes: Buffer.from(JSON.stringify(metadata), 'utf8')
       })
     }
-    for (const runId of new Set([record.runId, ...(record.grantRunIds ?? [])])) {
+    for (const runId of new Set([record.runId, ...(record.allowedRunIds ?? [])])) {
       grant(artifactId, runId)
     }
     return { artifactId, hash: artifactId }

@@ -27,7 +27,7 @@ export interface AgentModelSelection {
 }
 
 export interface AgentSessionScope {
-  surface: string
+  entrypoint: string
   scopeKind: string
   scopeId: string
   enabled?: boolean
@@ -73,11 +73,11 @@ function sameSelection(left: AgentModelSelection | null, right: AgentModelSelect
 export function useAgentSessions(scope: AgentSessionScope): AgentSessionsController {
   const queryClient = useQueryClient()
   const { notify } = useNotification()
-  const { surface, scopeKind, scopeId } = scope
+  const { entrypoint, scopeKind, scopeId } = scope
   const enabled = (scope.enabled ?? true) && scopeId.length > 0
   const sessionsKey = React.useMemo(
-    () => agentChatKeys.sessions(surface, scopeKind, scopeId),
-    [scopeId, scopeKind, surface]
+    () => agentChatKeys.sessions(entrypoint, scopeKind, scopeId),
+    [scopeId, scopeKind, entrypoint]
   )
 
   const [sessionId, setSessionId] = React.useState<string | null>(null)
@@ -107,7 +107,7 @@ export function useAgentSessions(scope: AgentSessionScope): AgentSessionsControl
 
   const sessionsQuery = useQuery({
     queryKey: sessionsKey,
-    queryFn: ({ signal }) => listAgentSessions({ surface, scopeKind, scopeId }, signal),
+    queryFn: ({ signal }) => listAgentSessions({ entrypoint, scopeKind, scopeId }, signal),
     // 运行结束不一定由当前页面收尾；有活动运行时轮询列表，让历史行和会话消息保持最新。
     refetchInterval: (query) =>
       (query.state.data ?? []).some((session) => session.activeRunId !== null) ? 2000 : false,

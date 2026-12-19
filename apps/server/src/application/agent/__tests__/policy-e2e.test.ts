@@ -117,11 +117,11 @@ function setup(options: { permission?: 'allow' | 'ask' | 'deny' } = {}): E2ERunt
     id,
     version: '1.0.0',
     kind: 'workflow',
-    systemPolicy: 'run the scoped echo tool',
+    systemPrompt: 'run the scoped echo tool',
     allowedTools: [toolId],
     outputSchema: z.object({ echoed: z.number() }).strict(),
     proposalSchema: 'test-policy-e2e/1',
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: { approvalTimeoutMs: 60_000 },
     toolWorkflow: [{ toolId, input }]

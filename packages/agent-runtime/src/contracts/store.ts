@@ -26,7 +26,7 @@ export type CreateRunInput = CreateAgentRunRequest & {
 /** Session 是可复用的聊天身份；消息由 durable 事件投影，不复制进界面状态。 */
 export interface AgentSessionRecord {
   id: string
-  surface: string | null
+  entrypoint: string | null
   scope: { kind: string; id: string } | null
   title: string
   titleSource: 'auto' | 'manual'
@@ -39,7 +39,7 @@ export interface AgentSessionRecord {
 
 export interface NewAgentSessionRecord {
   id: string
-  surface: string
+  entrypoint: string
   scope: { kind: string; id: string }
   title: string
   titleSource: 'auto' | 'manual'
@@ -48,7 +48,7 @@ export interface NewAgentSessionRecord {
 }
 
 export interface AgentSessionListFilter {
-  surface: string
+  entrypoint: string
   scope: { kind: string; id: string }
   includeArchived: boolean
   limit: number
@@ -57,7 +57,7 @@ export interface AgentSessionListFilter {
 
 export interface AgentSessionSummary {
   id: string
-  surface: string
+  entrypoint: string
   scope: { kind: string; id: string }
   title: string
   titleSource: 'auto' | 'manual'
@@ -241,7 +241,7 @@ export interface AgentRunInputRecord {
 }
 
 export interface AgentRunStore extends LeaseStore {
-  /** 按 surface 与 scope 原子创建或取回唯一 Session。 */
+  /** 按 entrypoint 与 scope 原子创建或取回唯一 Session。 */
   ensureSession(record: NewAgentSessionRecord): Promise<{
     session: AgentSessionRecord
     created: boolean

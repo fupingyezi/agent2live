@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3'
 import {
   PET_CHAT_SCOPE_KIND,
-  PET_CHAT_SURFACE,
+  PET_CHAT_ENTRYPOINT,
   petChatUserText,
   readAgentMessageText,
   type StartPetChatInput,
@@ -102,7 +102,7 @@ export class PetChatService {
       ? await this.deps.agent.getSession(requestedSession)
       : (
           await this.deps.agent.ensureSession({
-            surface: PET_CHAT_SURFACE,
+            entrypoint: PET_CHAT_ENTRYPOINT,
             scope: { kind: PET_CHAT_SCOPE_KIND, id: petId }
           })
         ).session
@@ -111,7 +111,7 @@ export class PetChatService {
     }
     if (
       session !== null &&
-      (session.surface !== PET_CHAT_SURFACE ||
+      (session.entrypoint !== PET_CHAT_ENTRYPOINT ||
         session.scope?.kind !== PET_CHAT_SCOPE_KIND ||
         session.scope.id !== petId)
     ) {

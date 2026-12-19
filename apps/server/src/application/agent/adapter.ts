@@ -38,7 +38,7 @@ import type { AssetService } from '../../platform/services/assets'
 import type { AuditService } from '../../platform/services/audit'
 import type { PromptDraftService } from '../../domains/prompt'
 import { registerApprovedMcpTools } from '../mcp/register'
-import type { ToolSourceService, ToolSourceSyncResult } from '../mcp/tool-source'
+import type { ToolSourceService, ToolSourceSyncResult } from '../mcp/tool-server'
 import { createFileArtifactStore } from './artifacts'
 import { createAgentStore } from './store'
 import { createServerProviderGateway, type AgentRuntimeServices } from './gateway-provider'
@@ -448,7 +448,7 @@ export function createAgentRuntime(input: {
         clock: input.clock,
         ids,
         ownerId,
-        ownLeasePolicy: 'residual'
+        startupLeaseInterpretation: 'treatAsStale'
       })
     },
     startLeaseSweep() {
@@ -464,7 +464,7 @@ export function createAgentRuntime(input: {
           clock: input.clock,
           ids,
           ownerId,
-          ownLeasePolicy: 'live'
+          startupLeaseInterpretation: 'treatAsActive'
         })
           .catch((error: unknown) => {
             console.error('agent lease sweep failed', error)

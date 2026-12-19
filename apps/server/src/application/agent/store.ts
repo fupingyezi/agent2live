@@ -67,7 +67,7 @@ interface RunRow {
 
 interface SessionRow {
   id: string
-  surface: string | null
+  entrypoint: string | null
   scope_kind: string | null
   scope_id: string | null
   state_json: string
@@ -355,12 +355,12 @@ function parseSessionState(json: string): AgentSessionState {
 
 function toSession(row: SessionRow): AgentSessionRecord {
   const scope =
-    row.surface === null || row.scope_kind === null || row.scope_id === null
+    row.entrypoint === null || row.scope_kind === null || row.scope_id === null
       ? null
       : { kind: row.scope_kind, id: row.scope_id }
   return {
     id: row.id,
-    surface: row.surface,
+    entrypoint: row.entrypoint,
     scope,
     title: row.title,
     titleSource: row.title_source,
@@ -666,13 +666,13 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
 
   const insertScopedSession = db.prepare(
     `insert or ignore into agent_sessions
-     (id, surface, scope_kind, scope_id, state_json, row_version, created_at, updated_at)
+     (id, entrypoint, scope_kind, scope_id, state_json, row_version, created_at, updated_at)
      values (?, ?, ?, ?, ?, 1, ?, ?)`
   )
 
   const readScopedSession = db.prepare(
     `select * from agent_sessions
-     where surface = ? and scope_kind = ? and scope_id = ?`
+     where entrypoint = ? and scope_kind = ? and scope_id = ?`
   )
 
   async function createSession(
@@ -683,13 +683,13 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     const inserted = db
       .prepare(
         `insert or ignore into agent_sessions
-         (id, surface, scope_kind, scope_id, title, title_source, state_json, row_version,
+         (id, entrypoint, scope_kind, scope_id, title, title_source, state_json, row_version,
           created_at, updated_at, creation_key)
          values (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
       )
       .run(
         record.id,
-        record.surface,
+        record.entrypoint,
         record.scope.kind,
         record.scope.id,
         record.title,
@@ -705,7 +705,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     if (!row) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND')
     if (
       inserted !== 1 &&
-      (row.surface !== record.surface ||
+      (row.entrypoint !== record.entrypoint ||
         row.scope_kind !== record.scope.kind ||
         row.scope_id !== record.scope.id)
     ) {
@@ -721,7 +721,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     const rows = db
       .prepare(
         `select * from agent_sessions s
-         where s.surface = ? and s.scope_kind = ? and s.scope_id = ?
+         where s.entrypoint = ? and s.scope_kind = ? and s.scope_id = ?
            and (? = 1 or s.archived_at is null)
            and exists (
              select 1 from agent_runs r
@@ -734,7 +734,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
          limit ?`
       )
       .all(
-        filter.surface,
+        filter.entrypoint,
         filter.scope.kind,
         filter.scope.id,
         filter.includeArchived ? 1 : 0,
@@ -745,7 +745,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
         filter.limit
       ) as SessionRow[]
     return rows.map((row) => {
-      if (row.surface === null || row.scope_kind === null || row.scope_id === null) {
+      if (row.entrypoint === null || row.scope_kind === null || row.scope_id === null) {
         throw new AgentRuntimeError('AGENT_REPLAY_INVALID', { reason: 'SESSION_SCOPE_MISSING' })
       }
       const latest = db
@@ -765,7 +765,7 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
         .get(row.id) as { id: string } | undefined
       return {
         id: row.id,
-        surface: row.surface,
+        entrypoint: row.entrypoint,
         scope: { kind: row.scope_kind, id: row.scope_id },
         title: row.title,
         titleSource: row.title_source,
@@ -786,14 +786,14 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     const created = db.transaction(() => {
       const inserted = insertScopedSession.run(
         record.id,
-        record.surface,
+        record.entrypoint,
         record.scope.kind,
         record.scope.id,
         toJson(state),
         record.createdAt,
         record.createdAt
       ).changes
-      const row = readScopedSession.get(record.surface, record.scope.kind, record.scope.id) as
+      const row = readScopedSession.get(record.entrypoint, record.scope.kind, record.scope.id) as
         | SessionRow
         | undefined
       if (!row) throw new AgentRuntimeError('AGENT_SESSION_NOT_FOUND')

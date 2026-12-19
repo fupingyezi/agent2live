@@ -31,12 +31,12 @@ export interface AgentDefinitionLimits {
 interface ModelDefinitionBase {
   id: string
   version: string
-  systemPolicy: string
+  systemPrompt: string
   /**
    * 显式升级表示作者声明本次提示词变更是兼容的，进行中的 run 可以继续；
    * 未升级而 hash 变化按事件损坏拒绝。省略时沿用旧记录语义。
    */
-  systemPolicyVersion?: string
+  systemPromptVersion?: string
   allowedTools: readonly string[]
   outputSchema: z.ZodType<unknown>
   /** 模型输出不符合契约时允许的修复轮数；未声明时允许 1 次。 */
@@ -44,7 +44,7 @@ interface ModelDefinitionBase {
   /** 在静态 schema 之后执行依赖冻结快照的业务校验，issue 会进入模型修复反馈。 */
   outputGuard?: (input: AgentOutputGuardInput) => Promise<AgentOutputGuardResult>
   proposalSchema: string
-  ambiguityPolicy: 'fail_with_questions' | 'ask'
+  ambiguityHandling: 'fail_with_questions' | 'ask'
   projection: ContextProjection | null
   /** 绑定的 Skill 版本；加载、hash 与白名单校验在 run 开始时由 SkillRuntime 执行。 */
   skills?: readonly SkillRef[]
@@ -137,7 +137,7 @@ export interface PipelineAgentDefinition {
   outputSchema: z.ZodType<unknown>
   proposalSchema: string
   limits: AgentDefinitionLimits
-  systemPolicyVersion?: string
+  systemPromptVersion?: string
   /** 目录校验与运行期共同校验的子定义白名单（精确到版本）。 */
   allowedChildren: readonly PipelineChildRef[]
   pipeline: PipelineFunction

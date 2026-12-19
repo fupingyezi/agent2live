@@ -234,7 +234,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     const created = await callHarness(() =>
       deps.harness.createSession(
         {
-          surface: input.surface,
+          entrypoint: input.entrypoint,
           scope: input.scope,
           ...(input.title === undefined ? {} : { title: input.title })
         },
@@ -254,13 +254,13 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
 
   app.get('/api/v1/agent-sessions', async (request) => {
     const query = request.query as Record<string, unknown>
-    const surface = typeof query.surface === 'string' ? query.surface : ''
+    const entrypoint = typeof query.entrypoint === 'string' ? query.entrypoint : ''
     const scopeKind = typeof query.scopeKind === 'string' ? query.scopeKind : ''
     const scopeId = typeof query.scopeId === 'string' ? query.scopeId : ''
-    if (surface === '' || scopeKind === '' || scopeId === '') {
+    if (entrypoint === '' || scopeKind === '' || scopeId === '') {
       throw new AppError('REQUEST_INVALID', {
-        field: 'surface',
-        reason: 'surface, scopeKind and scopeId are required'
+        field: 'entrypoint',
+        reason: 'entrypoint, scopeKind and scopeId are required'
       })
     }
     const rawLimit = typeof query.limit === 'string' ? Number(query.limit) : 20
@@ -268,7 +268,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
     return {
       items: await callHarness(() =>
         deps.harness.listSessions({
-          surface,
+          entrypoint,
           scope: { kind: scopeKind, id: scopeId },
           includeArchived: query.includeArchived === 'true',
           limit,
@@ -291,7 +291,7 @@ export function registerAgentRunRoutes(app: FastifyInstance, deps: AgentRunRoute
       .find((run) => run.depth === 0 && !isTerminalRunStatus(run.status))
     const dto: AgentSessionDto = {
       id: session.id,
-      surface: session.surface,
+      entrypoint: session.entrypoint,
       scope: session.scope,
       title: session.title,
       titleSource: session.titleSource,

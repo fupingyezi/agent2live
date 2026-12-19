@@ -343,9 +343,9 @@ function boardGenerationProjection(snapshot: unknown): ContextSection[] {
   ]
 }
 
-const AUDIT_SCRIPT_SYSTEM_POLICY = '在冻结的 Live2D 准备文档上运行确定性适用性检查，不生成额外文本。'
+const AUDIT_SCRIPT_SYSTEM_PROMPT = '在冻结的 Live2D 准备文档上运行确定性适用性检查，不生成额外文本。'
 
-const AUDIT_MODEL_SYSTEM_POLICY = [
+const AUDIT_MODEL_SYSTEM_PROMPT = [
   'You review the frozen Live2D preparation artwork and report visual evidence the deterministic checks cannot decide.',
   'Call image.inspect once for the deterministic report.',
   'Call image.observe with the fixed head, hands and feet crops when local visual evidence is needed.',
@@ -357,7 +357,7 @@ const AUDIT_MODEL_SYSTEM_POLICY = [
   'identityAnchors are short visual traits that must survive layer preparation. Never invent traits absent from the image.'
 ].join('\n')
 
-const PLAN_SYSTEM_POLICY = [
+const PLAN_SYSTEM_PROMPT = [
   'You write a strict production specification for a Live2D layer-ready artwork.',
   'Write summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing the plan and any constraint that changes the outcome.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-preparation-plan/1","target":{...},"identityAnchors":[...],"promptBlocks":[{"id":"...","category":"...","text":"...","locked":true}],"negativeRules":[...],"summary":"..."}.',
@@ -366,7 +366,7 @@ const PLAN_SYSTEM_POLICY = [
   'Never include markdown fences or commentary outside the JSON object.'
 ].join('\n')
 
-const READY_ART_SYSTEM_POLICY = [
+const READY_ART_SYSTEM_PROMPT = [
   'You generate one layer-ready Live2D artwork candidate from a frozen preparation plan.',
   'Call image.generate exactly once with the plan hash from the plan section and count 1. Never request more than one candidate.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-ready-art-generation/1","candidates":[{"assetId":"...","width":0,"height":0}],"providerVersion":"..."}.',
@@ -374,7 +374,7 @@ const READY_ART_SYSTEM_POLICY = [
   'Do not describe the image in prose and do not call any other tool.'
 ].join('\n')
 
-const BOARD_PROMPT_SYSTEM_POLICY = [
+const BOARD_PROMPT_SYSTEM_PROMPT = [
   'You write one complete production prompt for a single-character Live2D reference artwork.',
   'Return ONLY JSON: {"schemaVersion":"live2d-board-prompt/1","prompt":"..."}.',
   'The JSON prompt value must be written entirely in Simplified Chinese (zh-CN). Preserve an original-language proper noun only when the source artwork or source prompt explicitly establishes it.',
@@ -468,11 +468,11 @@ export const live2dPreparationAuditScriptDefinition: WorkflowAgentDefinition = {
   id: LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'workflow',
-  systemPolicy: AUDIT_SCRIPT_SYSTEM_POLICY,
+  systemPrompt: AUDIT_SCRIPT_SYSTEM_PROMPT,
   allowedTools: [IMAGE_INSPECT_TOOL_ID],
   outputSchema: scriptAuditResultSchema,
   proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {},
   toolWorkflow: [
@@ -488,11 +488,11 @@ export const live2dPreparationAuditModelDefinition: SingleAgentDefinition = {
   id: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
-  systemPolicy: AUDIT_MODEL_SYSTEM_POLICY,
+  systemPrompt: AUDIT_MODEL_SYSTEM_PROMPT,
   allowedTools: [IMAGE_INSPECT_TOOL_ID, IMAGE_OBSERVE_TOOL_ID],
   outputSchema: visionObservationSchema,
   proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: {
     id: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
     version: LIVE2D_PREPARATION_DEFINITION_VERSION,
@@ -506,11 +506,11 @@ export const live2dPreparationPlanDefinition: SingleAgentDefinition = {
   id: LIVE2D_PREPARATION_PLAN_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
-  systemPolicy: PLAN_SYSTEM_POLICY,
+  systemPrompt: PLAN_SYSTEM_PROMPT,
   allowedTools: [],
   outputSchema: preparationPlanOutputSchema,
   proposalSchema: LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: {
     id: LIVE2D_PREPARATION_PLAN_ID,
     version: LIVE2D_PREPARATION_DEFINITION_VERSION,
@@ -524,11 +524,11 @@ export const live2dPreparationReadyArtDefinition: SingleAgentDefinition = {
   id: LIVE2D_PREPARATION_READY_ART_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
-  systemPolicy: READY_ART_SYSTEM_POLICY,
+  systemPrompt: READY_ART_SYSTEM_PROMPT,
   allowedTools: [IMAGE_GENERATE_TOOL_ID],
   outputSchema: readyArtGenerationResultSchema,
   proposalSchema: LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: {
     id: LIVE2D_PREPARATION_READY_ART_ID,
     version: LIVE2D_PREPARATION_DEFINITION_VERSION,
@@ -542,12 +542,12 @@ export const live2dBoardPromptDefinition: SingleAgentDefinition = {
   id: LIVE2D_BOARD_PROMPT_AGENT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
-  systemPolicy: BOARD_PROMPT_SYSTEM_POLICY,
+  systemPrompt: BOARD_PROMPT_SYSTEM_PROMPT,
   allowedTools: [],
   outputSchema: live2dBoardPromptSchema,
   outputGuard: boardPromptGuard,
   proposalSchema: LIVE2D_BOARD_PROMPT_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: {
     id: LIVE2D_BOARD_PROMPT_AGENT_ID,
     version: LIVE2D_PREPARATION_DEFINITION_VERSION,
@@ -565,11 +565,11 @@ export const live2dBoardGenerateDefinition: WorkflowAgentDefinition = {
   id: LIVE2D_BOARD_GENERATE_AGENT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'workflow',
-  systemPolicy: 'Generate one single-character Live2D board image from the frozen prompt.',
+  systemPrompt: 'Generate one single-character Live2D board image from the frozen prompt.',
   allowedTools: [LIVE2D_BOARD_GENERATE_TOOL_ID],
   outputSchema: live2dBoardGenerationSchema,
   proposalSchema: LIVE2D_BOARD_GENERATION_SCHEMA,
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: {
     id: LIVE2D_BOARD_GENERATE_AGENT_ID,
     version: LIVE2D_PREPARATION_DEFINITION_VERSION,

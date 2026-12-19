@@ -6,16 +6,16 @@ import { lintAgentPrompts } from '../prompt-lint'
 import { artworkAgentDefinitions } from '../../../domains/artwork'
 import { agentDebugChatDefinition, agentSessionCompactionDefinition } from '../agent-definitions'
 
-function definition(systemPolicy: string): AgentDefinition {
+function definition(systemPrompt: string): AgentDefinition {
   return {
     id: 'test.prompt',
     version: '1.0.0',
     kind: 'single',
-    systemPolicy,
+    systemPrompt,
     allowedTools: [],
     outputSchema: z.object({ ok: z.boolean() }),
     proposalSchema: 'test/1',
-    ambiguityPolicy: 'fail_with_questions',
+    ambiguityHandling: 'fail_with_questions',
     projection: null,
     limits: {}
   }

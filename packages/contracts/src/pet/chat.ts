@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
-/** 桌宠快捷聊天与完整对话共用的 Agent 会话表面与 scope 种类。 */
-export const PET_CHAT_SURFACE = 'pet.chat'
+/** 桌宠快捷聊天与完整对话共用的 Agent 会话 entrypoint 与 scope 种类。 */
+export const PET_CHAT_ENTRYPOINT = 'pet.chat'
 
 export const PET_CHAT_SCOPE_KIND = 'pet'
 

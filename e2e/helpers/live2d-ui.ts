@@ -48,9 +48,9 @@ import {
 } from './live2d'
 import { makePng } from './seed'
 
-export type Live2DUiStage = 'prepare' | 'layers' | 'psd' | 'rig'
+export type Live2DUIStage = 'prepare' | 'layers' | 'psd' | 'rig'
 
-export type Live2DUiStateId =
+export type Live2DUIStateId =
   | 'preparation-preview'
   | 'preparation-blocker'
   | 'layer-preview'
@@ -60,13 +60,13 @@ export type Live2DUiStateId =
   | 'rig-acceptance'
   | 'rig-rebind'
 
-export interface Live2DUiState {
-  id: Live2DUiStateId
+export interface Live2DUIState {
+  id: Live2DUIStateId
   characterId: string
   artProjectId: string
   live2dProjectId: string
   versionId: string
-  stage: Live2DUiStage
+  stage: Live2DUIStage
 }
 
 interface BaseSeed {
@@ -81,9 +81,9 @@ interface PendingAuditCheck {
   status: string
 }
 
-const STAGE_SEQUENCE: readonly Live2DUiStage[] = ['prepare', 'layers', 'psd', 'rig']
+const STAGE_SEQUENCE: readonly Live2DUIStage[] = ['prepare', 'layers', 'psd', 'rig']
 
-const API_STAGE: Record<Live2DUiStage, Live2DStage> = {
+const API_STAGE: Record<Live2DUIStage, Live2DStage> = {
   prepare: 'preparation',
   layers: 'layers',
   psd: 'psd',
@@ -124,7 +124,7 @@ async function seedBase(api: ApiClient, sourceArtPng?: Uint8Array): Promise<Base
   }
 }
 
-function asState(seed: BaseSeed, id: Live2DUiStateId, stage: Live2DUiStage): Live2DUiState {
+function asState(seed: BaseSeed, id: Live2DUIStateId, stage: Live2DUIStage): Live2DUIState {
   return {
     id,
     characterId: seed.characterId,
@@ -244,7 +244,7 @@ async function completePreparation(api: ApiClient, seed: BaseSeed): Promise<void
   await markPreparationReady(api, seed.versionId, audit.id, patched.rowVersion)
 }
 
-async function advanceStage(api: ApiClient, seed: BaseSeed, target: Live2DUiStage): Promise<void> {
+async function advanceStage(api: ApiClient, seed: BaseSeed, target: Live2DUIStage): Promise<void> {
   const targetIndex = STAGE_SEQUENCE.indexOf(target)
   for (const stage of STAGE_SEQUENCE.slice(0, targetIndex + 1)) {
     const version = await currentVersion(api, seed.live2dProjectId, seed.versionId)
@@ -299,7 +299,7 @@ async function acceptPsdCandidate(api: ApiClient, versionId: string): Promise<Li
   )
 }
 
-async function seedPreparationPreview(api: ApiClient): Promise<Live2DUiState> {
+async function seedPreparationPreview(api: ApiClient): Promise<Live2DUIState> {
   const seed = await seedBase(api)
   const audit = await startVisionAudit(api, seed)
   const suggestions =
@@ -310,7 +310,7 @@ async function seedPreparationPreview(api: ApiClient): Promise<Live2DUiState> {
   return asState(seed, 'preparation-preview', 'prepare')
 }
 
-async function seedPreparationBlocker(api: ApiClient): Promise<Live2DUiState> {
+async function seedPreparationBlocker(api: ApiClient): Promise<Live2DUIState> {
   const seed = await seedBase(api, await solidPng(512, 896, '#4a6f68'))
   const audit = await startScriptAudit(api, seed)
   const blockers = audit.report?.checks.filter((check) => check.status === 'blocker') ?? []
@@ -318,7 +318,7 @@ async function seedPreparationBlocker(api: ApiClient): Promise<Live2DUiState> {
   return asState(seed, 'preparation-blocker', 'prepare')
 }
 
-async function seedLayerPreview(api: ApiClient): Promise<Live2DUiState> {
+async function seedLayerPreview(api: ApiClient): Promise<Live2DUIState> {
   const seed = await seedLayeredBase(api)
   await importPsdCandidate(api, seed.versionId)
   return asState(seed, 'layer-preview', 'layers')
@@ -332,7 +332,7 @@ async function approveIfRequested(api: ApiClient, runId: string): Promise<void> 
   }
 }
 
-async function seedLayerFailed(api: ApiClient): Promise<Live2DUiState> {
+async function seedLayerFailed(api: ApiClient): Promise<Live2DUIState> {
   const seed = await seedLayeredBase(api)
   const started = await startSeeThroughRun(api, seed.versionId, {
     providerMode: 'hf_space',
@@ -351,14 +351,14 @@ async function seedLayerFailed(api: ApiClient): Promise<Live2DUiState> {
   return asState(seed, 'layer-failed', 'layers')
 }
 
-async function seedPsdNormal(api: ApiClient): Promise<Live2DUiState> {
+async function seedPsdNormal(api: ApiClient): Promise<Live2DUIState> {
   const seed = await seedLayeredBase(api)
   await acceptPsdCandidate(api, seed.versionId)
   await advanceStage(api, seed, 'psd')
   return asState(seed, 'psd-normal', 'psd')
 }
 
-async function seedPsdCandidate(api: ApiClient): Promise<Live2DUiState> {
+async function seedPsdCandidate(api: ApiClient): Promise<Live2DUIState> {
   const seed = await seedLayeredBase(api)
   const layers = await acceptPsdCandidate(api, seed.versionId)
   const layerState = parseLayerState(layers)
@@ -476,7 +476,7 @@ async function seedRigCandidate(api: ApiClient, rigDocument: Live2DDocumentDto):
   )
 }
 
-async function seedRigStates(api: ApiClient): Promise<Live2DUiState[]> {
+async function seedRigStates(api: ApiClient): Promise<Live2DUIState[]> {
   const acceptance = await seedBoundRig(api)
   await seedRigCandidate(api, acceptance.rig)
   const acceptanceState = asState(acceptance.seed, 'rig-acceptance', 'rig')
@@ -496,11 +496,11 @@ async function seedRigStates(api: ApiClient): Promise<Live2DUiState[]> {
  * 状态按阶段独立播种：视觉核对可以只请求当前阶段的截图，
  * 避免无关阶段的前置数据或模型构建阻塞对齐。
  */
-export async function seedLive2DUiStates(
+export async function seedLive2DUIStates(
   api: ApiClient,
-  requested?: readonly Live2DUiStateId[]
-): Promise<Live2DUiState[]> {
-  const wanted = new Set<Live2DUiStateId>(
+  requested?: readonly Live2DUIStateId[]
+): Promise<Live2DUIState[]> {
+  const wanted = new Set<Live2DUIStateId>(
     requested ?? [
       'preparation-preview',
       'preparation-blocker',
@@ -512,7 +512,7 @@ export async function seedLive2DUiStates(
       'rig-rebind'
     ]
   )
-  const states: Live2DUiState[] = []
+  const states: Live2DUIState[] = []
   if (wanted.has('preparation-preview')) states.push(await seedPreparationPreview(api))
   if (wanted.has('preparation-blocker')) states.push(await seedPreparationBlocker(api))
   if (wanted.has('layer-preview')) states.push(await seedLayerPreview(api))
@@ -527,7 +527,7 @@ export async function seedLive2DUiStates(
 }
 
 /** 每个状态用真实数据驱动页面，只有目标元素出现后才允许比较截图。 */
-export async function waitForLive2DUiState(page: Page, state: Live2DUiState): Promise<void> {
+export async function waitForLive2DUIState(page: Page, state: Live2DUIState): Promise<void> {
   switch (state.id) {
     case 'preparation-preview':
       await expect(page.getByTestId('preparation-page')).toBeVisible({ timeout: 30_000 })
@@ -608,13 +608,13 @@ export async function waitForLive2DUiState(page: Page, state: Live2DUiState): Pr
   }
 }
 
-export function live2dUiHash(state: Live2DUiState): string {
+export function live2dUiHash(state: Live2DUIState): string {
   return `#/characters/${encodeURIComponent(state.characterId)}/live2d?project=${encodeURIComponent(
     state.live2dProjectId
   )}&version=${encodeURIComponent(state.versionId)}&stage=${state.stage}`
 }
 
-export async function openLive2DUiState(page: Page, state: Live2DUiState): Promise<void> {
+export async function openLive2DUIState(page: Page, state: Live2DUIState): Promise<void> {
   await page.evaluate((hash) => {
     window.location.hash = hash
   }, live2dUiHash(state))
@@ -627,7 +627,7 @@ export async function openLive2DUiState(page: Page, state: Live2DUiState): Promi
  * 截图前等待字体、图片与两帧布局稳定；来源确认时间、构建 id 与模型画布
  * 每次运行都不同，因此由调用方作为遮罩传入，而不是让基线接受随机像素。
  */
-export async function waitForLive2DUiReady(page: Page): Promise<void> {
+export async function waitForLive2DUIReady(page: Page): Promise<void> {
   await page.evaluate(async () => {
     await document.fonts.ready
     await Promise.all(
@@ -650,7 +650,7 @@ export async function waitForLive2DUiReady(page: Page): Promise<void> {
   })
 }
 
-function volatileElements(page: Page, state: Live2DUiState): Locator[] {
+function volatileElements(page: Page, state: Live2DUIState): Locator[] {
   const elements: Locator[] = []
   if (state.stage === 'prepare') {
     elements.push(page.getByTestId('source-art-card').getByText(/^确认 /))
@@ -669,9 +669,9 @@ function volatileElements(page: Page, state: Live2DUiState): Locator[] {
  * 时间、随机构建 id 与实时模型帧在每次运行都不同；截图时只隐藏这些元素本身，
  * 保留它们占用的布局与底色，基线与无障碍扫描仍覆盖完整页面结构。
  */
-export async function setLive2DUiVolatileVisibility(
+export async function setLive2DUIVolatileVisibility(
   page: Page,
-  state: Live2DUiState,
+  state: Live2DUIState,
   visible: boolean
 ): Promise<void> {
   for (const locator of volatileElements(page, state)) {

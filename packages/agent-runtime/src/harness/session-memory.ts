@@ -121,7 +121,7 @@ function compactToolMessages(messages: AgentMessage[]): AgentMessage[] {
   )
 }
 
-/** 按 Run 重建 session surface，但在此阶段只解析事件引用，不加载图片字节。 */
+/** 按 Run 重建 session entrypoint，但在此阶段只解析事件引用，不加载图片字节。 */
 export function projectSessionMemory(input: {
   runs: readonly AgentRunRecord[]
   events: readonly PersistedAgentEvent[]

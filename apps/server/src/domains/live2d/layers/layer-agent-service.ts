@@ -197,7 +197,7 @@ export class LayerAgentService {
       input.sessionId === undefined
         ? await this.deps.agent.createSession(
             {
-              surface: 'live2d.psd',
+              entrypoint: 'live2d.psd',
               scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: document.id },
               title: intent.slice(0, 80)
             },

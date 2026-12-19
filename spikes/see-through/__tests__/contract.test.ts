@@ -17,7 +17,7 @@ const PNG = Buffer.from(
   'base64'
 )
 
-describe('see-through stub contract', () => {
+describe('See-through stub contract', () => {
   let worker: StubWorker
   let client: SeeThroughClient
 

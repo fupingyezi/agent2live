@@ -52,7 +52,7 @@ export interface ArtifactStore {
   put(input: {
     runId: string
     /** 额外授权读取该对象的 Run；用于父 Run 读取子 Run 产生的大结果。 */
-    grantRunIds?: readonly string[]
+    allowedRunIds?: readonly string[]
     kind: 'snapshot' | 'staging' | 'evidence' | 'child_result'
     mediaType: string
     bytes: Uint8Array

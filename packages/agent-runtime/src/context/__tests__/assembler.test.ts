@@ -49,7 +49,7 @@ describe('estimateTokens', () => {
 describe('assembleContext', () => {
   it('produces a stable context hash for the same snapshot', async () => {
     const input = {
-      systemPolicy: '你是测试助手',
+      systemPrompt: '你是测试助手',
       projection,
       snapshot,
       steers: [],
@@ -67,7 +67,7 @@ describe('assembleContext', () => {
 
   it('drops sampled media before failing when over budget', async () => {
     const result = await assembleContext({
-      systemPolicy: 'sys',
+      systemPrompt: 'sys',
       projection,
       snapshot,
       steers: [],
@@ -108,7 +108,7 @@ describe('assembleContext', () => {
     }
     const assemble = (contentHash: string, budgetTokens: number) =>
       assembleContext({
-        systemPolicy: 'sys',
+        systemPrompt: 'sys',
         projection,
         snapshot: {},
         steers: [],
@@ -139,7 +139,7 @@ describe('assembleContext', () => {
 
   it('drops runtime media that no longer resolves instead of failing the step', async () => {
     const assembled = await assembleContext({
-      systemPolicy: 'sys',
+      systemPrompt: 'sys',
       projection: null,
       snapshot: {},
       steers: [],
@@ -180,7 +180,7 @@ describe('assembleContext', () => {
   it('still fails when a projected image cannot be resolved', async () => {
     await expect(
       assembleContext({
-        systemPolicy: 'sys',
+        systemPrompt: 'sys',
         projection,
         snapshot,
         steers: [],
@@ -199,7 +199,7 @@ describe('assembleContext', () => {
   it('throws CONTEXT_BUDGET_EXCEEDED when summaries alone exceed the budget', async () => {
     await expect(
       assembleContext({
-        systemPolicy: 'sys',
+        systemPrompt: 'sys',
         projection,
         snapshot,
         steers: [],
@@ -213,7 +213,7 @@ describe('assembleContext', () => {
 
   it('renders skill sections after projection sections and hashes their text', async () => {
     const base = {
-      systemPolicy: 'sys',
+      systemPrompt: 'sys',
       projection,
       snapshot,
       steers: [],
@@ -240,7 +240,7 @@ describe('assembleContext', () => {
       'test-output/1'
     )
     const base = {
-      systemPolicy: 'sys',
+      systemPrompt: 'sys',
       projection,
       snapshot,
       steers: [],
@@ -262,7 +262,7 @@ describe('assembleContext', () => {
   it('drops sampled media before failing budget while keeping skill text intact', async () => {
     const skillSection = { id: 'skill:layer-helper@1.0.0', kind: 'summary' as const, text: '技能摘要' }
     const result = await assembleContext({
-      systemPolicy: 'sys',
+      systemPrompt: 'sys',
       projection,
       snapshot,
       steers: [],
@@ -282,7 +282,7 @@ describe('assembleContext', () => {
   it('fails instead of truncating oversized skill sections', async () => {
     await expect(
       assembleContext({
-        systemPolicy: 'sys',
+        systemPrompt: 'sys',
         projection,
         snapshot,
         steers: [],
@@ -297,7 +297,7 @@ describe('assembleContext', () => {
 
   it('merges steers and injected context into the user message', async () => {
     const result = await assembleContext({
-      systemPolicy: 'sys',
+      systemPrompt: 'sys',
       projection,
       snapshot,
       steers: ['重点看左手'],
@@ -341,7 +341,7 @@ describe('projection cache', () => {
 describe('assembleContext media estimation', () => {
   it('estimates media tokens from resolved image dimensions', async () => {
     const result = await assembleContext({
-      systemPolicy: 'sys',
+      systemPrompt: 'sys',
       projection,
       snapshot,
       steers: [],

@@ -63,11 +63,11 @@ const definition: SingleAgentDefinition = {
   id: 'test.model',
   version: '1.0.0',
   kind: 'single',
-  systemPolicy: 'sys',
+  systemPrompt: 'sys',
   allowedTools: [],
   outputSchema: z.object({ ok: z.boolean() }),
   proposalSchema: 'test-proposal/1',
-  ambiguityPolicy: 'fail_with_questions',
+  ambiguityHandling: 'fail_with_questions',
   projection: null,
   limits: {}
 }
@@ -112,14 +112,14 @@ function memoryStore(now: () => number = () => 1000) {
     async ensureSession(record: NewAgentSessionRecord) {
       const existing = [...sessions.values()].find(
         (session) =>
-          session.surface === record.surface &&
+          session.entrypoint === record.entrypoint &&
           session.scope?.kind === record.scope.kind &&
           session.scope.id === record.scope.id
       )
       if (existing) return { session: existing, created: false }
       const session: AgentSessionRecord = {
         id: record.id,
-        surface: record.surface,
+        entrypoint: record.entrypoint,
         scope: record.scope,
         title: record.title,
         titleSource: record.titleSource,
@@ -207,7 +207,7 @@ function memoryStore(now: () => number = () => 1000) {
       if (!sessions.has(record.sessionId)) {
         sessions.set(record.sessionId, {
           id: record.sessionId,
-          surface: null,
+          entrypoint: null,
           scope: null,
           title: '新会话',
           titleSource: 'auto',
@@ -399,7 +399,7 @@ describe('createAgentHarness', () => {
   it('reuses a session only through its explicit scope', async () => {
     const { harness } = harnessWith()
     const ensured = await harness.ensureSession({
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' }
     })
     await harness.createRun({
@@ -422,13 +422,13 @@ describe('createAgentHarness', () => {
   it('returns the full session state with its runs and messages', async () => {
     const { harness } = harnessWith()
     const ensured = await harness.ensureSession({
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' }
     })
     const loaded = await harness.getSession(ensured.session.id)
     expect(loaded).toMatchObject({
       id: ensured.session.id,
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'doc_1' },
       state: emptyAgentSessionState(),
       rowVersion: 1,
@@ -663,7 +663,7 @@ const compactParentDefinition: AgentDefinition = {
 
 async function seededProjection(harness: AgentHarness, store: ReturnType<typeof memoryStore>['store']) {
   const ensured = await harness.ensureSession({
-    surface: 'live2d.layers',
+    entrypoint: 'live2d.layers',
     scope: { kind: 'live2dDocument', id: 'doc_1' }
   })
   const seed = runRecord({ provider: { connectionId: 'conn_1', modelId: 'm' } })
@@ -958,7 +958,7 @@ describe('bounded session history', () => {
   async function ensureSession(store: AgentRunStore, sessionId: string): Promise<void> {
     await store.ensureSession({
       id: sessionId,
-      surface: 'test.session',
+      entrypoint: 'test.session',
       scope: { kind: 'testSession', id: sessionId },
       title: '新会话',
       titleSource: 'auto',
@@ -1714,7 +1714,7 @@ const askDefinition: AgentDefinition = {
   ...definition,
   id: 'test.ask',
   allowedTools: ['agent.ask_user'],
-  ambiguityPolicy: 'ask',
+  ambiguityHandling: 'ask',
   limits: {}
 }
 
@@ -2882,7 +2882,7 @@ describe('resume durable history verification', () => {
     imageHash: string,
     mimeType: AgentImagePart['mimeType'] = 'image/png',
     systemHash = hashCanonical('sys'),
-    systemPolicyVersion?: string
+    systemPromptVersion?: string
   ): EventBody[] {
     const contextHash = 'a'.repeat(64)
     const toolSchemaHash = hashCanonical([])
@@ -2892,7 +2892,7 @@ describe('resume durable history verification', () => {
       maxTokens: 100,
       responseFormat: 'json' as const,
       systemHash,
-      ...(systemPolicyVersion === undefined ? {} : { systemPolicyVersion }),
+      ...(systemPromptVersion === undefined ? {} : { systemPromptVersion }),
       contextHash
     }
     const requestHash = hashCanonical({
@@ -2943,12 +2943,12 @@ describe('resume durable history verification', () => {
     imageHash: string,
     mimeType: AgentImagePart['mimeType'] = 'image/png',
     systemHash = hashCanonical('sys'),
-    systemPolicyVersion?: string
+    systemPromptVersion?: string
   ): Promise<void> {
     await appendChainedEvents(
       store,
       runId,
-      historyEvents(imageHash, mimeType, systemHash, systemPolicyVersion)
+      historyEvents(imageHash, mimeType, systemHash, systemPromptVersion)
     )
   }
 
@@ -3033,7 +3033,7 @@ describe('resume durable history verification', () => {
     expect(settled.errorCode).toBe('AGENT_REPLAY_INVALID')
   })
 
-  it('fails resume when the definition system policy changed', async () => {
+  it('fails resume when the definition system prompt changed', async () => {
     const calls: ProviderChatInput[] = []
     const gateway: AgentProviderGateway = {
       async chat(input) {
@@ -3054,16 +3054,16 @@ describe('resume durable history verification', () => {
     })
     runs.set(run.id, run)
     await appendHistory(store, run.id, hashCanonical('ast_1'))
-    mutableDefinition.systemPolicy = 'changed'
+    mutableDefinition.systemPrompt = 'changed'
 
     await harness.resume(run.id)
     const settled = await harness.awaitTerminal(run.id)
     expect(settled.status).toBe('failed')
-    expect(settled.errorCode).toBe('AGENT_SYSTEM_POLICY_CHANGED')
+    expect(settled.errorCode).toBe('AGENT_SYSTEM_PROMPT_CHANGED')
     expect(calls).toHaveLength(0)
   })
 
-  it('resumes when the definition declares a new system policy version', async () => {
+  it('resumes when the definition declares a new system prompt version', async () => {
     const calls: ProviderChatInput[] = []
     const gateway: AgentProviderGateway = {
       async chat(input) {
@@ -3074,7 +3074,7 @@ describe('resume durable history verification', () => {
     const mutableDefinition: AgentDefinition = {
       ...definition,
       id: 'test.mutable.version',
-      systemPolicyVersion: '1.0.0'
+      systemPromptVersion: '1.0.0'
     }
     const { harness, runs, store } = harnessWith({
       definitions: [mutableDefinition],
@@ -3089,8 +3089,8 @@ describe('resume durable history verification', () => {
     runs.set(run.id, run)
     // 记录时的版本与 hash 对应旧提示词；显式升版本表示变更是兼容的。
     await appendHistory(store, run.id, hashCanonical('ast_1'), 'image/png', hashCanonical('sys'), '1.0.0')
-    mutableDefinition.systemPolicy = 'changed'
-    mutableDefinition.systemPolicyVersion = '2.0.0'
+    mutableDefinition.systemPrompt = 'changed'
+    mutableDefinition.systemPromptVersion = '2.0.0'
 
     await harness.resume(run.id)
     const settled = await harness.awaitTerminal(run.id)
@@ -3368,7 +3368,7 @@ describe('resume compaction continuity', () => {
       modelId: 'm',
       maxTokens: 12_000,
       responseFormat: 'json' as const,
-      systemHash: hashCanonical(resumeDefinition.systemPolicy),
+      systemHash: hashCanonical(resumeDefinition.systemPrompt),
       contextHash
     }
     const calls = blobCalls(1, 5)
@@ -4715,7 +4715,7 @@ describe('controlled resume of interrupted tool calls', () => {
       modelId: 'm',
       maxTokens: 100,
       responseFormat: 'json' as const,
-      systemHash: hashCanonical(definition.systemPolicy),
+      systemHash: hashCanonical(definition.systemPrompt),
       contextHash
     }
     const requestHash = hashCanonical({
@@ -5232,7 +5232,7 @@ describe('bounded session history trimming', () => {
     const sessionId = 'asess_bounded_trim'
     await store.ensureSession({
       id: sessionId,
-      surface: 'test.session',
+      entrypoint: 'test.session',
       scope: { kind: 'testSession', id: sessionId },
       title: '新会话',
       titleSource: 'auto',

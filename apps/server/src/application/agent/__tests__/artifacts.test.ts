@@ -85,7 +85,7 @@ describe('createFileArtifactStore', () => {
 
     const stored = await store.put({
       runId: 'arun_child',
-      grantRunIds: ['arun_parent'],
+      allowedRunIds: ['arun_parent'],
       kind: 'child_result',
       mediaType: 'application/json',
       bytes

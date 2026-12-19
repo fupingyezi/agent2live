@@ -97,7 +97,7 @@ export type AgentChunkBody =
         maxTokens: number
         responseFormat: ProviderResponseFormat | null
         systemHash: string
-        systemPolicyVersion?: string
+        systemPromptVersion?: string
         contextHash: string
         outputContractHash?: string
       }

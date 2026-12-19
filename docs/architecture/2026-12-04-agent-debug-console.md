@@ -221,14 +221,14 @@ interface AgentDefinitionDebugDto {
   id: string
   version: string
   executionMode: 'model' | 'tool_workflow'
-  systemPolicy: string
+  systemPrompt: string
   allowedTools: string[]
   toolSideEffects: Array<{
     toolId: string
     sideEffect: 'none' | 'read' | 'proposal' | 'workspace-write' | 'external' | null
   }>
   proposalSchema: string
-  ambiguityPolicy: 'ask' | 'fail_with_questions'
+  ambiguityHandling: 'ask' | 'fail_with_questions'
   projection: { id: string; version: string } | null
   limits: {
     tokenBudget?: number
@@ -293,7 +293,7 @@ agent.debug.chat@1.0.0
 
 1. 读取当前 Scope JSON。
 2. 生成新的稳定 debug scope id：`debug-${crypto.randomUUID()}`。
-3. `POST /agent-sessions`，`surface = 'agent.debug'`。
+3. `POST /agent-sessions`，`entrypoint = 'agent.debug'`。
 4. 清空当前消息与调试数据。
 5. 保存到浏览器本地 Session 索引。
 
@@ -368,7 +368,7 @@ SSE 重连使用最后一个 durable seq。live-only 事件不推进 replay curs
 ### 11.1 Request
 
 - 调试台实际发送的 `POST /agent-runs` JSON。
-- 选中 Agent 的 system policy、projection、limits、allowed tools。
+- 选中 Agent 的 system prompt、projection、limits、allowed tools。
 - 从 durable `assistant.message` 事件提取的 Provider request 元数据。
 - Context hash、system hash、tool schema hash 和 output contract hash。
 

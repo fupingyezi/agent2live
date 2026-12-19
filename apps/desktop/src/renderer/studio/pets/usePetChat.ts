@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   PET_CHAT_SCOPE_KIND,
-  PET_CHAT_SURFACE,
+  PET_CHAT_ENTRYPOINT,
   type PetRuntimeDto,
   type StartPetChatInput
 } from '@agent2live/contracts'
@@ -22,7 +22,7 @@ export function usePetChat(id: string) {
     enabled: id.length > 0
   })
   const chat = useAgentSessions({
-    surface: PET_CHAT_SURFACE,
+    entrypoint: PET_CHAT_ENTRYPOINT,
     scopeKind: PET_CHAT_SCOPE_KIND,
     scopeId: id,
     enabled: id.length > 0

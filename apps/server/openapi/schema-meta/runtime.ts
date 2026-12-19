@@ -355,11 +355,11 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       id: 'agent.debug.chat',
       version: '1.0.0',
       executionMode: 'model',
-      systemPolicy: 'Return one diagnostic JSON object.',
+      systemPrompt: 'Return one diagnostic JSON object.',
       allowedTools: [],
       toolSideEffects: [],
       proposalSchema: 'agent-debug-chat/1',
-      ambiguityPolicy: 'fail_with_questions',
+      ambiguityHandling: 'fail_with_questions',
       projection: { id: 'agent.debug.chat.context', version: '1.0.0' },
       limits: {
         contextBudgetTokens: 32000
@@ -370,11 +370,11 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       id: '智能体定义 ID',
       version: '智能体定义版本',
       executionMode: '模型执行或工具工作流执行',
-      systemPolicy: '固定的系统策略',
+      systemPrompt: '固定的系统提示词',
       allowedTools: '允许调用的工具 ID',
       toolSideEffects: '工具副作用类别',
       proposalSchema: '输出 proposal schema',
-      ambiguityPolicy: '歧义处理策略',
+      ambiguityHandling: '歧义处理策略',
       projection: '上下文投影标识',
       limits: 'token 与上下文限制',
       internal: '是否为内部智能体'
@@ -394,7 +394,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       '一段可复用 Agent 上下文及其界面状态。消息包含 system、user、assistant、tool 四类角色，由运行事件投影。',
     example: {
       id: 'ases_01M8Y3K2E03MJB0B8WXY25D759',
-      surface: 'live2d.layers',
+      entrypoint: 'live2d.layers',
       scope: { kind: 'live2dDocument', id: 'l2ddoc_01M8Y3K2E03MJB0B8WXY25D759' },
       title: '调整眼睛高光',
       titleSource: 'auto',
@@ -421,7 +421,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
     },
     properties: {
       id: '会话 ID',
-      surface: '使用该 Session 的产品区域',
+      entrypoint: '使用该 Session 的产品区域',
       scope: 'Session 绑定的资源',
       title: '历史列表标题',
       titleSource: '标题来源：自动或手动',
@@ -442,7 +442,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
     description: '阶段历史列表中的一条会话。',
     example: {
       id: 'ases_01M8Y3K2E03MJB0B8WXY25D759',
-      surface: 'live2d.psd',
+      entrypoint: 'live2d.psd',
       scope: { kind: 'live2dDocument', id: 'l2ddoc_01M8Y3K2E03MJB0B8WXY25D759' },
       title: '调整眼睛高光',
       titleSource: 'auto',
@@ -455,7 +455,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
     },
     properties: {
       id: '会话 ID',
-      surface: '产品区域',
+      entrypoint: '产品区域',
       scope: '绑定资源',
       title: '历史标题',
       titleSource: '标题来源',
@@ -501,7 +501,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
     properties: {
       'anyOf.0.id': '消息标识',
       'anyOf.0.role': '角色：system',
-      'anyOf.0.text': '系统策略正文',
+      'anyOf.0.text': '系统提示词正文',
       'anyOf.0.at': '消息时间',
       'anyOf.0.runId': '来源运行 ID',
       'anyOf.1.id': '消息标识',

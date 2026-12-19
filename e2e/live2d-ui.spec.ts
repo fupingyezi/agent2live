@@ -6,13 +6,13 @@ import { launchStudio, type StudioHandle } from './helpers/app'
 import { resizeToBaseline, scanAxe } from './helpers/axe'
 import { assertGoldenModelEnvironment } from './helpers/live2d'
 import {
-  openLive2DUiState,
-  seedLive2DUiStates,
-  setLive2DUiVolatileVisibility,
-  waitForLive2DUiReady,
-  waitForLive2DUiState,
-  type Live2DUiState,
-  type Live2DUiStateId
+  openLive2DUIState,
+  seedLive2DUIStates,
+  setLive2DUIVolatileVisibility,
+  waitForLive2DUIReady,
+  waitForLive2DUIState,
+  type Live2DUIState,
+  type Live2DUIStateId
 } from './helpers/live2d-ui'
 
 const CORE_PATH = join(process.cwd(), 'apps/desktop/src/renderer/public/live2d/live2dcubismcore.min.js')
@@ -21,7 +21,7 @@ const BASELINE_VIEWPORT = { width: 1440, height: 900 }
 
 const NARROW_VIEWPORT = { width: 1280, height: 800 }
 
-const ALL_STATE_IDS: readonly Live2DUiStateId[] = [
+const ALL_STATE_IDS: readonly Live2DUIStateId[] = [
   'preparation-preview',
   'preparation-blocker',
   'layer-preview',
@@ -36,7 +36,7 @@ const ALL_STATE_IDS: readonly Live2DUiStateId[] = [
  * 准备页种子仍停留在旧审计流程，默认视觉门先覆盖已完成对齐的 02-04；
  * 准备状态保留在 ALL_STATE_IDS 中，可用 AGENT2LIVE_UI_STATES 显式运行。
  */
-const DEFAULT_STATE_IDS: readonly Live2DUiStateId[] = [
+const DEFAULT_STATE_IDS: readonly Live2DUIStateId[] = [
   'layer-preview',
   'layer-failed',
   'psd-normal',
@@ -46,16 +46,16 @@ const DEFAULT_STATE_IDS: readonly Live2DUiStateId[] = [
 ]
 
 /** 视觉核对可按阶段筛选状态；未设置时运行默认六态。 */
-function requestedStateIds(): Live2DUiStateId[] {
+function requestedStateIds(): Live2DUIStateId[] {
   const raw = process.env['AGENT2LIVE_UI_STATES']?.trim() ?? ''
   if (raw.length === 0) return []
   return raw
     .split(',')
     .map((value) => value.trim())
-    .filter((value): value is Live2DUiStateId => (ALL_STATE_IDS as readonly string[]).includes(value))
+    .filter((value): value is Live2DUIStateId => (ALL_STATE_IDS as readonly string[]).includes(value))
 }
 
-async function expectSingleChrome(page: Page, state: Live2DUiState): Promise<void> {
+async function expectSingleChrome(page: Page, state: Live2DUIState): Promise<void> {
   await expect(page.getByTestId('live2d-project-topbar')).toHaveCount(1)
   await expect(page.getByTestId('workbench-layout')).toHaveCount(1)
   await expect(page.getByTestId('workbench-actions')).toHaveCount(1)
@@ -79,7 +79,7 @@ async function expectNoPageHorizontalScroll(page: Page): Promise<void> {
   expect(overflow.bodyWidth).toBeLessThanOrEqual(overflow.viewportWidth + 1)
 }
 
-async function expectKeyboardAccess(page: Page, state: Live2DUiState): Promise<void> {
+async function expectKeyboardAccess(page: Page, state: Live2DUIState): Promise<void> {
   const actions = page.getByTestId('workbench-actions')
   const actionButtons = actions.getByRole('button')
   const count = await actionButtons.count()
@@ -168,7 +168,7 @@ test.describe('Live2D UI acceptance', () => {
       const page = studio.page
       page.setDefaultTimeout(20_000)
       const api = new ApiClient(studio.endpoint)
-      const states = await seedLive2DUiStates(
+      const states = await seedLive2DUIStates(
         api,
         requestedStates.length === 0 ? DEFAULT_STATE_IDS : requestedStates
       )
@@ -179,21 +179,21 @@ test.describe('Live2D UI acceptance', () => {
       }
 
       for (const state of states) {
-        await openLive2DUiState(page, state)
-        await waitForLive2DUiState(page, state)
+        await openLive2DUIState(page, state)
+        await waitForLive2DUIState(page, state)
         await resizeToBaseline(studio.app, page, BASELINE_VIEWPORT)
-        await waitForLive2DUiReady(page)
+        await waitForLive2DUIReady(page)
         await blurActiveElement(page)
         await expectSingleChrome(page, state)
         await expectNoPageHorizontalScroll(page)
 
-        await setLive2DUiVolatileVisibility(page, state, false)
+        await setLive2DUIVolatileVisibility(page, state, false)
         await expect(page).toHaveScreenshot(['phase2-ui', `${state.id}-1440x900.png`], {
           fullPage: false,
           animations: 'disabled',
           scale: 'css'
         })
-        await setLive2DUiVolatileVisibility(page, state, true)
+        await setLive2DUIVolatileVisibility(page, state, true)
 
         const axe = await scanAxe(page, state.id)
         expect(
