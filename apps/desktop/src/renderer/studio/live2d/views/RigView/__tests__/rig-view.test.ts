@@ -375,64 +375,55 @@ describe('rigCandidateAcceptBlockReason', () => {
   )
 
   it('requires a loaded rig document', () => {
-    expect(rigCandidateAcceptBlockReason(candidate(), null, layerState())).toContain('尚未加载')
+    expect(rigCandidateAcceptBlockReason(candidate(), null)).toContain('尚未加载')
   })
 
   it('refuses candidates that are not preview-ready on the current base', () => {
-    expect(rigCandidateAcceptBlockReason(candidate({ status: 'stale' }), document, layerState())).toContain(
-      '绑定已变化'
-    )
+    expect(rigCandidateAcceptBlockReason(candidate({ status: 'stale' }), document)).toContain('绑定已变化')
     expect(
-      rigCandidateAcceptBlockReason(candidate({ baseContentHash: OTHER_LAYER_HASH }), document, layerState())
+      rigCandidateAcceptBlockReason(candidate({ baseContentHash: OTHER_LAYER_HASH }), document)
     ).toContain('旧的')
-    expect(rigCandidateAcceptBlockReason(candidate({ baseRowVersion: 3 }), document, layerState())).toContain(
-      '旧的'
-    )
-    expect(
-      rigCandidateAcceptBlockReason(candidate({ candidateState: {} }), document, layerState())
-    ).toContain('无法读取')
+    expect(rigCandidateAcceptBlockReason(candidate({ baseRowVersion: 3 }), document)).toContain('旧的')
+    expect(rigCandidateAcceptBlockReason(candidate({ candidateState: {} }), document)).toContain('无法读取')
   })
 
   it('accepts a preview-ready candidate whose structure validates', () => {
-    expect(rigCandidateAcceptBlockReason(candidate(), document, layerState())).toBeNull()
+    expect(rigCandidateAcceptBlockReason(candidate(), document)).toBeNull()
   })
 
-  it('refuses a candidate that references layers outside the layer document', () => {
+  it('does not re-adjudicate layer references in the candidate UI', () => {
     const foreign = rigState({
       parts: [{ id: 'part_face', layerIds: ['layer_missing'], parentId: null }]
     })
     expect(
       rigCandidateAcceptBlockReason(
         candidate({ candidateState: foreign as unknown as Record<string, unknown> }),
-        document,
-        layerState()
+        document
       )
-    ).toContain('图层')
+    ).toBeNull()
   })
 })
 
 describe('rigCandidateSummary', () => {
   it('counts parts and parameters and exposes validation and evidence', () => {
-    const summary = rigCandidateSummary(candidate(), layerState())
+    const summary = rigCandidateSummary(candidate())
 
     expect(summary).toMatchObject({
       parameterCount: 1,
       partCount: 1,
-      passed: true,
       summary: '收紧角度参数并新增头部部件'
     })
-    expect(summary?.warnings).toEqual([])
   })
 
   it('keeps long evidence summaries untruncated', () => {
     const long = '绑定改动说明'.repeat(120)
-    const summary = rigCandidateSummary(candidate({ evidence: { summary: long } }), layerState())
+    const summary = rigCandidateSummary(candidate({ evidence: { summary: long } }))
 
     expect(summary?.summary).toBe(long)
   })
 
   it('returns null for unreadable candidate state', () => {
-    expect(rigCandidateSummary(candidate({ candidateState: {} }), layerState())).toBeNull()
+    expect(rigCandidateSummary(candidate({ candidateState: {} }))).toBeNull()
   })
 })
 

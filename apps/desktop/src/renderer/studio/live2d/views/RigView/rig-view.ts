@@ -62,9 +62,6 @@ export interface RigPartRow {
 export interface RigCandidateSummary {
   parameterCount: number
   partCount: number
-  passed: boolean
-  blockers: string[]
-  warnings: string[]
   summary: string | null
 }
 
@@ -405,11 +402,10 @@ export function rigPartRows(
   }))
 }
 
-/** 采用前必须同时满足运行状态、候选基底与绑定结构；旧基底候选只保留供回看。 */
+/** 采用前必须满足运行状态、候选基底与可读结构；旧基底候选只保留供回看。 */
 export function rigCandidateAcceptBlockReason(
   candidate: Live2DEditRunDto,
-  document: Live2DDocumentDto | null,
-  layerState: Live2DLayerDocumentState | null
+  document: Live2DDocumentDto | null
 ): string | null {
   if (document === null) return '绑定尚未加载。'
   if (candidate.status === 'stale') return '绑定已变化，请重新运行绑定助手。'
@@ -421,31 +417,20 @@ export function rigCandidateAcceptBlockReason(
   if (candidate.baseRowVersion !== document.rowVersion) {
     return '改动基于旧的绑定内容，请重新运行绑定助手。'
   }
-  const parsed = live2dRigDocumentStateSchema.safeParse(candidate.candidateState)
-  if (!parsed.success) return '改动内容无法读取。'
-  const validation = validateRigDocument(parsed.data, layerState?.items ?? null)
-  if (validation.passed) return null
-  if (validation.blockers.some((blocker) => blocker.includes('unknown layer'))) {
-    return '改动引用了图层之外的图层。'
+  if (!live2dRigDocumentStateSchema.safeParse(candidate.candidateState).success) {
+    return '改动内容无法读取。'
   }
-  return `改动未通过验证：${validation.blockers[0] ?? '结构无效'}。`
+  return null
 }
 
-export function rigCandidateSummary(
-  candidate: Live2DEditRunDto,
-  layerState: Live2DLayerDocumentState | null
-): RigCandidateSummary | null {
+export function rigCandidateSummary(candidate: Live2DEditRunDto): RigCandidateSummary | null {
   const parsed = live2dRigDocumentStateSchema.safeParse(candidate.candidateState)
   if (!parsed.success) return null
-  const validation = validateRigDocument(parsed.data, layerState?.items ?? null)
   const rawSummary = candidate.evidence.summary
   const summary = typeof rawSummary === 'string' ? sanitizeAgentContent(rawSummary) : ''
   return {
     parameterCount: parsed.data.parameters.length,
     partCount: parsed.data.parts.length,
-    passed: validation.passed,
-    blockers: validation.blockers,
-    warnings: validation.warnings,
     summary: summary.length > 0 ? summary : null
   }
 }

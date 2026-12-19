@@ -234,7 +234,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   }, [chat.currentSessionId, chat.latestRunId, runId])
 
   const acceptCandidate = (candidate: Live2DEditRunDto): void => {
-    const blockReason = rigCandidateAcceptBlockReason(candidate, document, layerState)
+    const blockReason = rigCandidateAcceptBlockReason(candidate, document)
     if (blockReason !== null) {
       notify({ tone: 'warning', title: '还不能采用绑定改动', message: blockReason })
       return
@@ -399,8 +399,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           />
         ) : null}
         {candidates.map((candidate) => {
-          const summary = rigCandidateSummary(candidate, layerState)
-          const blockReason = rigCandidateAcceptBlockReason(candidate, document, layerState)
+          const summary = rigCandidateSummary(candidate)
+          const blockReason = rigCandidateAcceptBlockReason(candidate, document)
           const rootCause = rigLayerRootCause(candidate.evidence)
           return (
             <article
@@ -435,13 +435,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
                 <p className={styles.muted}>
                   {`${String(summary.parameterCount)} 参数 · ${String(summary.partCount)} 部件`}
                 </p>
-              ) : null}
-              {summary !== null && summary.blockers.length > 0 ? (
-                <ul className={styles.validationList} aria-label="改动校验">
-                  {summary.blockers.map((blocker) => (
-                    <li key={blocker}>{blocker}</li>
-                  ))}
-                </ul>
               ) : null}
               {rootCause !== null ? (
                 <div className={styles.rootCauseCard} data-testid={`rig-root-cause-${candidate.id}`}>
