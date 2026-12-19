@@ -2119,7 +2119,7 @@ memory.propose_update
 采用“确定性阶段状态机 + Harness 内局部编排”：
 
 - 版本推进、锁定、阶段验收和桌宠交付是业务代码状态机，不交给模型决定。
-- 阶段 Agent 在 Harness 内运行；图层与绑定 pipeline 由运行时按声明代码创建子 run，阶段、并发与预算由 `PipelineAgentDefinition` 约束。
+- 单 Agent 定义在 Harness 内运行工具循环；图层与绑定优化采用单 Agent 工具循环，pipeline 保留给真正的多 Agent 编排。
 - 每个子定义有独立输入输出 Schema；只有验证器与完成守卫通过才产出 proposal。
 - 编排运行时位于唯一 Harness 内，不在业务服务中新建 graph runtime。
 

@@ -769,10 +769,9 @@ interface ToolSpecification<Input, Output> {
   `prompt-sync-proposal/1`、`artwork-generation-result/1`
 - 立绘准备：`live2d-preparation-audit/1`、`live2d-preparation-plan/1`、
   `live2d-preparation-ready-art/1`、`live2d-board-prompt/1`、`live2d-board-generation/1`
-- 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-analysis/2`（findings + occlusions 合并）、
-  `live2d-layer-script/3`、`live2d-layer-verification/1`，以及导入与分解使用的图层文档 / 分解 schema
-- 绑定：`live2d-rig-agent-proposal/1`、`live2d-rig-analysis/1`、`live2d-rig-edit/1`、
-  `live2d-rig-verification/1`
+- 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-validation/1`（`layer.validate` 工具结果），
+  以及导入与分解使用的图层文档 / 分解 schema
+- 绑定：`live2d-rig-agent-proposal/1`、`live2d-rig-validation/1`（`rig.validate` 工具结果）
 - 通用：调试对话 `agent-debug-chat/1` 与会话摘要 `agent-session-summary/1`
 
 业务服务先把 proposal 转换为领域候选，例如 `Live2DEditRun`，再等待用户接受。
@@ -877,78 +876,73 @@ run-root/
 
 ## 9. 多 Agent 编排
 
-### 9.1 图层优化 pipeline
+### 9.1 图层优化单 Agent 工具循环
 
-`live2d.layers.optimize` 是固定阶段 pipeline（定义版本 `5.0.0`）：
-
-```text
-analyze（1 个子 run）
-  analyze.inspect → 图层分析（live2d-layer-analysis/2：findings + occlusions[relation/frontRegion/missingPixels/evidence]）
-        ↓ 汇总分析与遮挡结论（失败时降级为分析未完成备注，不阻断流水线）
-script（1 个子 run）
-  script.author → LayerScript（live2d-layer-script/3；宿主固定算子 + 声明式操作 + 预览资产 + boundaryBasis；task 携带分析结论）
-        ↓ 仅当 script 完成且 operations 非空
-validate（宿主确定性阶段，无模型子 run）
-  operation / asset / evidence / run scope 校验
-        ↓ 校验通过
-verify（并行 2 个子 run）
-  verify.visual / verify.semantic（task 携带同一份分析结论，按遮挡关系/片段覆盖/参照轮廓贴合判定）
-        ↓
-pipeline 确定性最终化 → LayerProposal → 用户审批 → Live2DEditRun
-```
-
-图层子定义的投影按稳定段在前、易变段在后输出
-`[layers, pinned, proposal, samples, task]`，`task` 内把 `task`/`label` 放到最后两行，便于同定义
-兄弟 run 共享前缀。选区是引导锚点而非切割边界：分析结论包含某目标层遮挡关系时，script 默认
-使用宿主算子 `layer.split_by_occlusion` 沿参照层 alpha 轮廓拆分前片（a）与后片（b），并用
-`layer.reference` 裁剪原画局部做对照；`layer.intersect_mask` 只作引导参考，
-`layer.split_by_color` 作为遮挡关系不可用时的逃生舱（每次运行最多一轮基于证据的修订）；不调用
-`sandbox.*` 工具。用户提供权威切分线（`cutPath`）时，`script` 只能调用
-`layer.split_by_path`（参数仅 `documentId`/`layerId`，边界从 run 冻结快照读取），宿主确定性
-校验要求前片替换原目标层、后片作为 `role: other` 新层紧邻位于下方，且片段 `modelRef` 与
-`cutPathHash` 匹配；verify 不再判定该层切缝几何。算子输出同画布片段、蒙版与运行归属
-provenance。validate 阶段复用
-`operation-validator` 的批次与证据校验，空操作/失败/校验不合法直接返回 `operations=[]` 的阻塞
-提案且不启动 verify；adapter 收尾继续执行 base hash、目标层范围与候选状态等防御性校验。
-
-个别 analyze 或 verify 子 run 失败按 `continue_degraded` 语义处理：失败子 run 进入
-`degradedBy`；分析失败时 script/verify 在 task 中读到“分析未完成”备注（不提供遮挡结论），
-verify 的相关检查标记 `not_applicable`；script 未完成或操作数为 0 时跳过 validate/verify 并
-返回 `operations=[]` 的阻塞提案；验证未全部通过同样不产出可应用操作。
-
-### 9.2 绑定优化 pipeline
-
-`live2d.rig.optimize` 是固定阶段 pipeline（定义版本 `2.0.0`），采用 `fail_workflow` 语义：
+`live2d.layers.optimize` 是 `kind: 'single'` 单 Agent 定义（定义版本 `7.0.0`，Skill `1.5.0`），
+不再有固定阶段子 run。运行复用现有模型循环、工具调用、事件持久化、重放与快照投影：
 
 ```text
-analyze（并行 2 个子 run）
-  analyze.rig / analyze.layers
-        ↓
-edit（1 个子 run）
-  edit.author → RigEdit（类型化 rig 操作 + 预览资产）
-        ↓ 仅当 edit 完成且 operations 非空
-verify（并行 2 个子 run）
-  verify.structure / verify.visual
-        ↓
-pipeline 确定性最终化 → RigProposal → 用户审批 → Live2DEditRun
+模型读取冻结快照（[layers, pinned, samples, task]）
+  ↓
+同一 run 内循环调用工具：
+  document.read / selection.inspect / layer.locate / layer.reference / layer.crop / layer.preview
+  layer.intersect_mask / layer.split_by_color / layer.split_by_occlusion / layer.split_by_path
+  asset.generate（需审批）
+  layer.validate（结构化 block / warning issues）
+  ↓ 工具结果、图片与 issues 回到同一上下文，模型自行修正
+最终 proposal（live2d-layer-agent-proposal/2：intent + operations + evidence）
+  ↓
+adapter：安全应用校验 + 基底 hash + 证据校验 + 预览渲染 → Live2DEditRun → 用户接受/拒绝
 ```
 
-analyze/edit 子 run 非 `completed`、输出不符合契约、或 verify 子 run 未完成/`passed !== true` 时，
-pipeline 抛出 `AGENT_PIPELINE_FAILED` 并终止 run；空操作编辑返回阻塞提案（`operations=[]`）。
-当前 PSD2Live 3.4.0 预览能力仍按 ADR 0013 在生产路径返回 `LIVE2D_BINDER_UNAVAILABLE`，fake preview
-只用于测试候选状态机。
+- `layer.validate` 返回 `live2d-layer-validation/1`：`block` 覆盖操作不可解析/不可应用、资产
+  provenance/尺寸、锁定层、切分线确定性约束、未知图层/非法索引等；`warning` 覆盖目标层范围外
+  改动与文档质量提示（缺少必需角色等）。工具不写文档、不落候选，与 adapter 共用
+  `layer-proposal-validation.ts` 的评估规则。
+- 选区是引导锚点；冻结切分线存在时目标层只能走 `layer.split_by_path` 并要求前片替换原层、后片
+  作为 `role: other` 新层紧邻其下。算子输出同画布片段与运行归属 provenance；算子失败作为工具
+  错误反馈，模型可调整或选择可行方案。
+- adapter 收尾保留基底 hash/文档结构、证据资产、操作批次（含锁定层与切分线约束）与预览渲染；
+  不再检查 verify 子 run、目标范围或 `validation.passed`。`edit_runs.accept` 只校验
+  `preview_ready`、基底 row version/hash、candidateState schema 与状态 CAS。
+- 候选 UI 只展示摘要、预览与接受/拒绝/微调；内部校验列表与非必需警告不进入候选卡。
+  `layerCandidateDiff` 按公共图层相对排名比较，插入/删除不误报既有图层，真实重排仍被识别。
 
-### 9.3 编排限制
+### 9.2 绑定优化单 Agent 工具循环
 
-- pipeline 定义通过 `allowedChildren` 静态声明可创建的子定义 id 与版本；目录校验同时拒绝未注册、
-  非 child 或未被任何 pipeline 引用的子定义。
-- 子定义不能再创建子 run；阶段顺序、并发、条件与失败策略全部在服务端 `pipeline(ctx)` 代码中，
-  模型无法派发、跳阶段或改写控制流。
-- 子 run 共享父链 `RolloutBudget`；共享预算耗尽时在记账边界失败，不产生 proposal；父 pipeline 不设墙钟硬上限。
-- 冻结任务键（如 projectVersionId/documentId/intent/baseContentHash 等）由宿主 `freezeChildContext`
-  合并父上下文，子任务改写冻结键返回 `AGENT_PIPELINE_CONTEXT_MISMATCH`。
-- 图层/绑定助手最终化后仍由 adapter 检查验证子 run：缺少验证子 run 或任一 `passed=false` 时不记录
-  候选，并写审计跳过原因。
+`live2d.rig.optimize` 是 `kind: 'single'` 单 Agent 定义（定义版本 `3.0.0`）：
+
+```text
+模型读取冻结绑定/图层快照 → 工具循环
+  rig.read_state
+  rig.validate（block：非法范围/重复 id/未知图层/父链环/RIG_BINDING_OP_DENIED 等；
+                warning：目标部件范围外、文档质量提示）
+  rig.preview_proposals（返回前后图；失败作为工具反馈）
+  ↓
+最终 proposal（live2d-rig-agent-proposal/1：intent + type操作 + evidence，可带 rootCause）
+  ↓
+adapter：安全应用校验 + 基底 hash + 预览渲染 → Live2DEditRun → 用户接受/拒绝
+```
+
+- adapter 删除 `verifyChildrenPassed` 与目标部件范围跳过；保留基底、rig/layer 文档 schema、
+  `evaluateRigProposal` 硬安全校验（含 AI 不能修改 binder state）、预览渲染与 `binder` evidence。
+- `RigAssistant` 不再展示 `validationList` 或基于 `validateRigDocument` 的候选阻断；保留候选摘要、
+  预览与“根因不在绑定”的 `rootCause` 卡片。`RigView` 的产品阶段验收条（模型加载、探针、文件族、
+  输入一致性与交付门禁）保持不变。
+- 生产预览能力仍按 ADR 0013：不可用时 `RigAgentService.start` 返回
+  `LIVE2D_BINDER_UNAVAILABLE`。
+
+### 9.3 编排限制与 pipeline 使用边界
+
+- ADR 0014 的 pipeline 运行时继续保留，用于真正的多 Agent 并行/分解/独立审查；stage 内是完整
+  Agent，结果作为数据回到主 Agent 或用户，不再作为单任务固定阶段或候选门禁。
+- 图层与绑定定义均为 `single`，不再声明 `allowedChildren`、固定 pipeline 阶段或 verify 子 run；
+  旧版本未完成 run 不恢复。导入/分解、PSD 解析、准备阶段脚本审计、角色板生成与图像生成保持
+  确定性 workflow 定义。
+- `*.validate` 与各自 adapter 收尾共用安全评估规则；内部质量结论保留在 candidateState / 审计中，
+  不阻断候选落库、展示和用户接受；阶段验收条与准备阶段风险决策保持显式用户/产品语义。
+- 冻结任务键（如 projectVersionId/documentId/intent/baseContentHash 等）仍在运行上下文与快照中
+  冻结；工具只操作运行绑定文档。
 
 ## 10. 运行中的人机交互
 

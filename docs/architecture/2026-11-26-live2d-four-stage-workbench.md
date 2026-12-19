@@ -7,16 +7,17 @@
 > 参考实现：`../live2d-keysheet-demo` 的真实立绘准备、PSD、PSD2Live、Cubism 运行证据。
 
 > AI 运行时：立绘工作台、Live2D 立绘准备、图层和绑定助手全部使用唯一共享包
-> `@agent2live/agent-runtime`。阶段只注册 AgentDefinition、工具白名单、Skill 和输出 schema；
-> Harness 通过固定 DAG 编排分析、宿主算子、确定性校验与验证子 Agent；默认图层像素拆分使用宿主固定算子，动态脚本只在显式逃生路径中使用操作系统沙箱。
+> `@agent2live/agent-runtime`。定义只注册 AgentDefinition、工具白名单、Skill 和输出 schema；
+> 图层与绑定优化采用单 Agent 工具循环（`single`），通过工具调用、预览与 `*.validate` 自检，
+> 确定性算子与收尾安全校验由宿主提供；pipeline 保留给真正的多 Agent 编排。
 
 > 当前实现边界（2026-12-16）：
 >
 > - 立绘准备页的新路径是角色板提示词（`live2d.preparation.board_prompt`）与角色板生成
 >   （`live2d.preparation.board_generate`）；旧的 `preparation/audits`、`preparation-plan-runs`、
 >   `ready-art-runs` 与对应定义保留为 legacy 兼容入口，仍可测试，但不再是新准备页的默认路径。
-> - 图层与绑定助手由运行时 pipeline 按 analyze → script/edit → verify 固定阶段编排子 run；验证
->   子 run 的 `passed=true` 是记录候选的门禁。
+> - 图层与绑定助手为单 Agent 工具循环定义，按工具反馈修正并输出 proposal；没有 verify 子运行
+>   或验证门禁，内部质量提示不阻断用户接受。
 > - 绑定助手生产预览能力不可用：PSD2Live 3.4.0 只提供导入/导出，不提供绑定应用或预览协议；
 >   生产路径在启动 run 前返回 `LIVE2D_BINDER_UNAVAILABLE`（`reason=preview_unsupported`），
 >   本地 `Live2DRigDocumentState` 只作为模型构建快照与审计证据，不驱动 PSD2Live 导出。详见
@@ -411,7 +412,7 @@ AI 返回一张修改卡片：
 - 用户意图复述。
 - 修改了哪些层、哪些像素范围。
 - 前后对比缩略图。
-- 关键校验结果。
+- 改动摘要与变更图层。
 - 是否需要生成外部新素材。
 - `预览`、`作为候选接受`、`继续微调`、`拒绝`。
 
@@ -420,13 +421,13 @@ AI 返回一张修改卡片：
 
 ## 9. 图层 AI 的完整 skill
 
-> 当前图层助手以 `@agent2live/agent-runtime` 的 `live2d.layers.optimize` 工作流运行（定义版本
-> `5.0.0`）。固定 DAG 先以单一分析阶段汇总图层结构、视觉差异、选区覆盖与遮挡关系（前后关系、
-> 参照层轮廓哪侧归前片与缺失像素），操作作者据此调用宿主固定算子并生成声明式操作，经宿主
-> 确定性 validate 阶段校验后，由视觉与语义验证 Agent 复核。选区是引导锚点而非切割边界。以下
-> 流程图是简化版本；实际 chunk、工具参数与 manifest 均受 schema 约束。
+> 当前图层助手以 `@agent2live/agent-runtime` 的 `live2d.layers.optimize` 单 Agent 定义运行（版本
+> `7.0.0`）。模型在同一个 run 内通过宿主工具读取文档/选区/原画，调用确定性拆分算子、预览与
+> `layer.validate`，根据工具返回的图片与 `block`/`warning` issues 自行修正，最终输出
+> `live2d-layer-agent-proposal/2`。没有固定 analyze/script/verify 子运行，内部质量提示不进入
+> 候选 UI，也不阻断用户接受。选区是引导锚点而非切割边界。
 
-仓库内的 skill 是固定流程和约束，不是某个案例的脚本。实现放在
+仓库内的 Skill 是工具使用与领域约束手册，不是某个案例的脚本。实现放在
 `skills/psd-layer-canvas-assistant/`。
 
 ### 9.1 触发范围
@@ -441,24 +442,21 @@ AI 返回一张修改卡片：
 
 一般“解释图层是什么”不一定要走脚本沙箱；涉及写像素时必须走完整流程。
 
-### 9.2 固定流程
+### 9.2 工具循环流程
 
 ```mermaid
 flowchart TD
-  A["读取当前图层、选区、历史与锁定约束"] --> B["OCR / 视觉分析<br/>识别标签、边界、遮挡与缺失"]
-  B --> C{"意图和影响范围足够明确？"}
-  C -->|否| D["请求更小选区或确认目标层"]
-  C -->|是| E["选择最小修改方案"]
-  E --> F["调用宿主算子<br/>原画参考 / 沿参照轮廓遮挡拆分 / 色差拆分（逃生舱）"]
-  F --> H["宿主 validate + 视觉/语义验证<br/>检查边界、alpha、图层顺序与预览差异"]
-  H --> I{"全部断言通过？"}
-  I -->|否| J["根据证据修订操作/参数<br/>最多一轮可见重试"]
-  J --> F
-  I -->|是| K["生成前后预览和修改卡片"]
-  K --> L{"用户接受？"}
-  L -->|否| M["拒绝或继续微调"]
-  L -->|是| N["写入当前文档 undo/redo 历史"]
-  N --> O["销毁临时脚本与运行目录"]
+  A["读取当前图层、选区、历史与锁定约束"] --> B["模型决定下一步工具<br/>读取 / 裁剪 / 原画参考 / 定位"]
+  B --> C["调用宿主算子拆分<br/>遮挡 / 色差 / 用户切分线"]
+  C --> D["构建声明式操作并调用 layer.preview"]
+  D --> E["调用 layer.validate<br/>检查 block / warning issues"]
+  E --> F{"存在 block issue 或需要调整？"}
+  F -->|是| B
+  F -->|否| G["输出最终 proposal（含 previewAssetIds 与摘要）"]
+  G --> H["adapter 安全校验并渲染预览"]
+  H --> I{"用户接受？"}
+  I -->|否| J["拒绝或继续微调"]
+  I -->|是| K["写入当前文档 undo/redo 历史"]
 ```
 
 ### 9.3 分析步骤
@@ -476,28 +474,28 @@ flowchart TD
 
 ### 9.4 宿主算子契约
 
-默认路径不允许编写或执行脚本，像素拆分只通过宿主固定算子完成：
+默认路径不允许编写或执行脚本，像素拆分只通过宿主固定算子完成；模型自行选择算子并用 `layer.validate` 自检：
 
 | 项目   | 约束                                                                                                                                                                                              |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 输入   | 当前图层文档快照、目标图层、用户选区 mask（引导锚点）、分析结论（含遮挡关系）、算子参数                                                                                                           |
+| 输入   | 当前图层文档快照、目标图层、用户选区 mask（引导锚点）、工具观察结果、算子参数                                                                                                                     |
 | 算子   | `layer.reference`（原画局部裁剪）、`layer.intersect_mask`、`layer.split_by_occlusion`（默认）、`layer.split_by_color`（`ciede2000` / `luma` 偏移逃生舱）、`layer.split_by_path`（用户权威切分线） |
 | 输出   | 同画布片段像素/预览/蒙版资产、bbox/contentBbox/pixelCount 与 provenance                                                                                                                           |
 | 错误   | `NO_REFERENCE_CONTOUR` / `BOUNDARY_INVALID` / `MISSING_PIXELS_UNSUPPORTED` / `LAYER_SPLIT_UNSUPPORTED` / `NO_REGION` / `MASK_OUTSIDE` / `ASSET_INVALID` / `LAYER_OPERATION_INVALID`               |
 | 副作用 | 只登记本次运行内容寻址资产；不直接写 PSD、不调用 PSD2Live、不更新图层文档                                                                                                                         |
 | 归属   | 像素/预览来源 `live2d-layer-asset:<runId>`，mask 来源 `live2d-layer-mask:<runId>`，原画参考来源 `live2d-layer-reference:<documentId>`                                                             |
 
-脚本能力不作为默认图层助手路径；算子失败时返回 `operations: []` 并报告原因，不用其它信号
-硬拆。
+算子失败码作为工具错误反馈，模型可据此调整参数、更换可行路径或返回基于事实的空操作摘要；不得用其它信号硬拆，也不得编造坐标或资产 id。
 
 ### 9.5 操作输出与资产清单
 
-操作作者的输出是 `live2d-layer-script/3` 结构化结果；按遮挡拆分时用 `boundaryBasis` 记录
-参照图层与轮廓依据（超出选区的变化必须在此说明）：
+最终输出为 `live2d-layer-agent-proposal/2`：`intent`、声明式 `operations` 与 `evidence`
+（`summary` 与来自 `layer.preview` 的 `previewAssetIds`）。模型不再输出脚本版本或 `boundaryBasis`；
+选区引导范围与轮廓依据在摘要中说明。
 
 ```json
 {
-  "schemaVersion": "live2d-layer-script/3",
+  "intent": "沿参照轮廓拆分前后遮挡",
   "operations": [
     {
       "type": "replace_layer_pixels",
@@ -507,45 +505,33 @@ flowchart TD
       "width": 512,
       "height": 512
     },
-    { "type": "reorder_layer", "layerId": "layer-hand-skin", "toIndex": 3 },
-    { "type": "set_selection_result", "layerId": "layer-hand-skin", "maskAssetId": "mask-id" }
+    { "type": "reorder_layer", "layerId": "layer-hand-skin", "toIndex": 3 }
   ],
-  "previewAssetIds": ["preview-asset-id"],
-  "boundaryBasis": [
-    {
-      "targetLayerId": "layer-hand-skin",
-      "referenceLayerId": "layer-body",
-      "frontRegion": "overlap",
-      "basis": "沿 layer-body 轮廓切"
-    }
-  ],
-  "summary": "沿参照轮廓拆分前后遮挡"
+  "evidence": {
+    "summary": "沿参照轮廓拆分前后遮挡",
+    "previewAssetIds": ["preview-before", "preview-after"]
+  }
 }
 ```
 
 `operations` 只接受 `layerOperationSchema` 的判别联合：`rename_layer`、`set_visibility`、
 `set_locked`、`set_opacity`、`reorder_layer`、`remove_layer`、`add_layer`、
 `replace_layer_pixels`、`set_selection_result` 等。真实 asset ID 由宿主在应用候选时校验归属，
-模型不能返回任意本地路径直接落盘。
-
-声明式操作引用的资产由本次宿主算子或生成工具登记；宿主在 validate 阶段核对资产登记、尺寸、
-PNG 类型、运行归属来源与图层范围，候选收尾阶段再次校验基底与目标层。
+模型不能返回任意本地路径直接落盘。声明式操作引用的资产由本次宿主算子或生成工具登记；模型通过
+`layer.validate` 与 adapter 收尾共同核对资产来源、尺寸、切分线约束与目标层。
 
 ### 9.6 校验规则
 
-每次写像素都必须通过以下检查；与操作无关的检查可以标记 `not_applicable`，不能静默跳过：
+`layer.validate` 返回结构化 issues，模型在输出前自检：
 
-- `inputs_unchanged`：输入 hash 与执行开始时一致。
-- `scope_respected`：修改像素位于允许的目标层和授权范围内。
-- `pinned_unchanged`：用户已确认的边界、顶点或约束未被改动。
-- `binary_output_valid`：输出 PNG 尺寸、原点、alpha 和色道有效。
-- `composite_preview`：在必要姿态/合成预览中，修改结果符合用户目标且无明显色渗。
-- `ocr_stable`：对比 OCR 文本和局部结构，原有文字、标签和边界没有被意外改变。
-- `visual_regression`：与基线差异只发生在预期区域；若跨区域变化则阻断。
-- `no_network`：执行未尝试外部请求。
-
-“OCR 相同”不等于画面正确，因此不能把 OCR 作为唯一通过条件。纯画布案例以 mask、alpha、
-合成 diff 和用户可见预览为主证据。
+- `severity: block`：操作 schema 不可解析/不可应用、资产 provenance/类型/尺寸、锁定层、切分线
+  确定性约束、未知图层/非法索引等，必须修正后再提交，adapter 收尾同样拒绝。
+- `severity: warning`：既有图层操作越出目标层范围、缺少必需角色、无语义角色图层等内部质量提示；
+  不阻断候选记录与接受，刻意保留时在摘要中说明。
+- 视觉与语义判断由模型人工查看 `layer.preview`/`layer.crop`/`layer.locate` 的真实图片完成，
+  不设独立 verifier 子 run 或通过/失败门禁；用户看候选预览决定接受或拒绝。
+- 锁定层、基底 hash/row version、资产归属与切分线规则仍是不可绕过的硬安全边界；候选卡的内部
+  校验列表不再展示给用户。
 
 ### 9.7 微调与 pinned
 
@@ -610,13 +596,13 @@ PSD2Live 微操。
 ```mermaid
 sequenceDiagram
   participant UI as 绑定工作台
-  participant Harness as Agent Harness Pipeline
+  participant Harness as Agent Harness
   participant Tool as 受控 Rig Tool Gateway
   participant Preview as 绑定预览适配器
   participant Box as 隔离 PSD2Live 工作进程
 
   UI->>Harness: 发起绑定意图（冻结文档基底）
-  Harness->>Tool: pipeline 创建分析与编辑子 run
+  Harness->>Tool: 单 Agent 编码工具循环（read/validate/preview）
   Tool->>Tool: rig.read_state / rig.preview_proposals
   Tool->>Preview: 渲染候选前后预览
   Preview-->>UI: 候选卡展示前后图与校验结论
@@ -641,10 +627,11 @@ PSD2Live 优先运行在应用管理的本地隔离进程中。当前 PSD2Live 3
 AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。实际工具为：
 
 - `rig.read_state`：读取参数范围、部件层级、绑定依赖与图层兼容性摘要（参数/部件级）。
+- `rig.validate`：返回 `live2d-rig-validation/1` 结构化 `block`/`warning` issues，供模型自检；
+  不写文档、不落候选。
 - `rig.preview_proposals`：声明 `mediaOutputs`，通过预览适配器渲染前后图；生产当前不可用。
-- `live2d.rig.optimize` pipeline：运行时固定按 analyze（2）→ edit（1）→ verify（2）阶段创建
-  `live2d.rig.analyze`、`live2d.rig.edit`、`live2d.rig.verify` 子 run；验证子 run 全部 `passed=true`
-  且编辑输出可解析才进入最终化。
+- `live2d.rig.optimize` 是单 Agent 工具循环定义（版本 `3.0.0`）：模型在同一 run 内读取摘要、
+  校验操作、查看预览并根据工具结果修正，最终输出 proposal；没有固定 analyze/edit/verify 子 run。
 
 后续接入真实绑定协议的条件与步骤见 ADR 0013：由 `SdkPsd2LiveClient` 增加真实预览/应用方法，
 `preview-adapter` 使用 `imported.state` 传递并应用候选操作，再打开 `availability()`。
@@ -664,8 +651,9 @@ AI 只通过受控工具调用，不获得任意 shell 或任意 MCP 方法。�
 
 - 候选由 `Live2DRigDocumentState` + 类型化 `RigOperation` 生成并被收尾校验；生产预览不可用时
   不产生新候选，已有候选仍可查看、拒绝或接受为本地文档操作（ADR 0013）。
-- 用户接受后写入当前 `Live2DRigDocument` 和 undo/redo 历史；候选必须通过基底 hash、校验门与
-  verify 子 run 门禁。
+- 用户接受后写入当前 `Live2DRigDocument` 和 undo/redo 历史；候选只需通过 preview_ready、
+  基底 hash/row version、可读 candidateState 与安全应用校验；内部验证结论不阻断用户接受，也不在
+  候选卡展示。
 - 用户拒绝不写文档；失败不得留下半完成工程。
 - 修改当前 PSD 来源后，旧候选标记 stale，不继续假装兼容。
 - 收尾跳过原因写入审计 `live2d_rig_agent.finalize_skipped`（图层侧对应

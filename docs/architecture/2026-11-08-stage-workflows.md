@@ -365,7 +365,7 @@ sequenceDiagram
   U->>UI: 选中图层/参数并输入“闭眼穿模，帮我修”
   UI->>API: 创建 AgentRun + selection
   API->>Harness: live2d.rig.optimize
-  Harness->>Harness: 绑定/视觉/图层兼容子 Agent
+  Harness->>Harness: 单 Agent 工具循环（read_state / validate / preview）
   Harness->>MCP: rig.read_state / preview
   MCP-->>Harness: stateHash、对象、参数、诊断
   Harness-->>API: RigProposal

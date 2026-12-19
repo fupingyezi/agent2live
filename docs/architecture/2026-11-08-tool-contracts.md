@@ -298,46 +298,29 @@ See-through 输入。
 `Live2DLayerDocument` 必须保留分层用立绘或导入 PSD 的 provenance；构建阶段只读取
 ModelBuild 冻结的 PSD 和图层状态，不重新读取当前文档或 active ArtVersion。
 
-### 6.1 `live2d.layers.optimize` Pipeline
+### 6.1 `live2d.layers.optimize` 单 Agent 工具循环
 
-该工作流由唯一 `@agent2live/agent-runtime` Harness 的 pipeline runner 执行。阶段顺序固定在定义
-代码中：1 个 `live2d.layers.analyze` 子 run（`analyze.inspect`，一次输出 findings 与遮挡关系
-relation/frontRegion/missingPixels/evidence，schema `live2d-layer-analysis/2`）、1 个
-`live2d.layers.script` 子 run（使用宿主算子 `layer.reference` / `layer.split_by_occlusion`，
-`layer.split_by_color` 仅作逃生舱，用户切分线模式使用 `layer.split_by_path`，配合声明式操作）、脚本产生非空操作后进入宿主确定性
-`validate` 阶段（operation/asset/evidence/run scope 校验），通过后才运行 2 个并行
-`live2d.layers.verify` 子 run（`verify.visual` / `verify.semantic`，任务携带同一份分析结论）；
-子 run 的最终输出受各自 schema 约束，父 pipeline 对最终 proposal 做 schema 校验。所有 chunk、
-tool call 和最终 proposal 受 schema 约束；自由文本不能驱动文档变更。
+该工作流是 `kind: 'single'` 定义（版本 `7.0.0`），由唯一 `@agent2live/agent-runtime` Harness 的
+模型循环执行。模型在同一个 run 内读取冻结快照并调用宿主工具：`document.read`、
+`selection.inspect`、`layer.locate`、`layer.reference`、`layer.crop`、`layer.preview`、
+`layer.intersect_mask`、`layer.split_by_color`、`layer.split_by_occlusion`、
+`layer.split_by_path`、`asset.generate`（需审批）与 `layer.validate`。工具结果、图片与结构化
+issues 回到同一上下文，模型自行修正后输出 `live2d-layer-agent-proposal/2`（`intent` /
+`operations` / `evidence.summary` / `evidence.previewAssetIds`）；自由文本不能驱动文档变更。
 
-输入的画布选区必须保留不规则轮廓和 holes。允许的 patch 类型：
+`layer.validate` 返回 `live2d-layer-validation/1`：`ok` 与 `issues[]`（`severity: block | warning`，
+可选 `layerId`）。`block` 覆盖操作不可解析/不可应用、资产 provenance/类型/尺寸、锁定层、切分线
+确定性约束、未知图层/非法索引等；`warning` 覆盖目标范围外的既有图层操作、缺少必需角色、无语义
+角色图层等内部质量提示。工具不写文档、不落候选；adapter 收尾复用同一评估规则并保留基底、证据、
+预览渲染与审计。候选接受只校验 `preview_ready`、基底 hash/row version、candidateState schema 与
+状态 CAS；内部质量提示不阻断用户接受，也不在候选卡展示。
 
-```text
-replace_layer_pixels, add_layer, remove_layer, rename_layer, reorder_layer, set_visibility
-```
-
-输出必须包含：
-
-```json
-{
-  "manifestId": "lpatch_01J...",
-  "targetLayerId": "layer-hand-skin",
-  "selectionAssetId": "sha256:...",
-  "changedPixels": 201,
-  "bbox": [637, 301, 698, 352],
-  "checks": {
-    "scopeRespected": "pass",
-    "pinnedUnchanged": "pass",
-    "compositePreview": "pass",
-    "ocrStable": "not_applicable"
-  },
-  "requiresReview": true
-}
-```
-
-一次性脚本只在 `SandboxManager` 的任务目录运行：输入只读、禁网、禁止子进程、输出目录可写。
-脚本不写入仓库或版本记录。HF Space 的图片分解与动态脚本沙箱是两个独立工具，不能把远程 Space
-的浏览器页面当作 PSD 编辑器。
+选区是引导锚点而非切割边界；用户提供冻结切分线时只能调用 `layer.split_by_path`，并要求前片替换
+原层、后片作为 `role: other` 新层紧邻位于前片下方。算子失败码
+（`CUT_PATH_*`、`NO_REFERENCE_CONTOUR`、`BOUNDARY_INVALID`、`MISSING_PIXELS_UNSUPPORTED`、
+`LAYER_SPLIT_UNSUPPORTED`、`NO_REGION`、`MASK_OUTSIDE`、`ASSET_INVALID`、
+`LAYER_OPERATION_INVALID`）作为工具错误反馈，模型可调整参数或选择可行方案。所有写入以声明式
+`LayerOperation` 表达，由宿主在收尾阶段生成候选，用户接受后才进入 undo/redo 历史。
 
 ## 7. Binding / Model 工具
 
