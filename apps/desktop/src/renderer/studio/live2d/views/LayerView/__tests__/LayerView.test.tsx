@@ -433,7 +433,8 @@ describe('LayerView', () => {
     expect(mutationApi.startSeeThroughRun).not.toHaveBeenCalled()
   })
 
-  it('disables adoption when a required role is missing', async () => {
+  it('allows adopting a candidate with missing required roles', async () => {
+    const user = userEvent.setup()
     candidates = [
       candidate({
         candidateState: layerState({
@@ -449,15 +450,14 @@ describe('LayerView', () => {
     ]
     renderPage()
     await waitForLayerPage()
-
-    const bar = screen.getByTestId('layer-candidate-bar')
-    const card = within(bar).getByTestId('layer-candidate-edit_run_1')
-    expect(within(card).getByText('缺少必需角色：嘴')).toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: '采用这套图层' })).not.toBeInTheDocument()
-
+    expect(screen.queryByTestId('layer-candidate-bar')).not.toBeInTheDocument()
+    expect(screen.queryByText(/缺少必需角色/)).not.toBeInTheDocument()
+    expect(screen.queryByText('方案未通过验证。')).not.toBeInTheDocument()
     const actions = screen.getByTestId('workbench-actions')
-    expect(within(actions).getByRole('button', { name: '采用这套图层' })).toBeDisabled()
-    expect(within(actions).queryByTestId('layer-action-status')).not.toBeInTheDocument()
+    const accept = within(actions).getByRole('button', { name: '采用这套图层' })
+    expect(accept).toBeEnabled()
+    await user.click(accept)
+    await waitFor(() => expect(mutationApi.acceptEditRun).toHaveBeenCalledTimes(1))
   })
 
   it('keeps a stale candidate visible but refuses to adopt it', async () => {

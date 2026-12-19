@@ -235,14 +235,9 @@ export function readLayerDocumentState(
   return parsed.success ? parsed.data : null
 }
 
-function missingRequiredRoles(state: Live2DLayerDocumentState): RequiredLive2DLayerRole[] {
-  const present = new Set(state.items.map((item) => item.role))
-  return REQUIRED_LAYER_ROLES.filter((role) => !present.has(role))
-}
-
 /**
- * 候选只能写入它冻结的基底；状态、归属、内容 hash、row version、验证结论与必需角色
- * 任何一项不符都保留候选但禁止采用。
+ * 候选只能写入它冻结的基底；状态、归属、内容 hash 与 row version 校验失败时保留候选但禁止采用。
+ * 文档质量与内部校验结论不在这里阻断，由用户看预览决定是否接受。
  */
 export function layerCandidateAcceptBlockReason(
   candidate: Live2DEditRunDto,
@@ -258,11 +253,8 @@ export function layerCandidateAcceptBlockReason(
   if (candidate.baseRowVersion !== document.rowVersion) {
     return '改动基于旧的图层内容，请重新运行图层助手。'
   }
-  const candidateState = readLayerDocumentState(candidate.candidateState)
-  if (candidateState === null) return '改动内容无法读取。'
-  const missing = missingRequiredRoles(candidateState)
-  if (missing.length > 0) return `改动缺少必需角色：${missing.join('、')}。`
-  if (!candidateState.validation.passed) return '改动未通过图层验证，请重新运行图层助手。'
+  if (readLayerDocumentState(candidate.candidateState) === null) return '改动内容无法读取。'
+  if (candidate.afterAssetIds.length === 0) return '改动预览尚未生成。'
   return null
 }
 
@@ -346,74 +338,22 @@ export function candidateTargetLayerIds(candidate: Live2DEditRunDto): string[] {
   return value.filter((entry): entry is string => typeof entry === 'string')
 }
 
-export type LayerCandidateCheckId = 'input' | 'targets' | 'locked' | 'composite'
-
-export interface LayerCandidateCheck {
-  id: LayerCandidateCheckId
-  label: string
-  passed: boolean
-}
-
 export interface LayerCandidateReview {
-  checks: LayerCandidateCheck[]
   blockReason: string | null
   blocked: boolean
   stale: boolean
-  /** 落在目标层集合之外、且不是新增图层的改动；新增图层由服务端显式允许。 */
-  outOfTargetChanges: LayerCandidateChange[]
 }
 
-/**
- * 候选审查把接受条件拆成四个可见结论：基底未变、改动范围受限、锁定层未动、
- * 预览资产已生成。目标范围按服务端的“既有图层必须落在目标集合内”规则判断。
- */
+/** 候选审查只判断是否具备可接受状态；内部质量校验与越界提示不再阻断用户接受。 */
 export function layerCandidateReview(
   candidate: Live2DEditRunDto,
-  document: Live2DDocumentDto | null,
-  currentState: Live2DLayerDocumentState
+  document: Live2DDocumentDto | null
 ): LayerCandidateReview {
-  const candidateState = readLayerDocumentState(candidate.candidateState)
-  const diff = layerCandidateDiff(currentState, candidateState)
-  const targets = new Set(candidateTargetLayerIds(candidate))
-  const outOfTargetChanges = diff.changes.filter(
-    (change) => change.kind !== 'added' && !targets.has(change.layerId)
-  )
-  const locked = new Set(currentState.items.filter((item) => item.locked).map((item) => item.id))
-  const checks: LayerCandidateCheck[] = [
-    {
-      id: 'input',
-      label: '输入未改动',
-      passed:
-        candidate.status === 'preview_ready' &&
-        document !== null &&
-        candidate.documentId === document.id &&
-        candidate.baseContentHash === document.contentHash &&
-        candidate.baseRowVersion === document.rowVersion
-    },
-    {
-      id: 'targets',
-      label: '只改目标选区',
-      passed: candidateState !== null && targets.size > 0 && outOfTargetChanges.length === 0
-    },
-    {
-      id: 'locked',
-      label: '锁定层未改动',
-      passed: candidateState !== null && diff.changes.every((change) => !locked.has(change.layerId))
-    },
-    {
-      id: 'composite',
-      label: '合成预览已生成',
-      passed: candidateState !== null && candidate.afterAssetIds.length > 0
-    }
-  ]
   const blockReason = layerCandidateAcceptBlockReason(candidate, document)
   return {
-    checks,
     blockReason,
-    blocked:
-      candidate.status === 'preview_ready' && (blockReason !== null || checks.some((check) => !check.passed)),
-    stale: candidate.status === 'stale',
-    outOfTargetChanges
+    blocked: candidate.status === 'preview_ready' && blockReason !== null,
+    stale: candidate.status === 'stale'
   }
 }
 
@@ -577,27 +517,31 @@ function itemPixels(item: Live2DLayerDocumentItem): number {
   return (item.bbox[2] - item.bbox[0]) * (item.bbox[3] - item.bbox[1])
 }
 
-/** 变更按图层 id 对齐后比较；位置变化同样改变合成结果，因此顺序调整也计入受影响项。 */
+/** 变更按图层 id 对齐后比较；相对次序变化计入受影响项，插入/删除不改变既有图层的相对排名。 */
 export function layerCandidateDiff(
   base: Live2DLayerDocumentState | null,
   candidate: Live2DLayerDocumentState | null
 ): LayerCandidateDiff {
   if (candidate === null) return { changes: [], changedPixels: 0 }
   const baseItems = new Map((base?.items ?? []).map((item) => [item.id, item]))
-  const basePositions = new Map((base?.items ?? []).map((item, index) => [item.id, index]))
+  const candidateIds = new Set(candidate.items.map((item) => item.id))
+  const commonBaseOrder = (base?.items ?? []).filter((item) => candidateIds.has(item.id))
+  const baseRanks = new Map(commonBaseOrder.map((item, index) => [item.id, index]))
+  const commonCandidateOrder = candidate.items.filter((item) => baseItems.has(item.id))
+  const candidateRanks = new Map(commonCandidateOrder.map((item, index) => [item.id, index]))
   const changes: LayerCandidateChange[] = []
   let changedPixels = 0
-  const candidateIds = new Set<string>()
+  const candidateItemIds = new Set<string>()
 
-  for (const [position, item] of candidate.items.entries()) {
-    candidateIds.add(item.id)
+  for (const item of candidate.items) {
+    candidateItemIds.add(item.id)
     const previous = baseItems.get(item.id)
     if (previous === undefined) {
       changes.push({ layerId: item.id, name: item.name, kind: 'added' })
       changedPixels += itemPixels(item)
       continue
     }
-    const moved = basePositions.get(item.id) !== position
+    const moved = baseRanks.get(item.id) !== candidateRanks.get(item.id)
     if (moved || !sameItem(previous, item)) {
       changes.push({ layerId: item.id, name: item.name, kind: 'modified' })
       changedPixels += itemPixels(item)
@@ -605,7 +549,7 @@ export function layerCandidateDiff(
   }
 
   for (const item of baseItems.values()) {
-    if (candidateIds.has(item.id)) continue
+    if (candidateItemIds.has(item.id)) continue
     changes.push({ layerId: item.id, name: item.name, kind: 'removed' })
     changedPixels += itemPixels(item)
   }

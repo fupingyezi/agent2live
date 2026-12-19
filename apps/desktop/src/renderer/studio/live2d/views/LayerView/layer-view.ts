@@ -192,8 +192,7 @@ export function layerCandidatePreviews(candidate: Live2DEditRunDto): LayerCandid
 
 function candidateStateReady(candidate: Live2DEditRunDto): boolean {
   if (candidate.status !== 'preview_ready' && candidate.status !== 'accepted') return false
-  const summary = layerSummary(candidate.candidateState)
-  return summary !== null && summary.passed && summary.rolesMissing.length === 0
+  return layerSummary(candidate.candidateState) !== null
 }
 
 /**
@@ -214,12 +213,7 @@ export function candidateAcceptBlockReason(
   if (candidate.baseRowVersion !== currentLayerDoc.rowVersion) {
     return '方案基于旧的图层内容，请重新导入或运行分解。'
   }
-  const summary = layerSummary(candidate.candidateState)
-  if (summary === null) return '方案内容无法读取。'
-  if (summary.rolesMissing.length > 0) {
-    return `缺少必需角色：${summary.rolesMissing.map(layerRoleLabel).join('、')}。`
-  }
-  if (!summary.passed) return '方案未通过验证。'
+  if (layerSummary(candidate.candidateState) === null) return '方案内容无法读取。'
   return null
 }
 
@@ -306,14 +300,6 @@ function candidateGate(
   const blockReason = candidateAcceptBlockReason(candidate, document)
   if (blockReason !== null) {
     return { id: 'layer-candidate', label: '图层方案', status: 'blocked', detail: blockReason }
-  }
-  if (summary.warnings.length > 0) {
-    return {
-      id: 'layer-candidate',
-      label: '图层方案',
-      status: 'warning',
-      detail: `${summary.warnings.length} 条警告。`
-    }
   }
   return {
     id: 'layer-candidate',

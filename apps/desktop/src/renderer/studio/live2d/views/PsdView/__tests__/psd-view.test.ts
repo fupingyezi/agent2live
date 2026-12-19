@@ -106,7 +106,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     context: {},
     candidateState: state(),
     beforeAssetIds: [],
-    afterAssetIds: [],
+    afterAssetIds: ['asset-after'],
     evidence: {},
     createdAt: '2026-11-29T02:00:00.000Z',
     finishedAt: null,
@@ -321,18 +321,15 @@ describe('layer candidate acceptance', () => {
     ).toContain('无法读取')
   })
 
-  it('blocks candidates that lost a required layer role', () => {
+  it('allows candidates with missing roles or validation warnings to reach the user', () => {
     const missingEyes = state(requiredItems().filter((entry) => entry.id !== 'eyes'))
     expect(
       layerCandidateAcceptBlockReason(candidate({ candidateState: missingEyes }), documentOf(state()))
-    ).toContain('缺少必需角色')
-  })
-
-  it('blocks candidates whose validation did not pass', () => {
+    ).toBeNull()
     const invalid = { ...state(), validation: { passed: false, blockers: ['broken'], warnings: [] } }
     expect(
       layerCandidateAcceptBlockReason(candidate({ candidateState: invalid }), documentOf(state()))
-    ).toContain('未通过图层验证')
+    ).toBeNull()
   })
 })
 
@@ -356,6 +353,24 @@ describe('layer candidate diff', () => {
       { layerId: 'mouth', name: 'mouth', kind: 'removed' }
     ])
     expect(diff.changedPixels).toBe(8 * 4 + 4 * 8 + 2 * 1)
+  })
+
+  it('does not mark existing layers modified when a layer is inserted', () => {
+    const base = state([
+      item('body', [0, 0, 32, 32]),
+      item('face', [10, 20, 18, 24]),
+      item('mouth', [13, 22, 15, 23])
+    ])
+    const withInserted = state([
+      item('hair', [0, 0, 4, 8]),
+      item('body', [0, 0, 32, 32]),
+      item('face', [10, 20, 18, 24]),
+      item('mouth', [13, 22, 15, 23])
+    ])
+
+    const diff = layerCandidateDiff(base, withInserted)
+    expect(diff.changes).toEqual([{ layerId: 'hair', name: 'hair', kind: 'added' }])
+    expect(diff.changedPixels).toBe(4 * 8)
   })
 
   it('reports order-only changes as affected layers with their bounding area', () => {
@@ -421,65 +436,42 @@ describe('psd view modes', () => {
 describe('layer candidate review', () => {
   const targets = { targetLayerIds: ['face'] }
 
-  it('passes all four review checks for a scoped candidate with preview assets', () => {
+  it('reports a ready candidate as unblocked', () => {
     const review = layerCandidateReview(
       candidate({ context: targets, afterAssetIds: ['asset-after'] }),
-      documentOf(state()),
-      state()
+      documentOf(state())
     )
-    expect(review.checks.map((check) => [check.label, check.passed])).toEqual([
-      ['输入未改动', true],
-      ['只改目标选区', true],
-      ['锁定层未改动', true],
-      ['合成预览已生成', true]
-    ])
     expect(review.blocked).toBe(false)
     expect(review.stale).toBe(false)
-    expect(review.outOfTargetChanges).toEqual([])
+    expect(review.blockReason).toBeNull()
   })
 
-  it('blocks a candidate that changes layers outside its target set', () => {
+  it('does not block a candidate for out-of-target changes or other internal checks', () => {
     const changed = state(
       requiredItems().map((entry) => (entry.id === 'body' ? { ...entry, opacity: 0.5 } : entry))
     )
     const review = layerCandidateReview(
       candidate({ context: targets, candidateState: changed }),
-      documentOf(state()),
-      state()
+      documentOf(state())
     )
-    expect(review.checks.find((check) => check.id === 'targets')?.passed).toBe(false)
-    expect(review.outOfTargetChanges.map((change) => change.name)).toEqual(['body'])
-    expect(review.blocked).toBe(true)
+    expect(review.blocked).toBe(false)
+    expect(review.blockReason).toBeNull()
   })
 
-  it('blocks candidates that touch a layer locked in the current document', () => {
-    const locked = state(
-      requiredItems().map((entry) => (entry.id === 'face' ? { ...entry, locked: true } : entry))
-    )
-    const review = layerCandidateReview(candidate({ context: targets }), documentOf(locked), locked)
-    expect(review.checks.find((check) => check.id === 'locked')?.passed).toBe(false)
-    expect(review.blocked).toBe(true)
-  })
-
-  it('blocks candidates without generated preview assets', () => {
+  it('blocks candidates without generated preview assets as not ready', () => {
     const review = layerCandidateReview(
       candidate({ context: targets, afterAssetIds: [] }),
-      documentOf(state()),
-      state()
+      documentOf(state())
     )
-    expect(review.checks.find((check) => check.id === 'composite')?.passed).toBe(false)
+    expect(review.blockReason).toContain('预览尚未生成')
     expect(review.blocked).toBe(true)
   })
 
   it('marks stale candidates separately from blocked candidates', () => {
-    const review = layerCandidateReview(
-      candidate({ status: 'stale', context: targets }),
-      documentOf(state()),
-      state()
-    )
+    const review = layerCandidateReview(candidate({ status: 'stale', context: targets }), documentOf(state()))
     expect(review.stale).toBe(true)
     expect(review.blocked).toBe(false)
-    expect(review.checks.find((check) => check.id === 'input')?.passed).toBe(false)
+    expect(review.blockReason).toContain('旧的图层')
   })
 })
 

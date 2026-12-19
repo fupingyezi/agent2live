@@ -1,15 +1,7 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Button,
-  ChatMessage,
-  Disclosure,
-  InlineNotice,
-  StatusPill,
-  Thumbnail,
-  useNotification
-} from '@agent2live/ui-kit'
+import { Button, ChatMessage, Disclosure, InlineNotice, Thumbnail, useNotification } from '@agent2live/ui-kit'
 import {
   isTerminalRunStatus,
   type AgentRunStatus,
@@ -41,7 +33,6 @@ import {
   layerCandidateComparison,
   layerCandidateReview,
   maskPngBlob,
-  readLayerDocumentState,
   selectionSummary,
   type LayerCandidateReview,
   type PsdCutPathDraft
@@ -90,39 +81,11 @@ function evidenceSummary(candidate: Live2DEditRunDto): string | null {
   return value.length > 0 ? value : null
 }
 
-function changePixelArea(
-  candidate: Live2DEditRunDto,
-  currentState: Live2DLayerDocumentState,
-  layerId: string
-): number {
-  const candidateState = readLayerDocumentState(candidate.candidateState)
-  const item =
-    candidateState?.items.find((entry) => entry.id === layerId) ??
-    currentState.items.find((entry) => entry.id === layerId)
-  if (item === undefined) return 0
-  return (item.bbox[2] - item.bbox[0]) * (item.bbox[3] - item.bbox[1])
-}
-
-/** 阻断说明优先指出越界图层；没有越界时回落到文档级阻塞原因。 */
-function reviewNotice(
-  candidate: Live2DEditRunDto,
-  currentState: Live2DLayerDocumentState,
-  review: LayerCandidateReview
-): string | null {
+/** 仅保留影响接受的状态提示；内部质量校验与越界细节不进入候选卡。 */
+function reviewNotice(review: LayerCandidateReview): string | null {
   if (review.stale) return '改动已过期，请重新生成。'
-  if (!review.blocked) return null
-  if (review.outOfTargetChanges.length > 0) {
-    const detail = review.outOfTargetChanges
-      .slice(0, 3)
-      .map(
-        (change) =>
-          `${change.name} 被改了 ${String(changePixelArea(candidate, currentState, change.layerId))} px`
-      )
-      .join('、')
-    return `${String(review.outOfTargetChanges.length)} 个图层越界改动：${detail}。改动未保存。`
-  }
-  if (review.blockReason !== null) return `${review.blockReason}改动未保存。`
-  return '改动未通过校验。'
+  if (!review.blocked || review.blockReason === null) return null
+  return `${review.blockReason}改动未保存。`
 }
 
 const CandidatePreview: React.FC<CandidatePreviewProps> = ({ assetId, label }) => {
@@ -239,12 +202,6 @@ function locateAssetIdOf(candidate: Live2DEditRunDto): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-/** 候选上下文记录失败的子任务或预算收尾原因；完整运行没有这个字段。 */
-function degradedByOf(candidate: Live2DEditRunDto): string[] {
-  const value = candidate.context['degradedBy']
-  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : []
-}
-
 const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
   candidate,
   document,
@@ -257,21 +214,16 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
   onReject,
   onRefine
 }) => {
-  const review = React.useMemo(
-    () => layerCandidateReview(candidate, document, currentState),
-    [candidate, document, currentState]
-  )
+  const review = React.useMemo(() => layerCandidateReview(candidate, document), [candidate, document])
   const comparison = React.useMemo(
     () => layerCandidateComparison(candidate, currentState),
     [candidate, currentState]
   )
   const summary = evidenceSummary(candidate)
-  const notice = reviewNotice(candidate, currentState, review)
-  const checksPassed = review.checks.every((check) => check.passed)
+  const notice = reviewNotice(review)
   const acceptsDirectly = !review.stale && !review.blocked && candidate.status === 'preview_ready'
   const acceptDisabled = busy || dirty || !acceptsDirectly
   const locateAssetId = locateAssetIdOf(candidate)
-  const degradedBy = degradedByOf(candidate)
 
   return (
     <article
@@ -282,10 +234,6 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
     >
       <header className={styles.cardHeader} data-testid="edit-run-card">
         <h3 className={styles.subTitle}>改动预览</h3>
-        <StatusPill
-          label={checksPassed ? '校验通过' : '校验未通过'}
-          tone={checksPassed ? 'success' : 'danger'}
-        />
       </header>
       <p className={styles.candidateSummary}>{summary ?? candidate.intent}</p>
       {comparison === null ? (
@@ -342,25 +290,6 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
           <CandidatePreview assetId={locateAssetId} label="在原画上的位置" />
         </div>
       )}
-      <ul className={styles.checkList} aria-label="改动校验">
-        {review.checks.map((check) => (
-          <li
-            key={check.id}
-            className={styles.checkItem}
-            data-testid={`layer-candidate-check-${check.id}`}
-            data-passed={check.passed ? 'true' : 'false'}
-          >
-            <span className={styles.checkMark} aria-hidden="true">
-              {check.passed ? '✓' : '✗'}
-            </span>
-            <span>{check.label}</span>
-            <span className={styles.checkResult}>{check.passed ? '通过' : '未通过'}</span>
-          </li>
-        ))}
-      </ul>
-      {degradedBy.length > 0 ? (
-        <InlineNotice tone="warning">部分子任务未完成，证据可能不完整。</InlineNotice>
-      ) : null}
       {notice !== null ? (
         <InlineNotice tone={review.stale ? 'warning' : 'danger'}>{notice}</InlineNotice>
       ) : null}

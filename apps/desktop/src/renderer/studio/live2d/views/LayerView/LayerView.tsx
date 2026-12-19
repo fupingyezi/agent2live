@@ -61,7 +61,6 @@ import {
   layerDocumentState,
   layerDocumentView,
   layerPageState,
-  layerRoleLabel,
   layerSummary,
   LAYER_CANDIDATE_STATUS_LABELS,
   LAYER_PAGE_PHASE_LABELS,
@@ -159,11 +158,6 @@ const LayerCandidateRow: React.FC<LayerCandidateRowProps> = ({
       <Button size="sm" variant="quiet" disabled={busy} onClick={() => onReject(candidate.id)}>
         拒绝方案
       </Button>
-      {summary !== null && summary.rolesMissing.length > 0 ? (
-        <p className={styles.candidateReason}>
-          缺少必需角色：{summary.rolesMissing.map((role) => layerRoleLabel(role)).join('、')}
-        </p>
-      ) : null}
       {blockReason !== null ? <p className={styles.candidateReason}>{blockReason}</p> : null}
     </div>
   )

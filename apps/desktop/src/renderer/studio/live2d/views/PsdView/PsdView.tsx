@@ -522,7 +522,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const candidateState =
     activeCandidate === null ? null : readLayerDocumentState(activeCandidate.candidateState)
   const candidateReview =
-    activeCandidate === null ? null : layerCandidateReview(activeCandidate, readyDocument, state)
+    activeCandidate === null ? null : layerCandidateReview(activeCandidate, readyDocument)
   const acceptDisabled =
     actionBusy ||
     store.dirty ||

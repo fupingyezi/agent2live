@@ -302,7 +302,7 @@ describe('candidateAcceptable', () => {
     expect(candidateAcceptBlockReason(older, layersDoc())).toContain('旧的图层内容')
   })
 
-  it('disables adoption when a required role is missing even if validation claims to pass', () => {
+  it('allows adopting a candidate even when a required role is missing', () => {
     const missingMouth = candidate({
       candidateState: layerState({
         items: [
@@ -313,19 +313,19 @@ describe('candidateAcceptable', () => {
         passed: true
       })
     })
-    expect(candidateAcceptable(missingMouth, layersDoc())).toBe(false)
-    expect(candidateAcceptBlockReason(missingMouth, layersDoc())).toContain('缺少必需角色')
+    expect(candidateAcceptable(missingMouth, layersDoc())).toBe(true)
+    expect(candidateAcceptBlockReason(missingMouth, layersDoc())).toBeNull()
   })
 
-  it('refuses a candidate whose validation did not pass', () => {
+  it('allows adopting a candidate with internal validation warnings', () => {
     const blocked = candidate({
       candidateState: layerState({
         passed: false,
         blockers: ['layer name contains a path separator: layer_1']
       })
     })
-    expect(candidateAcceptable(blocked, layersDoc())).toBe(false)
-    expect(candidateAcceptBlockReason(blocked, layersDoc())).toContain('未通过验证')
+    expect(candidateAcceptable(blocked, layersDoc())).toBe(true)
+    expect(candidateAcceptBlockReason(blocked, layersDoc())).toBeNull()
   })
 
   it('refuses adoption while the layer document is unavailable', () => {
@@ -498,7 +498,7 @@ describe('layer gate items', () => {
     expect(item?.detail).toContain('图层已变化')
   })
 
-  it('blocks a candidate that is missing a required role even when validation claims to pass', () => {
+  it('passes the candidate gate even when a required role is missing', () => {
     const missingMouth = candidate({
       candidateState: layerState({
         items: [
@@ -511,8 +511,8 @@ describe('layer gate items', () => {
     })
 
     const item = gate(layerGateItems(layersDoc(), missingMouth), 'layer-candidate')
-    expect(item).toMatchObject({ status: 'blocked' })
-    expect(item?.detail).toContain('缺少必需角色：嘴')
+    expect(item).toMatchObject({ status: 'pass' })
+    expect(item?.detail).toContain('3 层')
   })
 
   it('blocks a candidate recorded against another layer document', () => {
@@ -523,14 +523,14 @@ describe('layer gate items', () => {
     expect(item?.detail).toContain('不属于当前图层')
   })
 
-  it('warns when the candidate only carries non-blocking warnings', () => {
+  it('keeps candidate gate readiness-focused when only warnings remain', () => {
     const withWarnings = candidate({
       candidateState: layerState({ warnings: ['duplicate layer role candidate ignored: eyes'] })
     })
 
     const item = gate(layerGateItems(layersDoc(), withWarnings), 'layer-candidate')
-    expect(item).toMatchObject({ status: 'warning' })
-    expect(item?.detail).toContain('1 条警告')
+    expect(item).toMatchObject({ status: 'pass' })
+    expect(item?.detail).toContain('层可采用')
   })
 
   it('blocks the document gate when the document did not pass validation', () => {

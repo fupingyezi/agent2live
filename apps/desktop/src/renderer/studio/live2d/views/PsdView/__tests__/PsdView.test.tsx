@@ -489,10 +489,10 @@ describe('PsdView', () => {
     const card = await screen.findByTestId('layer-candidate-cand-1')
     expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
     expect(within(card).getByText(/旧的图层内容/)).toBeInTheDocument()
-    expect(within(card).getByText('校验未通过')).toBeInTheDocument()
+    expect(within(card).queryByText('校验未通过')).not.toBeInTheDocument()
   })
 
-  it('marks a degraded candidate as having incomplete evidence', async () => {
+  it('hides internal degraded task notices from the candidate card', async () => {
     layerCandidates = [
       candidate({
         context: { targetLayerIds: ['face'], degradedBy: ['arun_child_failed'] },
@@ -503,10 +503,10 @@ describe('PsdView', () => {
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    expect(within(card).getByText('部分子任务未完成，证据可能不完整。')).toBeInTheDocument()
+    expect(within(card).queryByText('部分子任务未完成，证据可能不完整。')).not.toBeInTheDocument()
   })
 
-  it('renders intent, review checks, before/after evidence and the candidate actions', async () => {
+  it('renders intent, before/after evidence and the candidate actions without validation checks', async () => {
     const user = userEvent.setup()
     layerCandidates = [
       candidate({
@@ -527,10 +527,9 @@ describe('PsdView', () => {
     expect(overall).toHaveAttribute('aria-expanded', 'true')
     expect(within(card).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
     expect(within(card).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
-    expect(within(card).getByText('校验通过')).toBeInTheDocument()
-    for (const label of ['输入未改动', '只改目标选区', '锁定层未改动', '合成预览已生成']) {
-      expect(within(card).getByText(label)).toBeInTheDocument()
-    }
+    expect(within(card).queryByText('校验通过')).not.toBeInTheDocument()
+    expect(within(card).queryByText('校验未通过')).not.toBeInTheDocument()
+    expect(within(card).queryByLabelText('改动校验')).not.toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '预览' })).toBeEnabled()
     expect(within(card).getByRole('button', { name: '接受改动' })).toBeEnabled()
     expect(within(card).getByRole('button', { name: '微调' })).toBeEnabled()
@@ -1114,12 +1113,13 @@ describe('PsdView', () => {
     expect(mutationApi.acceptEditRun).not.toHaveBeenCalled()
   })
 
-  it('blocks a candidate with out-of-target changes and disables the bottom accept', async () => {
+  it('allows accepting a candidate with out-of-target changes and hides validation notices', async () => {
+    const user = userEvent.setup()
     layerCandidates = [
       candidate({
         context: { targetLayerIds: ['eyes'] },
         candidateState: candidateState({ faceOpacity: 0.5 }),
-        afterAssetIds: []
+        afterAssetIds: ['asset-after']
       })
     ]
     renderPage()
@@ -1127,12 +1127,12 @@ describe('PsdView', () => {
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
     expect(screen.queryByTestId('psd-candidate-status')).not.toBeInTheDocument()
-    expect(within(card).getByText('校验未通过')).toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: '继续微调' })).toBeEnabled()
-    expect(within(card).getByText(/越界改动/)).toBeInTheDocument()
-    expect(screen.getByTestId('psd-action-accept')).toBeDisabled()
-    expect(screen.queryByTestId('psd-action-status')).not.toBeInTheDocument()
+    expect(within(card).queryByText('校验未通过')).not.toBeInTheDocument()
+    expect(within(card).queryByText(/越界改动/)).not.toBeInTheDocument()
+    expect(within(card).getByRole('button', { name: '接受改动' })).toBeEnabled()
+    expect(screen.getByTestId('psd-action-accept')).toBeEnabled()
+    await user.click(within(card).getByRole('button', { name: '接受改动' }))
+    await waitFor(() => expect(mutationApi.acceptEditRun).toHaveBeenCalledTimes(1))
   })
 
   it('adopts an accepted candidate and refreshes document, operations and candidate queries', async () => {
