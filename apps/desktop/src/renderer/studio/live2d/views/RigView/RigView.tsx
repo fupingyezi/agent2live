@@ -184,7 +184,7 @@ export const RigView: React.FC<RigViewProps> = ({
       ? null
       : bindingNotice.phase === 'unbound'
         ? '当前图层已就绪，完成绑定后才能构建模型。'
-        : `图层改过${bindingSteps}，绑定用的是改动前的内容。重新绑定沿用参数和动作配置，只重算网格与物理；模型 第 ${String(versionNumber ?? '—')} 版仍可使用，重新绑定后再次构建即生成第 ${String((versionNumber ?? 0) + 1)} 版。`
+        : `图层改过${bindingSteps}，绑定用的是改动前的内容。重新绑定沿用参数和动作配置，只重算网格与物理；当前模型仍可使用，重新绑定后再次构建会更新模型。`
 
   const selectedBuildIdentity =
     selectedBuild === null ? null : `${selectedBuild.id}:${selectedBuild.inputHash}`

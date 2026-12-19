@@ -4,8 +4,8 @@ import {
   newId,
   characterBriefContentSchema,
   petDtoSchema,
-  type CreatePetFromBuildInput,
   type CreatePetFromImportInput,
+  type CreatePetFromModelInput,
   type PetDto,
   type PetEligibleModelDto,
   type PetListResponse,
@@ -19,12 +19,16 @@ import { withEvents, type EventBuffer } from '../../platform/services/events-buf
 import type { RequestIds } from '../../platform/services/request-ids'
 import type { CharacterBriefService, CharacterService } from '../character'
 import { createRuntimeBinding } from './bindings'
+import { markArtifactHandedOff, markVersionHandedOff, type Live2DHandoffVersion } from './handoff'
+import { latestModelArtifact, type ModelType } from './models'
 import { compilePersonaSnapshot } from './persona'
 
 interface PetRow {
   id: string
   name: string
   character_id: string
+  model_type: ModelType | null
+  model_id: string | null
   active_model_id: string | null
   avatar_asset_id: string | null
   window_config_json: string
@@ -36,23 +40,21 @@ interface PetRow {
   row_version: number
 }
 
-interface BuildArtifactRow {
-  build_id: string
+interface Live2DModelRow {
   version_id: string
   live2d_project_id: string
-  character_id: string
-  stage: string
+  stage: Live2DHandoffVersion['stage']
   version_row_version: number
-  build_status: string
-  artifact_id: string
-  content_digest: string
+  character_id: string
+  preview_asset_id: string | null
 }
 
 interface EligibleModelRow {
-  build_id: string
-  artifact_id: string
+  model_id: string
   character_id: string
   character_name: string
+  title: string
+  art_version_number: number
   source_kind: 'binder' | 'external_import'
   released_at: number
   preview_asset_id: string | null
@@ -69,11 +71,13 @@ interface CreatePetInput {
   ids: RequestIds
   characterId: string
   name: string
+  modelType: ModelType
+  modelId: string
   artifactId: string
   artifactHash: string
   avatarAssetId: string | null
   brief: ReturnType<CharacterBriefService['get']>
-  build?: BuildArtifactRow
+  version?: Live2DHandoffVersion
 }
 
 const DEFAULT_WINDOW = {
@@ -135,27 +139,34 @@ export class PetService {
   listEligibleModels(): { items: PetEligibleModelDto[] } {
     const rows = this.deps.db
       .prepare(
-        `select b.id as build_id, a.id as artifact_id, c.id as character_id,
-                c.title as character_name, b.source_kind,
-                coalesce(b.finished_at, b.created_at) as released_at,
+        `select v.id as model_id, c.id as character_id, c.title as character_name,
+                p.title as title, coalesce(av.version_number, 1) as art_version_number,
+                b.source_kind,
+                coalesce(b.completed_at, b.finished_at, b.created_at) as released_at,
                 av.artwork_asset_id as preview_asset_id
-         from model_builds b
-         join model_artifacts a on a.model_build_id = b.id
-         join live2d_project_versions v on v.id = b.live2d_project_version_id
+         from live2d_project_versions v
          join live2d_projects p on p.id = v.live2d_project_id
          join art_projects ap on ap.id = p.art_project_id
          join characters c on c.id = ap.character_id
          left join art_versions av on av.id = v.source_art_version_id
-         where b.status = 'handoff_ready' and c.deleted_at is null
-         order by released_at desc, b.id desc`
+         join model_builds b on b.id = (
+           select b2.id from model_builds b2
+           where b2.live2d_project_version_id = v.id and b2.status = 'handoff_ready'
+           order by coalesce(b2.completed_at, b2.finished_at, b2.created_at) desc,
+                    b2.created_at desc, b2.id desc
+           limit 1
+         )
+         where c.deleted_at is null
+         order by released_at desc, v.id desc`
       )
       .all() as EligibleModelRow[]
     return {
       items: rows.map((row) => ({
-        buildId: row.build_id,
-        artifactId: row.artifact_id,
+        modelId: row.model_id,
         characterId: row.character_id,
         characterName: row.character_name,
+        title: row.title,
+        artVersionNumber: row.art_version_number,
         sourceKind: row.source_kind,
         releasedAt: row.released_at,
         previewAssetId: row.preview_asset_id,
@@ -173,19 +184,20 @@ export class PetService {
     return toPetDto(row)
   }
 
-  createFromBuild(input: CreatePetFromBuildInput, ids: RequestIds): PetDto {
+  createFromModel(input: CreatePetFromModelInput, ids: RequestIds): PetDto {
     if (!isId('character', input.characterId)) {
       throw new AppError('RESOURCE_NOT_FOUND', { resource: 'character' })
     }
-    if (!isId('modelBuild', input.buildId)) {
-      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelBuild' })
+    if (!isId('live2dProjectVersion', input.modelId)) {
+      throw new AppError('RESOURCE_NOT_FOUND', { resource: 'model' })
     }
-    const build = this.buildArtifact(input.buildId)
-    if (build.build_status !== 'handoff_ready') {
-      throw new AppError('PET_MODEL_NOT_READY', { reason: 'model build is not handoff ready' })
+    const model = this.live2dModel(input.modelId)
+    if (model.character_id !== input.characterId) {
+      throw new AppError('REQUEST_INVALID', { reason: 'model does not belong to character' })
     }
-    if (build.character_id !== input.characterId) {
-      throw new AppError('REQUEST_INVALID', { reason: 'model build does not belong to character' })
+    const latest = latestModelArtifact(this.deps.db, 'live2d', input.modelId)
+    if (latest === null || latest.buildId === null) {
+      throw new AppError('PET_MODEL_NOT_READY', { reason: 'model has no completed build' })
     }
     const character = this.deps.characters.get(input.characterId)
     const briefId = this.deps.briefs.list(input.characterId).activeVersionId
@@ -193,23 +205,22 @@ export class PetService {
       throw new AppError('CHARACTER_BRIEF_NOT_FOUND', {})
     }
     const brief = this.deps.briefs.get(briefId)
-    const preview = this.deps.db
-      .prepare(
-        `select av.artwork_asset_id as asset_id
-         from live2d_project_versions v
-         join art_versions av on av.id = v.source_art_version_id
-         where v.id = ?`
-      )
-      .get(build.version_id) as { asset_id: string | null } | undefined
     return this.createPet({
       ids,
       characterId: input.characterId,
       name: safeName(input.name ?? character.title, character.title),
-      artifactId: build.artifact_id,
-      artifactHash: build.content_digest,
-      avatarAssetId: preview?.asset_id ?? null,
+      modelType: 'live2d',
+      modelId: input.modelId,
+      artifactId: latest.artifactId,
+      artifactHash: latest.contentDigest,
+      avatarAssetId: model.preview_asset_id,
       brief,
-      build
+      version: {
+        id: model.version_id,
+        live2d_project_id: model.live2d_project_id,
+        stage: model.stage,
+        row_version: model.version_row_version
+      }
     })
   }
 
@@ -246,6 +257,8 @@ export class PetService {
       ids,
       characterId: input.characterId,
       name: safeName(input.name ?? imported.display_name, character.title),
+      modelType: 'import',
+      modelId: imported.import_id,
       artifactId: imported.artifact_id,
       artifactHash: artifact.content_digest,
       avatarAssetId: null,
@@ -312,22 +325,20 @@ export class PetService {
     })
   }
 
-  private buildArtifact(buildId: string): BuildArtifactRow {
+  private live2dModel(versionId: string): Live2DModelRow {
     const row = this.deps.db
       .prepare(
-        `select b.id as build_id, b.live2d_project_version_id as version_id,
-                v.live2d_project_id, p.art_project_id, ap.character_id,
-                v.stage, v.row_version as version_row_version,
-                b.status as build_status, a.id as artifact_id, a.content_digest
-         from model_builds b
-         join live2d_project_versions v on v.id = b.live2d_project_version_id
+        `select v.id as version_id, v.live2d_project_id, v.stage,
+                v.row_version as version_row_version, ap.character_id,
+                av.artwork_asset_id as preview_asset_id
+         from live2d_project_versions v
          join live2d_projects p on p.id = v.live2d_project_id
          join art_projects ap on ap.id = p.art_project_id
-         join model_artifacts a on a.model_build_id = b.id
-         where b.id = ?`
+         left join art_versions av on av.id = v.source_art_version_id
+         where v.id = ?`
       )
-      .get(buildId) as BuildArtifactRow | undefined
-    if (!row) throw new AppError('PET_MODEL_NOT_READY', { reason: 'model build is unavailable' })
+      .get(versionId) as Live2DModelRow | undefined
+    if (!row) throw new AppError('PET_MODEL_NOT_READY', { reason: 'model is unavailable' })
     return row
   }
 
@@ -362,6 +373,8 @@ export class PetService {
           ids,
           characterId: character.id,
           name: safeName(input.name ?? imported.display_name, character.title),
+          modelType: 'import',
+          modelId: imported.import_id,
           artifactId: imported.artifact_id,
           artifactHash,
           avatarAssetId: null,
@@ -393,14 +406,17 @@ export class PetService {
     this.deps.db
       .prepare(
         `insert into pets
-         (id, name, character_id, active_model_id, avatar_asset_id, window_config_json,
-          enabled, last_started_at, deleted_at, created_at, updated_at, row_version)
-         values (?, ?, ?, null, ?, ?, 0, null, null, ?, ?, 1)`
+         (id, name, character_id, model_type, model_id, active_model_id, avatar_asset_id,
+          window_config_json, enabled, last_started_at, deleted_at, created_at, updated_at, row_version)
+         values (?, ?, ?, ?, ?, ?, ?, ?, 0, null, null, ?, ?, 1)`
       )
       .run(
         petId,
         input.name,
         input.characterId,
+        input.modelType,
+        input.modelId,
+        input.artifactId,
         input.avatarAssetId,
         JSON.stringify(DEFAULT_WINDOW),
         now,
@@ -409,14 +425,16 @@ export class PetService {
     this.deps.db
       .prepare(
         `insert into persona_versions
-         (id, pet_id, model_artifact_id, character_brief_version_id,
+         (id, pet_id, model_artifact_id, model_type, model_id, character_brief_version_id,
           overrides_json, persona_json, prompt_hash, created_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?)`
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         personaId,
         petId,
         input.artifactId,
+        input.modelType,
+        input.modelId,
         input.brief.id,
         persona.overridesJson,
         persona.personaJson,
@@ -426,48 +444,18 @@ export class PetService {
     createRuntimeBinding({
       db: this.deps.db,
       petId,
+      modelType: input.modelType,
+      modelId: input.modelId,
       artifactId: input.artifactId,
       personaVersionId: personaId,
       now
     })
-    this.deps.db
-      .prepare(
-        `update pets
-         set active_model_id = ?, updated_at = ?, row_version = row_version + 1
-         where id = ?`
-      )
-      .run(input.artifactId, now, petId)
   }
 
   private markModelHandedOff(input: CreatePetInput, now: number, events: EventBuffer): void {
-    this.deps.db
-      .prepare(
-        `update model_artifacts
-         set handed_off_at = coalesce(handed_off_at, ?), handoff_target = 'pet'
-         where id = ?`
-      )
-      .run(now, input.artifactId)
-    if (input.build === undefined || input.build.stage === 'handed_off') return
-    const changed = this.deps.db
-      .prepare(
-        `update live2d_project_versions
-         set stage = 'handed_off', updated_at = ?, row_version = row_version + 1
-         where id = ? and row_version = ?`
-      )
-      .run(now, input.build.version_id, input.build.version_row_version)
-    if (changed.changes !== 1) {
-      throw new AppError('ROW_VERSION_CONFLICT', { expected: input.build.version_row_version })
-    }
-    events.append({
-      type: 'live2d.stage.changed',
-      scopeKind: 'project',
-      scopeId: input.build.live2d_project_id,
-      payload: {
-        live2dProjectId: input.build.live2d_project_id,
-        versionId: input.build.version_id,
-        fromStage: input.build.stage,
-        toStage: 'handed_off'
-      },
+    markArtifactHandedOff(this.deps.db, input.artifactId, now)
+    if (input.version === undefined) return
+    markVersionHandedOff(this.deps.db, input.version, now, events, {
       requestId: input.ids.requestId,
       traceId: input.ids.traceId
     })

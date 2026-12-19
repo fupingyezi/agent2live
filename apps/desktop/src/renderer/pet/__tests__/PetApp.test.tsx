@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import type { PetRuntimeDto } from '@agent2live/contracts'
@@ -51,7 +51,8 @@ const runtime: PetRuntimeDto = {
     clickThrough: false
   },
   motionMap: {},
-  modelError: null
+  modelError: null,
+  updateAvailable: false
 }
 
 const metrics: Live2DMetrics = {
@@ -105,7 +106,7 @@ function bridge() {
     setPetBounds: vi.fn().mockResolvedValue({}),
     movePetBy: vi.fn(),
     openPet: vi.fn(),
-    onPetLaunch: vi.fn(() => () => undefined),
+    onPetLaunch: vi.fn((_listener: (launchId: string | null) => void) => () => undefined),
     onPetWindowChanged: vi.fn(() => () => undefined),
     showStudio: vi.fn().mockResolvedValue(undefined),
     cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js',
@@ -535,5 +536,95 @@ describe('PetApp flex layout', () => {
     const ready = await screen.findByTestId('pet-ready')
     await waitFor(() => expect(ready).toHaveAttribute('data-flipped-x', 'true'))
     expect(ready).not.toHaveAttribute('data-flipped-y')
+  })
+})
+
+const updatedRuntime: PetRuntimeDto = {
+  ...runtime,
+  artifactId: 'mdl_01J00000000000000000000001',
+  artifactHash: 'b'.repeat(64),
+  modelUrl: 'agent2live-model://models/model-updated.model3.json'
+}
+
+async function petLaunchListener(): Promise<(launchId: string | null) => void> {
+  await waitFor(() => expect(apiBridge.onPetLaunch).toHaveBeenCalled())
+  return apiBridge.onPetLaunch.mock.calls[0]![0] as (launchId: string | null) => void
+}
+
+describe('pet model update launch', () => {
+  it('loads the new artifact and commits the update launch', async () => {
+    runtimeApi.getPetRuntime.mockReset().mockResolvedValueOnce(runtime).mockResolvedValue(updatedRuntime)
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel())
+    render(<PetApp />)
+
+    await waitFor(() =>
+      expect(runtimeApi.commitPetLaunch).toHaveBeenCalledWith(
+        'la_01J00000000000000000000000',
+        runtime.artifactHash,
+        true
+      )
+    )
+    const listener = await petLaunchListener()
+    await act(async () => {
+      listener('la_01J00000000000000000000002')
+    })
+
+    await waitFor(() =>
+      expect(runtimeApi.getPetRuntime).toHaveBeenCalledWith(
+        'la_01J00000000000000000000002',
+        expect.anything()
+      )
+    )
+    await waitFor(() => expect(live2d.loadLive2DModel).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(runtimeApi.commitPetLaunch).toHaveBeenCalledWith(
+        'la_01J00000000000000000000002',
+        updatedRuntime.artifactHash,
+        true
+      )
+    )
+    expect(runtimeApi.failPetLaunch).not.toHaveBeenCalled()
+  })
+})
+
+describe('pet model update failure', () => {
+  it('keeps the previous model when the update artifact fails to load', async () => {
+    runtimeApi.getPetRuntime
+      .mockReset()
+      .mockResolvedValueOnce(runtime)
+      .mockResolvedValueOnce(updatedRuntime)
+      .mockResolvedValue(runtime)
+    live2d.loadLive2DModel
+      .mockReset()
+      .mockResolvedValueOnce(loadedModel())
+      .mockRejectedValueOnce(new Error('LIVE2D_OUTPUT_INVALID'))
+      .mockResolvedValue(loadedModel())
+    render(<PetApp />)
+
+    await waitFor(() =>
+      expect(runtimeApi.commitPetLaunch).toHaveBeenCalledWith(
+        'la_01J00000000000000000000000',
+        runtime.artifactHash,
+        true
+      )
+    )
+    const listener = await petLaunchListener()
+    await act(async () => {
+      listener('la_01J00000000000000000000002')
+    })
+
+    await waitFor(() =>
+      expect(runtimeApi.failPetLaunch).toHaveBeenCalledWith(
+        'la_01J00000000000000000000002',
+        'LIVE2D_OUTPUT_INVALID'
+      )
+    )
+    await waitFor(() => expect(live2d.loadLive2DModel).toHaveBeenCalledTimes(3))
+    expect(await screen.findByTestId('pet-ready')).toBeInTheDocument()
+    expect(runtimeApi.commitPetLaunch).not.toHaveBeenCalledWith(
+      'la_01J00000000000000000000002',
+      updatedRuntime.artifactHash,
+      true
+    )
   })
 })

@@ -7,6 +7,7 @@ import type {
   PetLaunchStartResult,
   PetMemoryDto as ContractPetMemoryDto,
   PetModelImportResult,
+  PetModelUpdateStartResult,
   PetRuntimeDto,
   StartPetChatInput,
   StartPetChatResult,
@@ -132,6 +133,12 @@ export function startPetLaunch(petId: string): Promise<PetLaunchStartResult> {
   return api.request<PetLaunchStartResult>(`/api/v1/pets/${encodeURIComponent(petId)}/launches`, {
     method: 'POST',
     idempotencyKey: newIdempotencyKey()
+  })
+}
+
+export function startPetModelUpdate(petId: string): Promise<PetModelUpdateStartResult> {
+  return api.request<PetModelUpdateStartResult>(`/api/v1/pets/${encodeURIComponent(petId)}/update`, {
+    method: 'POST'
   })
 }
 

@@ -16,6 +16,11 @@ export function registerPetLaunchRoutes(app: FastifyInstance, deps: PetLaunchRou
     return result
   })
 
+  app.post('/api/v1/pets/:id/update', async (request) => {
+    const petId = (request.params as { id: string }).id
+    return deps.launches.startUpdate(petId, idsOf(request))
+  })
+
   app.post('/api/v1/pets/:id/deactivate', async (request, reply) => {
     const petId = (request.params as { id: string }).id
     const pet = deps.launches.deactivate(petId, parseIfMatch(request.headers['if-match']), idsOf(request))

@@ -63,22 +63,32 @@ describe('pet API lifecycle', () => {
     try {
       const created = await request(ctx, 'POST', '/api/v1/pets', {
         headers: { 'idempotency-key': 'pet-api-create-live2d' },
-        payload: { source: 'live2d', characterId: seed.characterId, buildId, name: '紫苑' }
+        payload: {
+          source: 'live2d',
+          characterId: seed.characterId,
+          modelId: seed.live2dProjectVersionId,
+          name: '紫苑'
+        }
       })
       expect(created.statusCode).toBe(201)
-      expect(created.headers.etag).toBe('"2"')
+      expect(created.headers.etag).toBe('"1"')
       expect(created.headers.location).toMatch(/^\/api\/v1\/pets\/pet_/)
       const pet = created.json<{ id: string; rowVersion: number; name: string }>()
       const listed = await request(ctx, 'GET', '/api/v1/pets')
       expect(listed.json()).toMatchObject({ items: [{ id: pet.id, name: '紫苑' }] })
       const eligible = await request(ctx, 'GET', '/api/v1/pet-models/eligible')
       expect(eligible.json()).toMatchObject({
-        items: [{ buildId, characterId: seed.characterId, available: true }]
+        items: [{ modelId: seed.live2dProjectVersionId, characterId: seed.characterId, available: true }]
       })
 
       const replay = await request(ctx, 'POST', '/api/v1/pets', {
         headers: { 'idempotency-key': 'pet-api-create-live2d' },
-        payload: { source: 'live2d', characterId: seed.characterId, buildId, name: '紫苑' }
+        payload: {
+          source: 'live2d',
+          characterId: seed.characterId,
+          modelId: seed.live2dProjectVersionId,
+          name: '紫苑'
+        }
       })
       expect(replay.statusCode).toBe(201)
       expect(replay.json()).toEqual(pet)
@@ -96,7 +106,7 @@ describe('pet API lifecycle', () => {
       const pet = (
         await request(ctx, 'POST', '/api/v1/pets', {
           headers: { 'idempotency-key': 'pet-api-update-delete' },
-          payload: { source: 'live2d', characterId: seed.characterId, buildId }
+          payload: { source: 'live2d', characterId: seed.characterId, modelId: seed.live2dProjectVersionId }
         })
       ).json<{ id: string; rowVersion: number }>()
       const patched = await request(ctx, 'PATCH', `/api/v1/pets/${pet.id}`, {
@@ -140,7 +150,7 @@ describe('pet API validation', () => {
         },
         IDS
       )
-      const imported = await ctx.services.live2dModelImports.importZip(
+      await ctx.services.live2dModelImports.importZip(
         seed.live2dProjectVersionId,
         modelPackageBytes(),
         'pet-api-not-ready',
@@ -151,7 +161,7 @@ describe('pet API validation', () => {
         payload: {
           source: 'live2d',
           characterId: seed.characterId,
-          buildId: imported.buildId
+          modelId: seed.live2dProjectVersionId
         }
       })
       expect(response.statusCode).toBe(409)
@@ -193,6 +203,119 @@ describe('pet API idempotency', () => {
       })
       expect(ctx.db.prepare('select count(*) as count from memory_spaces').get()).toEqual({
         count: 1
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+async function createPetFromReadyFixture(
+  ctx: TestApp,
+  seed: Live2DM0Seed,
+  key: string
+): Promise<{ id: string; activeModelId: string }> {
+  const created = await request(ctx, 'POST', '/api/v1/pets', {
+    headers: { 'idempotency-key': key },
+    payload: {
+      source: 'live2d',
+      characterId: seed.characterId,
+      modelId: seed.live2dProjectVersionId
+    }
+  })
+  expect(created.statusCode).toBe(201)
+  return created.json<{ id: string; activeModelId: string }>()
+}
+
+async function deliverNextBuild(
+  ctx: TestApp,
+  seed: Live2DM0Seed,
+  key: string
+): Promise<{ artifactId: string }> {
+  ctx.clock.advance(100)
+  const imported = await ctx.services.live2dModelImports.importZip(
+    seed.live2dProjectVersionId,
+    modelPackageBytes(),
+    key,
+    IDS
+  )
+  const build = ctx.services.live2dBuilds.get(imported.buildId)
+  ctx.services.live2dBuilds.markHandoffReady(seed.live2dProjectVersionId, build.id, build.rowVersion, IDS)
+  return { artifactId: imported.artifactId }
+}
+
+async function enablePet(ctx: TestApp, petId: string): Promise<void> {
+  const started = await request(ctx, 'POST', `/api/v1/pets/${petId}/launches`)
+  const launch = started.json<{ launchId: string }>()
+  const runtime = await request(ctx, 'GET', `/api/v1/pet-launches/${launch.launchId}`)
+  const { artifactHash } = runtime.json<{ artifactHash: string }>()
+  await request(ctx, 'POST', `/api/v1/pet-launches/${launch.launchId}/commit`, {
+    payload: { artifactHash, idleReady: true }
+  })
+}
+
+describe('pet model update API', () => {
+  it('applies an update directly for a disabled pet', async () => {
+    const { ctx, seed } = await readyFixture()
+    try {
+      const pet = await createPetFromReadyFixture(ctx, seed, 'pet-api-update-disabled')
+      const next = await deliverNextBuild(ctx, seed, 'pet-api-update-disabled-2')
+      const runtime = await request(ctx, 'GET', `/api/v1/pets/${pet.id}/runtime`)
+      expect(runtime.json()).toMatchObject({
+        artifactId: pet.activeModelId,
+        updateAvailable: true
+      })
+
+      const updated = await request(ctx, 'POST', `/api/v1/pets/${pet.id}/update`)
+      expect(updated.statusCode).toBe(200)
+      expect(updated.json()).toMatchObject({
+        kind: 'applied',
+        pet: { id: pet.id, activeModelId: next.artifactId, enabled: false }
+      })
+      const after = await request(ctx, 'GET', `/api/v1/pets/${pet.id}/runtime`)
+      expect(after.json()).toMatchObject({
+        artifactId: next.artifactId,
+        updateAvailable: false
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('switches an enabled pet through an update launch', async () => {
+    const { ctx, seed } = await readyFixture()
+    try {
+      const pet = await createPetFromReadyFixture(ctx, seed, 'pet-api-update-enabled')
+      await enablePet(ctx, pet.id)
+      const next = await deliverNextBuild(ctx, seed, 'pet-api-update-enabled-2')
+      const beforeUpdate = await request(ctx, 'GET', `/api/v1/pets/${pet.id}/runtime`)
+      expect(beforeUpdate.json()).toMatchObject({
+        artifactId: pet.activeModelId,
+        updateAvailable: true
+      })
+
+      const update = await request(ctx, 'POST', `/api/v1/pets/${pet.id}/update`)
+      expect(update.statusCode).toBe(200)
+      const result = update.json<{ kind: string; launchId?: string }>()
+      expect(result.kind).toBe('launch')
+      const launchId = result.launchId ?? ''
+      const runtime = await request(ctx, 'GET', `/api/v1/pet-launches/${launchId}`)
+      const target = runtime.json<{ artifactId: string; artifactHash: string }>()
+      expect(target.artifactId).toBe(next.artifactId)
+
+      const committed = await request(ctx, 'POST', `/api/v1/pet-launches/${launchId}/commit`, {
+        payload: { artifactHash: target.artifactHash, idleReady: true }
+      })
+      expect(committed.statusCode).toBe(200)
+      expect(committed.json()).toMatchObject({
+        id: pet.id,
+        activeModelId: next.artifactId,
+        enabled: true
+      })
+      const after = await request(ctx, 'GET', `/api/v1/pets/${pet.id}/runtime`)
+      expect(after.json()).toMatchObject({
+        artifactId: next.artifactId,
+        updateAvailable: false
       })
     } finally {
       await ctx.close()

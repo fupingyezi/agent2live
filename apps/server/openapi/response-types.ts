@@ -1062,10 +1062,11 @@ export interface PetDto {
 }
 
 export interface PetEligibleModelDto {
-  buildId: string
-  artifactId: string
+  modelId: string
   characterId: string
   characterName: string
+  title: string
+  artVersionNumber: number
   sourceKind: 'binder' | 'external_import'
   releasedAt: number
   previewAssetId: string | null
@@ -1096,6 +1097,10 @@ export interface PetLaunchStartResult {
   launchId: string
   expiresAt: number
 }
+
+export type PetModelUpdateStartResult =
+  | { kind: 'applied'; pet: PetDto }
+  | { kind: 'launch'; launchId: string; expiresAt: number }
 
 export interface StartPetChatResult {
   sessionId: string
@@ -1180,6 +1185,7 @@ export interface PetRuntimeDto {
   window: PetDto['window']
   motionMap: Record<string, string>
   modelError: { code: string } | null
+  updateAvailable: boolean
 }
 
 export const responseTypeNames = [
@@ -1296,6 +1302,7 @@ export const responseTypeNames = [
   'PetEligibleModelListResponse',
   'PetLaunchDto',
   'PetLaunchStartResult',
+  'PetModelUpdateStartResult',
   'StartPetChatResult',
   'PetMemoryDto',
   'PetMemoryListResult',

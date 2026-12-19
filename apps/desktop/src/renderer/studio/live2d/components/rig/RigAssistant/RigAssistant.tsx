@@ -298,7 +298,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   const chips = (
     <>
       <AssistantChip icon={<Box size={12} aria-hidden="true" />}>
-        模型 第 {String(versionNumber ?? '—')} 版
+        Live2D 第 {String(versionNumber ?? '—')} 版
       </AssistantChip>
       <AssistantChip icon={<Play size={12} aria-hidden="true" />}>体验 {activeExperienceLabel}</AssistantChip>
       <AssistantChip icon={<Boxes size={12} aria-hidden="true" />}>

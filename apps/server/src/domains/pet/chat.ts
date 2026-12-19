@@ -212,7 +212,8 @@ export class PetChatService {
                 b.provider_connection_id as provider_connection_id
          from runtime_bindings b
          join persona_versions p on p.id = b.persona_version_id
-         join pets pet on pet.id = b.pet_id and pet.active_model_id = b.model_artifact_id
+         join pets pet
+           on pet.id = b.pet_id and pet.model_type = b.model_type and pet.model_id = b.model_id
          where b.pet_id = ?
          order by b.updated_at desc, b.id desc
          limit 1`

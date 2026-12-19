@@ -9,6 +9,7 @@ import {
   patchPet,
   petKeys,
   startPetLaunch,
+  startPetModelUpdate,
   type PetDto
 } from './api'
 
@@ -115,6 +116,7 @@ function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettings
   const [scale, setScale] = useState(1)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
+  const [updateBusy, setUpdateBusy] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -142,18 +144,40 @@ function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettings
   const disable = (): Promise<void> =>
     activation === null ? Promise.resolve() : deactivatePetWindow(activation)
 
+  const updateModel = async (): Promise<void> => {
+    if (pet === undefined || updateBusy) return
+    setUpdateBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const result = await startPetModelUpdate(id)
+      if (result.kind === 'applied') {
+        queryClient.setQueryData(petKeys.detail(id), result.pet)
+      } else {
+        await window.agent2live.openPet({ launchId: result.launchId })
+      }
+      await queryClient.invalidateQueries({ queryKey: petKeys.detail(id) })
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '桌宠模型更新失败')
+    } finally {
+      setUpdateBusy(false)
+    }
+  }
+
   return {
     scale,
     setScale,
     name,
     setName,
     busy,
+    updateBusy,
     error,
     notice,
     confirmOpen,
     setConfirmOpen,
     savePet,
     enable,
-    disable
+    disable,
+    updateModel
   }
 }

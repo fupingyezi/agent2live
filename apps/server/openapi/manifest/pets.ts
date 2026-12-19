@@ -102,6 +102,17 @@ export const petOperations: OperationSpec[] = [
   {
     group: 'pet',
     method: 'POST',
+    path: '/api/v1/pets/:id/update',
+    operationId: 'pets.updateModel',
+    tag: '桌宠',
+    summary: '更新桌宠模型',
+    description: '未启用桌宠直接切换到最新模型产物；运行中的桌宠返回更新 launch，加载成功后再提交切换。',
+    params: params({ id: id('pet') }),
+    responses: { 200: json('PetModelUpdateStartResult') }
+  },
+  {
+    group: 'pet',
+    method: 'POST',
     path: '/api/v1/pets/:id/deactivate',
     operationId: 'pets.deactivate',
     tag: '桌宠',

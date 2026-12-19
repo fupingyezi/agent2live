@@ -305,6 +305,12 @@ async function completeBuild(fixture: JobFixture): Promise<ModelBuildDto> {
   return fixture.ctx.services.live2dBuilds.get(started.buildId)
 }
 
+async function readyBuild(): Promise<{ fixture: JobFixture; build: ModelBuildDto }> {
+  const fixture = await buildFixture()
+  const build = await completeBuild(fixture)
+  return { fixture, build }
+}
+
 function thrownError(run: () => unknown): AppError {
   try {
     run()
@@ -369,7 +375,7 @@ describe('live2d build job start', () => {
   })
 
   it('rejects stages that cannot build a binder model', async () => {
-    for (const stage of ['preparation', 'layers', 'handed_off']) {
+    for (const stage of ['preparation', 'layers']) {
       const fixture = await buildFixture({ stage })
       try {
         const error = await thrownAsync(() => startBuild(fixture))
@@ -699,12 +705,6 @@ describe('stage validation and handoff ready', () => {
     expression: { passed: true }
   }
   const parameterIds = [...LIVE2D_STANDARD_PARAMETERS]
-
-  async function readyBuild(): Promise<{ fixture: JobFixture; build: ModelBuildDto }> {
-    const fixture = await buildFixture()
-    const build = await completeBuild(fixture)
-    return { fixture, build }
-  }
 
   it('stores the exact evidence under the current build row version and keeps validation_pending', async () => {
     const { fixture, build } = await readyBuild()
@@ -1185,6 +1185,67 @@ describe('live2d composed layer PSD', () => {
         bounds: { left: 10, top: 10, right: 14, bottom: 14 }
       })
       expect(psd.layers[1]).toMatchObject({ bounds: { left: 0, top: 0, right: 6, bottom: 6 } })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('live2d build rebuild', () => {
+  it('starts a rebuild after the version was handed off', async () => {
+    const fixture = await buildFixture({ stage: 'handed_off' })
+    try {
+      const started = await startBuild(fixture)
+      expect(started.buildId.length).toBeGreaterThan(0)
+      expect(countRows(fixture.ctx, 'model_builds')).toBe(1)
+    } finally {
+      await fixture.ctx.close()
+    }
+  })
+})
+
+describe('live2d build completion time', () => {
+  it('records completion time and allows another build after handoff', async () => {
+    const { fixture, build } = await readyBuild()
+    const { ctx } = fixture
+    try {
+      const first = ctx.services.live2dBuilds.markHandoffReady(
+        fixture.versionId,
+        build.id,
+        build.rowVersion,
+        IDS
+      )
+      expect(first.stage).toBe('handoff_ready')
+      expect(
+        (
+          ctx.db.prepare('select completed_at from model_builds where id = ?').get(build.id) as {
+            completed_at: number | null
+          }
+        ).completed_at
+      ).toBe(ctx.clock.now())
+
+      ctx.db
+        .prepare(`update live2d_project_versions set stage = 'handed_off' where id = ?`)
+        .run(fixture.versionId)
+      ctx.clock.advance(10)
+      const started = await startBuild(fixture, 'build-key-after-handoff')
+      await ctx.services.jobs.tick()
+      const second = ctx.services.live2dBuilds.get(started.buildId)
+      const version = ctx.services.live2dBuilds.markHandoffReady(
+        fixture.versionId,
+        second.id,
+        second.rowVersion,
+        IDS
+      )
+      expect(version.stage).toBe('handoff_ready')
+      expect(ctx.services.live2dBuilds.get(second.id).status).toBe('handoff_ready')
+      expect(
+        (
+          ctx.db.prepare('select completed_at from model_builds where id = ?').get(second.id) as {
+            completed_at: number | null
+          }
+        ).completed_at
+      ).toBe(ctx.clock.now())
     } finally {
       await ctx.close()
     }

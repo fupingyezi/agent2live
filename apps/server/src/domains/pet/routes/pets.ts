@@ -22,8 +22,8 @@ export function registerPetRoutes(app: FastifyInstance, deps: PetRouteDeps): voi
     const result = deps.idempotency.run('pet.create', key, hashCanonical(input), () => {
       const pet =
         input.source === 'live2d'
-          ? deps.pets.createFromBuild(
-              { characterId: input.characterId, buildId: input.buildId, name: input.name },
+          ? deps.pets.createFromModel(
+              { characterId: input.characterId, modelId: input.modelId, name: input.name },
               ids
             )
           : deps.pets.createFromImport(

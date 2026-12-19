@@ -39,8 +39,8 @@ async function petFixture(): Promise<Fixture> {
   )
   const build = ctx.services.live2dBuilds.get(imported.buildId)
   ctx.services.live2dBuilds.markHandoffReady(seed.live2dProjectVersionId, build.id, build.rowVersion, IDS)
-  const pet = ctx.services.pets.createFromBuild(
-    { characterId: seed.characterId, buildId: build.id, name: '紫苑' },
+  const pet = ctx.services.pets.createFromModel(
+    { characterId: seed.characterId, modelId: seed.live2dProjectVersionId, name: '紫苑' },
     IDS
   )
   return { ctx, pet }

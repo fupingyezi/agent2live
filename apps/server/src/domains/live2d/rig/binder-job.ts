@@ -33,7 +33,7 @@ export const LIVE2D_MODEL_BUILD_JOB_TYPE = 'live2d.model_build'
 /** 冻结的 binderVersion 表示发起构建的绑定管线；真实 PSD2Live 版本留在运行证据里。 */
 export const PSD2LIVE_BINDER_VERSION = 'psd2live'
 
-const BUILD_ALLOWED_STAGES: ReadonlySet<Live2DStage> = new Set(['psd', 'rig', 'handoff_ready'])
+const BUILD_ALLOWED_STAGES: ReadonlySet<Live2DStage> = new Set(['psd', 'rig', 'handoff_ready', 'handed_off'])
 
 const MAX_PARTIAL_FILES = 100
 

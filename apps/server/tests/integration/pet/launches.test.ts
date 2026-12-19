@@ -34,8 +34,8 @@ async function preparePet(ctx: TestApp): Promise<{
   )
   const build = ctx.services.live2dBuilds.get(imported.buildId)
   ctx.services.live2dBuilds.markHandoffReady(seed.live2dProjectVersionId, build.id, build.rowVersion, IDS)
-  const pet = ctx.services.pets.createFromBuild(
-    { characterId: seed.characterId, buildId: imported.buildId },
+  const pet = ctx.services.pets.createFromModel(
+    { characterId: seed.characterId, modelId: seed.live2dProjectVersionId },
     IDS
   )
   return { seed, petId: pet.id }
@@ -139,7 +139,7 @@ describe('pet launch API', () => {
         idleReady: true
       })
       expect(committed.statusCode).toBe(200)
-      expect(committed.headers.etag).toBe('"3"')
+      expect(committed.headers.etag).toBe('"2"')
       expect(committed.json()).toMatchObject({ id: petId, enabled: true })
 
       const activeRuntime = await request(ctx, 'GET', '/api/v1/pets/active/runtime')

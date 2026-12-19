@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { newId } from '@agent2live/contracts'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '../../../src/platform/db/client'
@@ -49,7 +49,8 @@ const EXPECTED_MIGRATIONS = [
   '0033_external_tasks',
   '0034_remove_agent_approval_proofs',
   '0035_agent_tool_diagnostics',
-  '0036_provider_invocation_cache'
+  '0036_provider_invocation_cache',
+  '0037_pet_model_update'
 ] as const
 
 let db: Database.Database | null = null
@@ -201,19 +202,9 @@ describe('Phase 1 migrations', () => {
          values ('layer-helper', '1.0.0', ?, '{}', 'active', 1)`
       )
       .run('a'.repeat(64))
-    expect(migrate(database, migrations).applied).toEqual([
-      '0026_extension_columns',
-      '0027_pet_core',
-      '0028_model_artifact_sources',
-      '0029_pet_model_imports',
-      '0030_pet_launch_cas',
-      '0031_pet_launch_result',
-      '0032_pet_memory',
-      '0033_external_tasks',
-      '0034_remove_agent_approval_proofs',
-      '0035_agent_tool_diagnostics',
-      '0036_provider_invocation_cache'
-    ])
+    expect(migrate(database, migrations).applied).toEqual(
+      EXPECTED_MIGRATIONS.slice(EXPECTED_MIGRATIONS.indexOf('0026_extension_columns'))
+    )
     expect(database.prepare("select lifecycle from agent_skills where id = 'layer-helper'").get()).toEqual({
       lifecycle: 'active'
     })
@@ -1258,5 +1249,150 @@ describe('Live2D PSD asset migration', () => {
       /CHECK/i
     )
     expect(database.prepare('select count(*) as total from live2d_psd_assets').get()).toEqual({ total: 1 })
+  })
+})
+
+function legacyMigrationsDir(): { dir: string; oldMigrations: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'agent2live-migration-0037-'))
+  const oldMigrations = join(dir, 'migrations')
+  mkdirSync(oldMigrations)
+  for (const name of readdirSync(migrations).filter(
+    (entry) => /^\d{4}_.+\.sql$/.test(entry) && entry <= '0036_provider_invocation_cache.sql'
+  )) {
+    copyFileSync(join(migrations, name), join(oldMigrations, name))
+  }
+  return { dir, oldMigrations }
+}
+
+function hex64(char: string): string {
+  return char.repeat(64)
+}
+
+function seedLegacyModelRows(database: Database.Database): void {
+  database.exec(`
+    insert into characters (id, title, summary, active_brief_version_id, created_at, updated_at, row_version)
+      values ('chr_old', '紫苑', null, null, 1, 1, 1);
+    insert into character_brief_versions
+      (id, character_id, schema_version, content_json, content_hash, source_kind, created_at)
+      values ('cbv_old', 'chr_old', 'character-brief/1', '{}', '${hex64('1')}', 'user', 1);
+    insert into model_bundles (id, sha256, byte_size, storage_key, entry, created_at)
+      values ('bnd_old', '${hex64('2')}', 1, 'sha256/old', 'model.json', 1),
+             ('bnd_imp_old', '${hex64('3')}', 1, 'sha256/imp', 'model.json', 1);
+    insert into assets (id, sha256, media_type, byte_size, storage_key, metadata_json, created_at)
+      values ('ast_old', '${hex64('a')}', 'image/png', 0, 'sha256/ast_old', '{}', 1);
+    insert into art_projects (id, character_id, title, stage, created_at, updated_at, row_version)
+      values ('artp_old', 'chr_old', '主立绘', 'art_version_active', 1, 1, 1);
+    insert into prompt_drafts
+      (id, art_project_id, revision, status, state_json, content_hash, created_at, updated_at, row_version)
+      values ('pd_old', 'artp_old', 1, 'committed', '{}', '${hex64('b')}', 1, 1, 1);
+    insert into prompt_input_submissions
+      (id, art_project_id, draft_id, revision, requirements_json, created_at, row_version)
+      values ('pin_old', 'artp_old', 'pd_old', 1, '{}', 1, 1);
+    insert into prompt_versions
+      (id, art_project_id, input_submission_id, content_json, content_hash, version_number, created_at)
+      values ('pv_old', 'artp_old', 'pin_old', '{}', '${hex64('c')}', 1, 1);
+    insert into art_versions
+      (id, art_project_id, prompt_version_id, artwork_asset_id, source_kind,
+       source_json, validation_json, canvas_transform_json, content_hash, version_number, created_at)
+      values ('av_old', 'artp_old', 'pv_old', 'ast_old', 'manual_upload', '{}', '{}', '{}',
+              '${hex64('d')}', 1, 1);
+    insert into live2d_projects
+      (id, art_project_id, title, active_version_id, created_at, updated_at, row_version)
+      values ('l2d_old', 'artp_old', 'Live2D 制作', null, 1, 1, 1);
+    insert into live2d_project_versions
+      (id, live2d_project_id, parent_version_id, source_art_version_id, version_number,
+       stage, created_at, updated_at, row_version)
+      values ('l2dpv_old', 'l2d_old', null, 'av_old', 1, 'rig', 1, 1, 1);
+    insert into jobs (id, type, status, payload_json, payload_hash, created_at, updated_at)
+      values ('job_old', 'live2d.model_build', 'succeeded', '{}', '${hex64('e')}', 1, 1);
+    insert into model_builds
+      (id, live2d_project_version_id, source_kind, binding_ready_psd_asset_id,
+       preparation_document_hash, layer_state_json, rig_state_json, canvas_transform_json,
+       input_manifest_json, input_hash, model_manifest_hash, binder_version, status,
+       stage_validation_json, job_id, row_version, created_at, finished_at)
+      values ('bld_old', 'l2dpv_old', 'external_import', null, '${hex64('4')}', '{}', '{}', '{}',
+              '{}', '${hex64('5')}', '${hex64('6')}', 'test', 'handoff_ready', '{}', 'job_old', 1, 50, 111);
+    insert into model_artifacts
+      (id, source_kind, source_id, model_build_id, bundle_id, entry, content_digest,
+       moc_version, cubism_core_version, runtime_version, capabilities_json, handed_off_at, handoff_target)
+      values ('mdl_old', 'model_build', 'bld_old', 'bld_old', 'bnd_old', 'model.json',
+              '${hex64('7')}', 4, '4.2', '1.0', '{}', null, null),
+             ('mdl_imp_old', 'pet_model_import', 'pmi_old', null, 'bnd_imp_old', 'model.json',
+              '${hex64('8')}', 4, '4.2', '1.0', '{}', null, null);
+    insert into pet_model_imports (id, artifact_id, status, created_at)
+      values ('pmi_old', 'mdl_imp_old', 'validated', 1);
+  `)
+}
+
+function seedLegacyPetRows(database: Database.Database): void {
+  database.exec(`
+    insert into pets
+      (id, name, character_id, active_model_id, avatar_asset_id, window_config_json,
+       enabled, last_started_at, deleted_at, created_at, updated_at, row_version)
+      values ('pet_l2d', '紫苑', 'chr_old', null, null,
+              '{"x":0,"y":0,"displayId":-1,"scale":1,"clickThrough":false}', 0, null, null, 1, 1, 1),
+             ('pet_imp', '白芷', 'chr_old', null, null,
+              '{"x":0,"y":0,"displayId":-1,"scale":1,"clickThrough":false}', 0, null, null, 1, 1, 1);
+    insert into persona_versions
+      (id, pet_id, model_artifact_id, character_brief_version_id, overrides_json, persona_json, prompt_hash, created_at)
+      values ('per_l2d', 'pet_l2d', 'mdl_old', 'cbv_old', '{}', '{}', '${hex64('1')}', 1),
+             ('per_imp', 'pet_imp', 'mdl_imp_old', 'cbv_old', '{}', '{}', '${hex64('1')}', 1);
+    insert into memory_spaces (id, pet_id, model_artifact_id, namespace, created_at, row_version)
+      values ('msp_l2d', 'pet_l2d', 'mdl_old', 'character', 1, 1),
+             ('msp_imp', 'pet_imp', 'mdl_imp_old', 'character', 1, 1);
+    insert into runtime_bindings
+      (id, pet_id, model_artifact_id, persona_version_id, motion_map_json,
+       provider_connection_id, memory_space_id, chat_mode, updated_at, row_version)
+      values ('rtb_l2d', 'pet_l2d', 'mdl_old', 'per_l2d', '{}', null, 'msp_l2d', 'direct', 1, 1),
+             ('rtb_imp', 'pet_imp', 'mdl_imp_old', 'per_imp', '{}', null, 'msp_imp', 'direct', 1, 1);
+    update pets set active_model_id = 'mdl_old' where id = 'pet_l2d';
+    update pets set active_model_id = 'mdl_imp_old' where id = 'pet_imp';
+    insert into pet_launches
+      (id, pet_id, binding_id, artifact_hash, status, expires_at, error_code,
+       created_at, committed_at, updated_at, row_version)
+      values ('plt_old', 'pet_l2d', 'rtb_l2d', '${hex64('9')}', 'committed', 10, null, 1, 1, 1, 1);
+  `)
+}
+
+function assertMigratedPetModels(database: Database.Database): void {
+  expect(database.prepare('select id, model_type, model_id from pets order by id').all()).toEqual([
+    { id: 'pet_imp', model_type: 'import', model_id: 'pmi_old' },
+    { id: 'pet_l2d', model_type: 'live2d', model_id: 'l2dpv_old' }
+  ])
+  for (const table of ['persona_versions', 'memory_spaces', 'runtime_bindings']) {
+    const rows = database.prepare(`select model_type, model_id from ${table} order by id`).all()
+    expect(rows).toEqual([
+      { model_type: 'import', model_id: 'pmi_old' },
+      { model_type: 'live2d', model_id: 'l2dpv_old' }
+    ])
+  }
+  expect(
+    database.prepare('select id, kind, from_artifact_id, to_artifact_id from pet_launches').get()
+  ).toEqual({ id: 'plt_old', kind: 'activate', from_artifact_id: null, to_artifact_id: 'mdl_old' })
+  expect(database.prepare("select completed_at from model_builds where id = 'bld_old'").get()).toEqual({
+    completed_at: 111
+  })
+}
+
+describe('Pet model binding migration', () => {
+  it('backfills model identity on pets and bindings from existing artifacts', () => {
+    const { dir, oldMigrations } = legacyMigrationsDir()
+    const database = openDatabase(join(dir, 'old.sqlite'))
+    try {
+      migrate(database, oldMigrations)
+      database.pragma('foreign_keys = OFF')
+      try {
+        seedLegacyModelRows(database)
+        seedLegacyPetRows(database)
+      } finally {
+        database.pragma('foreign_keys = ON')
+      }
+      expect(database.pragma('foreign_key_check')).toEqual([])
+      expect(migrate(database, migrations).applied).toEqual(['0037_pet_model_update'])
+      assertMigratedPetModels(database)
+    } finally {
+      database.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

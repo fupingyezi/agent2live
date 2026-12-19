@@ -363,6 +363,8 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
     agent: '智能体运行',
     system: '系统'
   },
+  applied: { applied: '直接应用更新' },
+  launch: { launch: '通过更新 launch 加载新模型' },
   replace: {
     replace: '替换指定块的文本'
   },

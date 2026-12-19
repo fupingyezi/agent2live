@@ -48,15 +48,20 @@ export interface PetWindowBinding {
 }
 
 export function usePetWindowBinding(
-  loader: Pick<PetRuntimeLoader, 'launchId' | 'runtime' | 'error' | 'retry'>
+  loader: Pick<
+    PetRuntimeLoader,
+    'launchId' | 'runtime' | 'error' | 'retry' | 'markModelReady' | 'restoreAfterLoadFailure'
+  >
 ): PetWindowBinding {
   const [error, setError] = useState<unknown | null>(loader.error)
   const hasPreviousFrameRef = useRef(false)
   const lastLoaderErrorRef = useRef<unknown | null>(null)
   const runtimeRef = useRef(loader.runtime)
   const launchIdRef = useRef(loader.launchId)
+  const loaderRef = useRef(loader)
   runtimeRef.current = loader.runtime
   launchIdRef.current = loader.launchId
+  loaderRef.current = loader
 
   const failed = useCallback((reason: unknown) => {
     describeError(reason)
@@ -68,6 +73,7 @@ export function usePetWindowBinding(
     if (currentLaunchId !== null) {
       void failPetLaunch(currentLaunchId, safeErrorCode(reason)).catch(describeError)
     }
+    loaderRef.current.restoreAfterLoadFailure()
   }, [])
 
   const metrics = useCallback(async (next: Live2DMetrics): Promise<PetWindowFlip> => {
@@ -90,6 +96,7 @@ export function usePetWindowBinding(
       await commitPetLaunch(currentLaunchId, runtime.artifactHash, idleReady)
     }
     hasPreviousFrameRef.current = true
+    loaderRef.current.markModelReady()
     setError(null)
   }, [])
 

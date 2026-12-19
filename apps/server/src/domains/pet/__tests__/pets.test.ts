@@ -56,9 +56,9 @@ describe('PetService creation', () => {
   it('creates one persona, binding, and memory space per pet artifact', async () => {
     const fixture = await handoffFixture()
     try {
-      const { ctx, seed, buildId } = fixture
-      const pet = ctx.services.pets.createFromBuild(
-        { characterId: seed.characterId, buildId, name: '紫苑' },
+      const { ctx, seed } = fixture
+      const pet = ctx.services.pets.createFromModel(
+        { characterId: seed.characterId, modelId: seed.live2dProjectVersionId, name: '紫苑' },
         IDS
       )
 
@@ -67,6 +67,11 @@ describe('PetService creation', () => {
       expect(countRows(ctx, 'persona_versions', 'where pet_id = ?', pet.id)).toBe(1)
       expect(countRows(ctx, 'runtime_bindings', 'where pet_id = ?', pet.id)).toBe(1)
       expect(countRows(ctx, 'memory_spaces', 'where pet_id = ?', pet.id)).toBe(1)
+      const petRow = ctx.db.prepare('select model_type, model_id from pets where id = ?').get(pet.id) as {
+        model_type: string
+        model_id: string
+      }
+      expect(petRow).toEqual({ model_type: 'live2d', model_id: seed.live2dProjectVersionId })
 
       const artifact = ctx.db
         .prepare('select handed_off_at, handoff_target from model_artifacts where id = ?')
@@ -81,17 +86,19 @@ describe('PetService creation', () => {
     }
   })
 
-  it('lists only handoff-ready builds as eligible models', async () => {
+  it('lists each model line once as an eligible model', async () => {
     const fixture = await handoffFixture()
     try {
       const eligible = fixture.ctx.services.pets.listEligibleModels().items
       expect(eligible).toEqual([
         expect.objectContaining({
-          buildId: fixture.buildId,
-          artifactId: fixture.artifactId,
+          modelId: fixture.seed.live2dProjectVersionId,
           characterId: fixture.seed.characterId,
           characterName: 'Live2D 测试角色',
+          title: 'Live2D 制作',
+          artVersionNumber: 2,
           sourceKind: 'external_import',
+          releasedAt: fixture.ctx.clock.now(),
           available: true
         })
       ])
@@ -102,11 +109,48 @@ describe('PetService creation', () => {
   })
 })
 
-describe('PetService validation', () => {
-  it('rejects a build paired with a character that does not own it', async () => {
+describe('PetService model line selection', () => {
+  it('binds a new pet to the latest completed build of the model line', async () => {
     const fixture = await handoffFixture()
     try {
-      const { ctx, buildId } = fixture
+      const { ctx, seed } = fixture
+      fixture.ctx.clock.advance(50)
+      const second = await ctx.services.live2dModelImports.importZip(
+        seed.live2dProjectVersionId,
+        modelPackageBytes(),
+        'pet-service-model-import-2',
+        IDS
+      )
+      const secondBuild = ctx.services.live2dBuilds.get(second.buildId)
+      ctx.services.live2dBuilds.markHandoffReady(
+        seed.live2dProjectVersionId,
+        secondBuild.id,
+        secondBuild.rowVersion,
+        IDS
+      )
+      const eligible = ctx.services.pets.listEligibleModels().items
+      expect(eligible).toHaveLength(1)
+      expect(eligible[0]).toMatchObject({
+        modelId: seed.live2dProjectVersionId,
+        releasedAt: ctx.clock.now()
+      })
+
+      const pet = ctx.services.pets.createFromModel(
+        { characterId: seed.characterId, modelId: seed.live2dProjectVersionId },
+        IDS
+      )
+      expect(pet.activeModelId).toBe(second.artifactId)
+    } finally {
+      await fixture.ctx.close()
+    }
+  })
+})
+
+describe('PetService validation', () => {
+  it('rejects a model paired with a character that does not own it', async () => {
+    const fixture = await handoffFixture()
+    try {
+      const { ctx, seed } = fixture
       const other = ctx.services.characters.create({ title: '其他角色' }, IDS)
       ctx.services.briefs.create(
         other.id,
@@ -120,9 +164,12 @@ describe('PetService validation', () => {
         IDS
       )
 
-      expect(() => ctx.services.pets.createFromBuild({ characterId: other.id, buildId }, IDS)).toThrow(
-        'REQUEST_INVALID'
-      )
+      expect(() =>
+        ctx.services.pets.createFromModel(
+          { characterId: other.id, modelId: seed.live2dProjectVersionId },
+          IDS
+        )
+      ).toThrow('REQUEST_INVALID')
       expect(countRows(ctx, 'pets', 'where character_id = ?', other.id)).toBe(0)
     } finally {
       await fixture.ctx.close()
@@ -133,7 +180,7 @@ describe('PetService validation', () => {
     const fixture = await handoffFixture()
     const trigger = 'trg_test_bump_pet_version'
     try {
-      const { ctx, seed, buildId } = fixture
+      const { ctx, seed } = fixture
       ctx.db.exec(
         `create trigger ${trigger}
          before insert on runtime_bindings
@@ -145,7 +192,10 @@ describe('PetService validation', () => {
       )
 
       expect(() =>
-        ctx.services.pets.createFromBuild({ characterId: seed.characterId, buildId }, IDS)
+        ctx.services.pets.createFromModel(
+          { characterId: seed.characterId, modelId: seed.live2dProjectVersionId },
+          IDS
+        )
       ).toThrow('ROW_VERSION_CONFLICT')
       expect(countRows(ctx, 'pets', 'where character_id = ?', seed.characterId)).toBe(0)
       const version = ctx.db

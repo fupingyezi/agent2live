@@ -30,7 +30,7 @@ const ModelOption: React.FC<{ model: PetEligibleModelDto }> = ({ model }) => {
         <span>
           <strong>{model.characterName}</strong>
           <small>
-            {model.sourceKind === 'external_import' ? '外部模型' : 'Live2D 模型'} · 交付于
+            {model.title} · 立绘 第 {model.artVersionNumber} 版 · 更新于
             {formatDateTime(model.releasedAt)}
           </small>
         </span>
@@ -50,12 +50,12 @@ const Live2DModelPicker: React.FC<CreatePetSourcePickerProps> = ({ form }) => {
         <RadioGroup
           ariaLabel="Live2D 模型列表"
           options={query.data.map((model) => ({
-            value: model.buildId,
+            value: model.modelId,
             label: <ModelOption model={model} />,
             disabled: !model.available
           }))}
-          value={form.selectedBuildId}
-          onValueChange={form.setSelectedBuildId}
+          value={form.selectedModelId}
+          onValueChange={form.setSelectedModelId}
           className={styles.models!}
         />
       ) : null}

@@ -11,7 +11,25 @@ import { createTestDatabase } from '../../helpers/app'
 
 const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
 
-function seedCharacter(db: Database.Database, id = 'chr_01J00000000000000000000000'): void {
+const CHARACTER_ID = 'chr_01J00000000000000000000000'
+
+interface PetSeedOptions {
+  enabled: number
+  characterId?: string
+  modelType?: 'live2d' | 'import' | null
+  modelId?: string | null
+  activeModelId?: string | null
+}
+
+interface ModelFixture {
+  buildVersionA: string
+  artifactA: string
+  artifactB: string
+  artifactImport: string
+  importId: string
+}
+
+function seedCharacter(db: Database.Database, id = CHARACTER_ID): void {
   db.prepare(
     `insert or ignore into characters
      (id, title, summary, active_brief_version_id, created_at, updated_at, row_version)
@@ -19,82 +37,137 @@ function seedCharacter(db: Database.Database, id = 'chr_01J000000000000000000000
   ).run(id)
 }
 
-function insertPet(
-  db: Database.Database,
-  id: string,
-  options: { enabled: number; characterId?: string }
-): void {
-  const characterId = options.characterId ?? 'chr_01J00000000000000000000000'
+function insertPet(db: Database.Database, id: string, options: PetSeedOptions): void {
+  const characterId = options.characterId ?? CHARACTER_ID
   seedCharacter(db, characterId)
   db.prepare(
     `insert into pets
-     (id, name, character_id, active_model_id, avatar_asset_id, window_config_json,
-      enabled, last_started_at, deleted_at, created_at, updated_at, row_version)
-     values (?, ?, ?, null, null, ?, ?, null, null, 1, 1, 1)`
+     (id, name, character_id, model_type, model_id, active_model_id, avatar_asset_id,
+      window_config_json, enabled, last_started_at, deleted_at, created_at, updated_at, row_version)
+     values (?, ?, ?, ?, ?, ?, null, ?, ?, null, null, 1, 1, 1)`
   ).run(
     id,
     id === 'pet-a' ? '紫苑' : '白芷',
     characterId,
+    options.modelType ?? null,
+    options.modelId ?? null,
+    options.activeModelId ?? null,
     JSON.stringify({ x: 20, y: 30, displayId: 1, scale: 1, clickThrough: false }),
     options.enabled
   )
 }
 
-function insertArtifact(db: Database.Database, id: string): void {
+function insertBuild(db: Database.Database, id: string, versionId: string): void {
+  db.prepare(
+    `insert into model_builds
+     (id, live2d_project_version_id, source_kind, binding_ready_psd_asset_id,
+      preparation_document_hash, layer_state_json, rig_state_json, canvas_transform_json,
+      input_manifest_json, input_hash, model_manifest_hash, binder_version, status,
+      stage_validation_json, job_id, row_version, created_at, finished_at)
+     values (?, ?, 'external_import', null, ?, '{}', '{}', '{}', '{}', ?, ?, 'test', 'handoff_ready',
+             '{}', ?, 1, 1, 1)`
+  ).run(id, versionId, '1'.repeat(64), '2'.repeat(64), '3'.repeat(64), `job_${id}`)
+}
+
+function insertArtifact(
+  db: Database.Database,
+  id: string,
+  source: { kind: 'model_build' | 'pet_model_import'; id: string }
+): void {
   db.prepare(
     `insert into model_artifacts
      (id, source_kind, source_id, model_build_id, bundle_id, entry, content_digest,
       moc_version, cubism_core_version, runtime_version, capabilities_json,
       handed_off_at, handoff_target)
-     values (?, 'model_build', ?, ?, ?, 'model.json', ?, 4, '4.2', '1.0', '{}', null, null)`
-  ).run(id, `bld_${id}`, `bld_${id}`, `bnd_${id}`, '0'.repeat(64))
+     values (?, ?, ?, ?, ?, 'model.json', ?, 4, '4.2', '1.0', '{}', null, null)`
+  ).run(
+    id,
+    source.kind,
+    source.id,
+    source.kind === 'model_build' ? source.id : null,
+    `bnd_${id}`,
+    '0'.repeat(64)
+  )
 }
 
-function insertPersona(db: Database.Database, id: string, petId: string, artifactId: string): void {
+function seedModelFixtures(db: Database.Database): ModelFixture {
+  db.pragma('foreign_keys = OFF')
+  try {
+    insertBuild(db, 'bld_a', 'l2dpv_a')
+    insertBuild(db, 'bld_b', 'l2dpv_b')
+    insertArtifact(db, 'mdl_a', { kind: 'model_build', id: 'bld_a' })
+    insertArtifact(db, 'mdl_b', { kind: 'model_build', id: 'bld_b' })
+    insertArtifact(db, 'mdl_imp', { kind: 'pet_model_import', id: 'pmi_imp' })
+    db.prepare(
+      `insert into pet_model_imports (id, artifact_id, status, created_at)
+       values ('pmi_imp', 'mdl_imp', 'validated', 1)`
+    ).run()
+  } finally {
+    db.pragma('foreign_keys = ON')
+  }
+  return {
+    buildVersionA: 'l2dpv_a',
+    artifactA: 'mdl_a',
+    artifactB: 'mdl_b',
+    artifactImport: 'mdl_imp',
+    importId: 'pmi_imp'
+  }
+}
+
+function insertPersona(
+  db: Database.Database,
+  id: string,
+  petId: string,
+  modelType: 'live2d' | 'import',
+  modelId: string,
+  artifactId: string
+): void {
   db.prepare(
     `insert into persona_versions
-     (id, pet_id, model_artifact_id, character_brief_version_id, overrides_json,
-      persona_json, prompt_hash, created_at)
-     values (?, ?, ?, 'cbv_test', '{}', '{}', ?, 1)`
-  ).run(id, petId, artifactId, '1'.repeat(64))
+     (id, pet_id, model_artifact_id, model_type, model_id, character_brief_version_id,
+      overrides_json, persona_json, prompt_hash, created_at)
+     values (?, ?, ?, ?, ?, 'cbv_test', '{}', '{}', ?, 1)`
+  ).run(id, petId, artifactId, modelType, modelId, '1'.repeat(64))
 }
 
-function insertMemorySpace(db: Database.Database, id: string, petId: string, artifactId: string): void {
+function insertMemorySpace(
+  db: Database.Database,
+  id: string,
+  petId: string,
+  modelType: 'live2d' | 'import',
+  modelId: string,
+  artifactId: string,
+  namespace = 'character'
+): void {
   db.prepare(
     `insert into memory_spaces
-     (id, pet_id, model_artifact_id, namespace, created_at, row_version)
-     values (?, ?, ?, 'character', 1, 1)`
-  ).run(id, petId, artifactId)
+     (id, pet_id, model_artifact_id, model_type, model_id, namespace, created_at, row_version)
+     values (?, ?, ?, ?, ?, ?, 1, 1)`
+  ).run(id, petId, artifactId, modelType, modelId, namespace)
 }
 
 function insertBinding(
   db: Database.Database,
   id: string,
   petId: string,
+  modelType: 'live2d' | 'import',
+  modelId: string,
   artifactId: string,
   personaId: string,
   memorySpaceId: string
 ): void {
   db.prepare(
     `insert into runtime_bindings
-     (id, pet_id, model_artifact_id, persona_version_id, motion_map_json,
+     (id, pet_id, model_artifact_id, model_type, model_id, persona_version_id, motion_map_json,
       provider_connection_id, memory_space_id, chat_mode, updated_at, row_version)
-     values (?, ?, ?, ?, '{}', null, ?, 'direct', 1, 1)`
-  ).run(id, petId, artifactId, personaId, memorySpaceId)
+     values (?, ?, ?, ?, ?, ?, '{}', null, ?, 'direct', 1, 1)`
+  ).run(id, petId, artifactId, modelType, modelId, personaId, memorySpaceId)
 }
 
-function seedStandalonePetParents(db: Database.Database): void {
+function withForeignKeysOff(db: Database.Database, run: () => void): void {
   db.pragma('foreign_keys = OFF')
   try {
-    insertArtifact(db, 'mdl_a')
-    insertArtifact(db, 'mdl_b')
-    insertArtifact(db, 'mdl_unbound')
-    insertPersona(db, 'per_a', 'pet-a', 'mdl_a')
-    insertPersona(db, 'per_b', 'pet-b', 'mdl_b')
-    insertMemorySpace(db, 'msp_a', 'pet-a', 'mdl_a')
-    insertMemorySpace(db, 'msp_b', 'pet-b', 'mdl_b')
-    insertBinding(db, 'rtb_a', 'pet-a', 'mdl_a', 'per_a', 'msp_a')
-    insertBinding(db, 'rtb_b', 'pet-b', 'mdl_b', 'per_b', 'msp_b')
+    run()
   } finally {
     db.pragma('foreign_keys = ON')
   }
@@ -111,10 +184,10 @@ describe('pet persistence schema', () => {
         ctx.db
           .prepare(
             `insert into runtime_bindings
-             (id, pet_id, model_artifact_id, persona_version_id, motion_map_json,
-              provider_connection_id, memory_space_id, chat_mode, updated_at, row_version)
-             values ('rtb_bad', 'pet-a', 'mdl_missing', 'per_missing', '{}', null,
-                     'msp_missing', 'direct', 1, 1)`
+             (id, pet_id, model_artifact_id, model_type, model_id, persona_version_id,
+              motion_map_json, provider_connection_id, memory_space_id, chat_mode, updated_at, row_version)
+             values ('rtb_bad', 'pet-a', 'mdl_missing', 'live2d', 'l2dpv_missing', 'per_missing', '{}',
+                     null, 'msp_missing', 'direct', 1, 1)`
           )
           .run()
       ).toThrow()
@@ -126,41 +199,121 @@ describe('pet persistence schema', () => {
     }
   })
 
-  it('requires the active model to belong to a binding owned by the same pet', () => {
+  it('requires the active artifact to belong to the pet model', () => {
     const ctx = createTestDatabase()
     try {
+      const models = seedModelFixtures(ctx.db)
       insertPet(ctx.db, 'pet-a', { enabled: 0 })
       insertPet(ctx.db, 'pet-b', { enabled: 0 })
-      seedStandalonePetParents(ctx.db)
 
       expect(() =>
-        ctx.db.prepare('update pets set active_model_id = ? where id = ?').run('mdl_a', 'pet-a')
+        ctx.db
+          .prepare('update pets set model_type = ?, model_id = ?, active_model_id = ? where id = ?')
+          .run('live2d', models.buildVersionA, models.artifactB, 'pet-a')
+      ).toThrow(/PET_ACTIVE_MODEL_MISMATCH/)
+      expect(() =>
+        ctx.db
+          .prepare('update pets set model_type = ?, model_id = ?, active_model_id = ? where id = ?')
+          .run('live2d', models.buildVersionA, models.artifactImport, 'pet-a')
+      ).toThrow(/PET_ACTIVE_MODEL_MISMATCH/)
+      expect(() =>
+        ctx.db
+          .prepare('update pets set model_type = ?, model_id = ?, active_model_id = ? where id = ?')
+          .run('live2d', 'l2dpv_other', models.artifactA, 'pet-a')
+      ).toThrow(/PET_ACTIVE_MODEL_MISMATCH/)
+      expect(() =>
+        ctx.db
+          .prepare('update pets set model_type = ?, model_id = ?, active_model_id = ? where id = ?')
+          .run('live2d', models.buildVersionA, models.artifactA, 'pet-a')
       ).not.toThrow()
-      ctx.db.pragma('foreign_keys = OFF')
-      try {
-        insertArtifact(ctx.db, 'mdl_c')
-        insertArtifact(ctx.db, 'mdl_d')
-        insertBinding(ctx.db, 'rtb_c', 'pet-a', 'mdl_c', 'per_a', 'msp_a')
-        insertBinding(ctx.db, 'rtb_d', 'pet-a', 'mdl_d', 'per_a', 'msp_a')
-      } finally {
-        ctx.db.pragma('foreign_keys = ON')
-      }
       expect(() =>
-        ctx.db.prepare('update runtime_bindings set model_artifact_id = ? where id = ?').run('mdl_c', 'rtb_a')
-      ).toThrow(/PET_ACTIVE_MODEL_BINDING_MISMATCH/)
+        ctx.db
+          .prepare('update pets set model_type = ?, model_id = ?, active_model_id = ? where id = ?')
+          .run('live2d', models.buildVersionA, models.artifactB, 'pet-a')
+      ).toThrow(/PET_ACTIVE_MODEL_MISMATCH/)
       expect(() =>
-        ctx.db.prepare('update runtime_bindings set model_artifact_id = ? where id = ?').run('mdl_b', 'rtb_d')
+        ctx.db
+          .prepare('update pets set model_type = ?, model_id = ?, active_model_id = ? where id = ?')
+          .run('import', models.importId, models.artifactImport, 'pet-b')
       ).not.toThrow()
-      expect(() => ctx.db.prepare('delete from runtime_bindings where id = ?').run('rtb_c')).not.toThrow()
       expect(() =>
-        ctx.db.prepare('update pets set active_model_id = ? where id = ?').run('mdl_unbound', 'pet-b')
-      ).toThrow(/PET_ACTIVE_MODEL_BINDING_MISMATCH/)
-      expect(() =>
-        ctx.db.prepare('update pets set active_model_id = ? where id = ?').run('mdl_a', 'pet-b')
-      ).toThrow(/PET_ACTIVE_MODEL_BINDING_MISMATCH/)
-      expect(() => ctx.db.prepare('delete from runtime_bindings where id = ?').run('rtb_a')).toThrow(
-        /PET_ACTIVE_MODEL_BINDING_MISMATCH/
-      )
+        ctx.db
+          .prepare('update pets set model_type = ?, model_id = ?, active_model_id = ? where id = ?')
+          .run('import', models.importId, models.artifactA, 'pet-b')
+      ).toThrow(/PET_ACTIVE_MODEL_MISMATCH/)
+    } finally {
+      ctx.db.close()
+    }
+  })
+})
+
+describe('pet model binding schema', () => {
+  it('keeps runtime bindings, memory spaces and personas on the pet model', () => {
+    const ctx = createTestDatabase()
+    try {
+      const models = seedModelFixtures(ctx.db)
+      insertPet(ctx.db, 'pet-a', {
+        enabled: 0,
+        modelType: 'live2d',
+        modelId: models.buildVersionA,
+        activeModelId: models.artifactA
+      })
+      insertPet(ctx.db, 'pet-b', {
+        enabled: 0,
+        modelType: 'live2d',
+        modelId: models.buildVersionA,
+        activeModelId: models.artifactA
+      })
+      withForeignKeysOff(ctx.db, () => {
+        insertPersona(ctx.db, 'per_a', 'pet-a', 'live2d', models.buildVersionA, models.artifactA)
+        insertMemorySpace(ctx.db, 'msp_a', 'pet-a', 'live2d', models.buildVersionA, models.artifactA)
+        expect(() =>
+          insertBinding(
+            ctx.db,
+            'rtb_a',
+            'pet-a',
+            'live2d',
+            models.buildVersionA,
+            models.artifactA,
+            'per_a',
+            'msp_a'
+          )
+        ).not.toThrow()
+        expect(() =>
+          insertBinding(
+            ctx.db,
+            'rtb_mismatch',
+            'pet-b',
+            'import',
+            models.importId,
+            models.artifactImport,
+            'per_a',
+            'msp_a'
+          )
+        ).toThrow(/PET_MODEL_MISMATCH/)
+        expect(() =>
+          insertBinding(
+            ctx.db,
+            'rtb_duplicate',
+            'pet-a',
+            'live2d',
+            models.buildVersionA,
+            models.artifactA,
+            'per_a',
+            'msp_a'
+          )
+        ).toThrow()
+        expect(() =>
+          insertMemorySpace(
+            ctx.db,
+            'msp_duplicate',
+            'pet-a',
+            'live2d',
+            models.buildVersionA,
+            models.artifactA
+          )
+        ).toThrow()
+      })
     } finally {
       ctx.db.close()
     }
@@ -171,8 +324,16 @@ describe('pet persona snapshot', () => {
   it('keeps persona snapshots immutable', () => {
     const ctx = createTestDatabase()
     try {
-      insertPet(ctx.db, 'pet-a', { enabled: 0 })
-      seedStandalonePetParents(ctx.db)
+      const models = seedModelFixtures(ctx.db)
+      insertPet(ctx.db, 'pet-a', {
+        enabled: 0,
+        modelType: 'live2d',
+        modelId: models.buildVersionA,
+        activeModelId: models.artifactA
+      })
+      withForeignKeysOff(ctx.db, () => {
+        insertPersona(ctx.db, 'per_a', 'pet-a', 'live2d', models.buildVersionA, models.artifactA)
+      })
       expect(() =>
         ctx.db
           .prepare("update persona_versions set persona_json = '{\"changed\":true}' where id = 'per_a'")

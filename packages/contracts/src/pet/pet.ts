@@ -31,7 +31,7 @@ export type PetWindowConfig = z.infer<typeof petWindowConfigSchema>
 
 /**
  * 桌宠实体 DTO。
- * activeModelId 指向当前启用的模型构建；avatarAssetId 为 null 时没有头像。
+ * activeModelId 指向当前生效的模型产物；avatarAssetId 为 null 时没有头像。
  * rowVersion 随每次写入递增，更新需携带预期版本，避免并发覆盖窗口位置等配置。
  */
 export const petDtoSchema = z
@@ -52,13 +52,14 @@ export const petDtoSchema = z
 
 export type PetDto = z.infer<typeof petDtoSchema>
 
-/** 可作为桌宠来源的模型构建：available 为 false 时不能用于新建桌宠。 */
+/** 可作为桌宠来源的模型：每个来源立绘线只出现一次，available 为 false 时不能用于新建桌宠。 */
 export const petEligibleModelDtoSchema = z
   .object({
-    buildId: entityIdSchema,
-    artifactId: entityIdSchema,
+    modelId: entityIdSchema,
     characterId: entityIdSchema,
     characterName: petNameSchema,
+    title: z.string().trim().min(1).max(100),
+    artVersionNumber: z.number().int().positive(),
     sourceKind: z.enum(['binder', 'external_import']),
     releasedAt: timestampSchema,
     previewAssetId: entityIdSchema.nullable(),
@@ -87,15 +88,15 @@ export const petModelImportResultSchema = z
 
 export type PetModelImportResult = z.infer<typeof petModelImportResultSchema>
 
-export const createPetFromBuildInputSchema = z
+export const createPetFromModelInputSchema = z
   .object({
     characterId: entityIdSchema,
-    buildId: entityIdSchema,
+    modelId: entityIdSchema,
     name: petNameSchema.optional()
   })
   .strict()
 
-export type CreatePetFromBuildInput = z.infer<typeof createPetFromBuildInputSchema>
+export type CreatePetFromModelInput = z.infer<typeof createPetFromModelInputSchema>
 
 export const createPetFromImportInputSchema = z
   .object({
@@ -107,9 +108,9 @@ export const createPetFromImportInputSchema = z
 
 export type CreatePetFromImportInput = z.infer<typeof createPetFromImportInputSchema>
 
-/** 新建桌宠的来源二选一：live2d 来自本地构建，import 来自外部模型导入。 */
+/** 新建桌宠的来源二选一：live2d 来自来源立绘线，import 来自外部模型导入。 */
 export const createPetInputSchema = z.discriminatedUnion('source', [
-  createPetFromBuildInputSchema.extend({ source: z.literal('live2d') }).strict(),
+  createPetFromModelInputSchema.extend({ source: z.literal('live2d') }).strict(),
   createPetFromImportInputSchema.extend({ source: z.literal('import') }).strict()
 ])
 
@@ -162,7 +163,8 @@ export const petRuntimeDtoSchema = z
     modelError: z
       .object({ code: z.string().min(1).max(80) })
       .strict()
-      .nullable()
+      .nullable(),
+    updateAvailable: z.boolean()
   })
   .strict()
 

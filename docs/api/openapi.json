@@ -25535,7 +25535,7 @@
                         "minLength": 1,
                         "maxLength": 64
                       },
-                      "buildId": {
+                      "modelId": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 64
@@ -25554,7 +25554,7 @@
                     },
                     "required": [
                       "characterId",
-                      "buildId",
+                      "modelId",
                       "source"
                     ],
                     "additionalProperties": false
@@ -26493,6 +26493,140 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PetLaunchStartResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pets/{id}/update": {
+      "post": {
+        "operationId": "pets.updateModel",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "更新桌宠模型",
+        "description": "未启用桌宠直接切换到最新模型产物；运行中的桌宠返回更新 launch，加载成功后再提交切换。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^pet_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PetModelUpdateStartResult response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PetModelUpdateStartResult"
                 }
               }
             }
@@ -37774,13 +37908,9 @@
       "PetEligibleModelDto": {
         "type": "object",
         "properties": {
-          "buildId": {
+          "modelId": {
             "type": "string",
-            "description": "模型构建 ID"
-          },
-          "artifactId": {
-            "type": "string",
-            "description": "模型产物 ID"
+            "description": "模型线 ID"
           },
           "characterId": {
             "type": "string",
@@ -37790,18 +37920,26 @@
             "type": "string",
             "description": "角色名称"
           },
+          "title": {
+            "type": "string",
+            "description": "模型标题"
+          },
+          "artVersionNumber": {
+            "type": "number",
+            "description": "来源立绘版本号"
+          },
           "sourceKind": {
             "type": "string",
             "enum": [
               "binder",
               "external_import"
             ],
-            "description": "模型来源。取值：`binder` 内置绑定器构建；`external_import` 外部模型导入。"
+            "description": "最新构建来源。取值：`binder` 内置绑定器构建；`external_import` 外部模型导入。"
           },
           "releasedAt": {
             "type": "string",
             "format": "date-time",
-            "description": "模型就绪时间"
+            "description": "最近完成时间"
           },
           "previewAssetId": {
             "type": "string",
@@ -37814,10 +37952,11 @@
           }
         },
         "required": [
-          "buildId",
-          "artifactId",
+          "modelId",
           "characterId",
           "characterName",
+          "title",
+          "artVersionNumber",
           "sourceKind",
           "releasedAt",
           "previewAssetId",
@@ -37825,12 +37964,13 @@
         ],
         "additionalProperties": false,
         "title": "可创建桌宠的模型",
-        "description": "已通过模型验收、可用于创建桌宠的构建",
+        "description": "已有完成构建、可用于创建桌宠的模型线",
         "example": {
-          "buildId": "bld_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0",
-          "artifactId": "mdl_01M9Q76H8B2D4E6F8G0H2J4K6M",
+          "modelId": "l2dpv_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0",
           "characterId": "chr_01M9Q76H8C3E5F7G9H1J3K5M7N",
           "characterName": "紫苑",
+          "title": "Live2D 制作",
+          "artVersionNumber": 2,
           "sourceKind": "external_import",
           "releasedAt": "2026-12-13T15:20:00+08:00",
           "previewAssetId": "ast_01M9Q76H8D4F6G8H0J2K4M6N8P",
@@ -37977,6 +38117,62 @@
         "title": "桌宠启用准备结果",
         "description": "打开运行窗口前取得的短时启用请求",
         "example": {
+          "launchId": "plt_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0",
+          "expiresAt": "2026-12-13T15:30:30+08:00"
+        }
+      },
+      "PetModelUpdateStartResult": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "applied"
+                ],
+                "description": "取值：`applied` 直接应用更新。"
+              },
+              "pet": {
+                "$ref": "#/components/schemas/PetDto"
+              }
+            },
+            "required": [
+              "kind",
+              "pet"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "launch"
+                ],
+                "description": "取值：`launch` 通过更新 launch 加载新模型。"
+              },
+              "launchId": {
+                "type": "string"
+              },
+              "expiresAt": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "kind",
+              "launchId",
+              "expiresAt"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "title": "桌宠模型更新结果",
+        "description": "未启用桌宠直接应用更新；运行中的桌宠返回更新 launch",
+        "example": {
+          "kind": "launch",
           "launchId": "plt_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0",
           "expiresAt": "2026-12-13T15:30:30+08:00"
         }
@@ -38519,6 +38715,10 @@
             ],
             "additionalProperties": false,
             "description": "当前模型错误"
+          },
+          "updateAvailable": {
+            "type": "boolean",
+            "description": "模型线是否有可更新的已完成构建"
           }
         },
         "required": [
@@ -38532,7 +38732,8 @@
           "modelUrl",
           "window",
           "motionMap",
-          "modelError"
+          "modelError",
+          "updateAvailable"
         ],
         "additionalProperties": false,
         "title": "桌宠运行信息",
@@ -38554,7 +38755,8 @@
             "clickThrough": false
           },
           "motionMap": {},
-          "modelError": null
+          "modelError": null,
+          "updateAvailable": false
         }
       },
       "PromptRequirement": {

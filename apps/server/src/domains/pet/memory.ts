@@ -97,7 +97,7 @@ export class PetMemoryService {
       .prepare(
         `select b.memory_space_id as space_id
          from runtime_bindings b
-         join pets p on p.id = b.pet_id and p.active_model_id = b.model_artifact_id
+         join pets p on p.id = b.pet_id and p.model_type = b.model_type and p.model_id = b.model_id
          where b.pet_id = ?
          order by b.updated_at desc, b.id desc
          limit 1`

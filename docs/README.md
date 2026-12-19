@@ -44,6 +44,7 @@
 - [ADR 0012：Agent Provider 步骤内重试](./decisions/0012-agent-provider-in-step-retry.md)
 - [ADR 0013：Live2D 绑定文档与 PSD2Live 绑定能力的真相源](./decisions/0013-live2d-rig-binding-source.md)
 - [ADR 0014：Agent 编排采用运行时 Pipeline](./decisions/0014-agent-pipeline-orchestration.md)
+- [ADR 0015：Live2D 模型按来源立绘线绑定并在桌宠端显式更新](./decisions/0015-live2d-model-update.md)
 
 ### 版本、契约与 API
 

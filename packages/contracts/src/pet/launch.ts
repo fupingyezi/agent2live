@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { petDtoSchema } from './pet'
 
 const idSchema = z.string().min(1).max(64)
 
@@ -60,3 +61,22 @@ export const failPetLaunchInputSchema = z
   .strict()
 
 export type FailPetLaunchInput = z.infer<typeof failPetLaunchInputSchema>
+
+/** 模型更新在未启用桌宠上直接生效，在运行中的桌宠上通过 launch 先加载再提交。 */
+export const petModelUpdateStartResultSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('applied'),
+      pet: petDtoSchema
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('launch'),
+      launchId: idSchema,
+      expiresAt: timestampSchema
+    })
+    .strict()
+])
+
+export type PetModelUpdateStartResult = z.infer<typeof petModelUpdateStartResultSchema>

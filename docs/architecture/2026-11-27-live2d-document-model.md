@@ -183,10 +183,15 @@ undo/redo；操作反向引用 `edit_run_id`，运行记录不反向指向操作
 | `row_version`                | INTEGER      | 是   | ≥1                         | 乐观并发                                                                 |
 | `created_at`                 | INTEGER      | 是   |                            |                                                                          |
 | `finished_at`                | INTEGER NULL | 否   |                            |                                                                          |
+| `completed_at`               | INTEGER NULL | 否   |                            | 标记 `handoff_ready` 的时间；同线最新已交付产物按此排序                  |
 
 `ModelBuild` 一旦创建，冻结字段不可修改。它是旧模型可复现的唯一依据，不依赖当前可编辑文档。
 绑定构建与预览以冻结的 `layer_state_json` 中的图层顺序、属性和原生像素资产重新合成 PSD 后交给
 PSD2Live；旧图层文档缺少原生像素时回退 `binding_ready_psd_asset_id` 对应的导入 PSD。
+
+同一 `Live2DProjectVersion`（来源立绘线）下的多个 `ModelBuild` 属于同一个 Live2D 模型产品，
+不构成模型版本；`handoff_ready` 只表示该构建成为当前产品的可交付产物，新完成的构建会让已绑定
+桌宠出现更新提示，由用户在桌宠端显式更新。
 
 ## 7. 删除的版本对象
 

@@ -264,6 +264,12 @@ Live2D model
 
 ## 8. Studio 管理面
 
+### 7.6 模型更新
+
+- 同一模型线出现新的 `handoff_ready` 构建后，`PetRuntimeDto.updateAvailable` 为 true；运行中的桌宠不自动切换，Studio 桌宠详情页右上角显示「更新」按钮。
+- 未启用桌宠更新时直接切换 `active_model_id`；已启用桌宠调用 `POST /api/v1/pets/:id/update`，服务端在 `pet_launches` 创建 `kind='update'` 的短 TTL launch，Studio 通过 `openPet({ launchId })` 交给运行中的窗口加载。
+- 更新 commit 后只切换生效产物与绑定映射，保留桌宠身份、人格、记忆空间、窗口配置和会话；加载失败调用 fail 并保留旧产物。
+
 ### 8.1 路由与页面
 
 | 路由               | 页面     | 组合方式                                                   |
@@ -304,15 +310,16 @@ Pet 侧圆形入口按钮由 `ui-kit` 的 `Button` + `Icon`/`Tooltip` 组合；�
 - 缩放只改变模型比例；保存后服务端广播，Pet 重新测量并保持脚底锚点。
 - 人格显示当前 `PersonaVersion` 摘要；修改人格创建新版本。
 - 鼠标穿透、头顶任务条、完成提醒、Provider 独立保存，开启时立即同步 Pet。
+- 存在模型更新时，顶栏右上角显示「更新」按钮；运行中的桌宠通过更新 launch 加载新产物后再切换。
 - “诊断”使用折叠区，只显示运行时版本、模型加载阶段和健康码，不显示 token、hash、路径。
 
 ### 8.4 创建与导入
 
 来源一：从 Live2D 模型创建。
 
-- 只列 `model_builds.status = handoff_ready` 且 artifact 完整、当前版本通过验收的构建。
+- 只列已有 `handoff_ready` 构建的模型线（`Live2DProjectVersion`），每条线只出现一次，取最新完成构建的产物；不同来源立绘产生的新线才是不同模型。
 - 创建时要求已有 `Character` 和 active `CharacterBriefVersion`。
-- 同一 build 可创建多个 Pet，但每次创建都生成独立 `RuntimeBinding` 和记忆空间。
+- 同一模型线可创建多个 Pet，但每次创建都生成独立 `RuntimeBinding` 和记忆空间。
 
 来源二：导入外部模型。
 
@@ -364,19 +371,22 @@ index.ts
 
 迁移新增：
 
-| 表                      | 关键字段与不变量                                                                                                                        |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `pets`                  | `id,name,character_id,active_model_id,window_config_json,enabled,last_started_at,row_version`；active model 只能指向当前 Pet 的 binding |
-| `persona_versions`      | 固定 `pet_id,model_artifact_id,character_brief_version_id,overrides_json,persona_json,prompt_hash`；创建后不可变                        |
-| `runtime_bindings`      | 固定 `pet_id,model_artifact_id,persona_version_id,motion_map_json,provider_connection_id,memory_space_id`；Pet 的运行时投影             |
-| `pet_launches`          | `id,pet_id,binding_id,status,expires_at,created_at,committed_at,error_code`；短生命周期                                                 |
-| `memory_spaces`         | `pet_id,model_artifact_id,namespace` 唯一；模型切换默认新建空间                                                                         |
-| `memory_items`          | 内容、类型、重要度、置信度、来源、状态、`supersedes_id`、过期时间                                                                       |
-| `memory_fts`            | FTS5 检索内容；必须能回连接 `memory_id` 和 `space_id`                                                                                   |
-| `external_tasks`        | 归一化任务状态、连接 ID、外部游标、状态、时间、去重字段                                                                                 |
-| `external_task_sources` | 每个监听源的最近事件游标和最后同步时间                                                                                                  |
+| 表                      | 关键字段与不变量                                                                                                                                                                                                     |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pets`                  | `id,name,character_id,model_type,model_id,active_model_id,window_config_json,enabled,last_started_at,row_version`；`model_type=live2d/import` 时 `model_id` 指向来源立绘线或导入模型，active artifact 必须属于该模型 |
+| `persona_versions`      | 固定 `pet_id,model_type,model_id,character_brief_version_id,overrides_json,persona_json,prompt_hash`；创建后不可变                                                                                                   |
+| `runtime_bindings`      | 固定 `pet_id,model_type,model_id,persona_version_id,motion_map_json,provider_connection_id,memory_space_id`；Pet 的运行时投影                                                                                        |
+| `pet_launches`          | `id,pet_id,binding_id,kind,from_artifact_id,to_artifact_id,status,expires_at,created_at,committed_at,error_code`；短生命周期                                                                                         |
+| `memory_spaces`         | `pet_id,model_type,model_id,namespace` 唯一；模型切换默认新建空间                                                                                                                                                    |
+| `memory_items`          | 内容、类型、重要度、置信度、来源、状态、`supersedes_id`、过期时间                                                                                                                                                    |
+| `memory_fts`            | FTS5 检索内容；必须能回连接 `memory_id` 和 `space_id`                                                                                                                                                                |
+| `external_tasks`        | 归一化任务状态、连接 ID、外部游标、状态、时间、去重字段                                                                                                                                                              |
+| `external_task_sources` | 每个监听源的最近事件游标和最后同步时间                                                                                                                                                                               |
 
-部分唯一索引保证最多一个 `pets.enabled = 1`。模型 artifact 的 handoff 字段和 Live2D version stage 在同一事务更新。
+部分唯一索引保证最多一个 `pets.enabled = 1`。模型身份由 `(model_type, model_id)` 固定，
+`active_model_id` 指向当前生效产物；`model_builds.completed_at` 记录完成时间，模型线的最新已交付
+产物取 `completed_at` 最新的 `handoff_ready` 构建，同一线重建只改变最新产物而不创建新模型。
+模型 artifact 的 handoff 字段和 Live2D version stage 在同一事务更新。
 
 保留 `memory_vectors`，但增加业务写入前的 embedding 可用性检查。当前没有 embedding Provider 时，不写空向量；检索降级为 FTS5 + 固定记忆 + 近期记忆。
 
@@ -385,13 +395,14 @@ index.ts
 | 方法             | 路径                                | 作用                                             |
 | ---------------- | ----------------------------------- | ------------------------------------------------ |
 | GET              | `/api/v1/pets`                      | 总览列表与 active 标记                           |
-| POST             | `/api/v1/pets`                      | 从 handoff-ready build 创建 Pet                  |
+| POST             | `/api/v1/pets`                      | 从模型线创建 Pet                                 |
 | POST             | `/api/v1/pet-model-imports`         | 上传并校验外部模型包，返回可创建 Pet 的 artifact |
 | GET/PATCH/DELETE | `/api/v1/pets/:id`                  | 设置、软删除、CAS 更新                           |
 | POST             | `/api/v1/pets/:id/launches`         | 准备启用，返回短 TTL launch                      |
+| POST             | `/api/v1/pets/:id/update`           | 模型更新：未启用直接应用；已启用返回更新 launch  |
 | POST             | `/api/v1/pets/:id/deactivate`       | 取消启用，CAS 清除当前 active Pet                |
 | GET              | `/api/v1/pet-launches/:id`          | Pet renderer 获取运行时描述                      |
-| POST             | `/api/v1/pet-launches/:id/commit`   | 模型成功后原子替换                               |
+| POST             | `/api/v1/pet-launches/:id/commit`   | 模型成功后原子替换或切换更新产物                 |
 | POST             | `/api/v1/pet-launches/:id/fail`     | 模型失败，保留旧 Pet                             |
 | GET              | `/api/v1/pets/active/runtime`       | Pet 启动时恢复当前绑定                           |
 | POST             | `/api/v1/pets/:id/chat-runs`        | 创建一轮 `pet.direct-chat` 运行                  |
@@ -462,7 +473,7 @@ interface PetDirectChatContext {
 
 - 每轮上下文由服务端生成 `time` 和 IANA `timezone`；renderer 提供当前时区，服务端固定时钟可注入。
 - 人格来自已确认的 `PersonaVersion`，不可读取其他 Pet 或未绑定角色的人格。
-- `persona_versions` 由数据库触发器约束为插入后不可变；角色设定、模型 artifact 或编译规则变化必须生成新版本，并写入新的 `runtime_bindings`。
+- `persona_versions` 由数据库触发器约束为插入后不可变；角色设定或编译规则变化必须生成新版本，并写入新的 `runtime_bindings`；同一模型线的产物更新沿用人格与运行时绑定。
 - 设置页只展示人格来源与摘要，不提供编辑入口；未绑定时显示“待接入”，不暴露内部版本 ID。
 - Prompt 前缀顺序固定为：人格 → 运行时动作约束 → 长期记忆 → 会话摘要 → 最近消息 → 本轮时间/时区 → 当前输入。
 

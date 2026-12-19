@@ -57,11 +57,26 @@ export const PetPreview: React.FC<PetPreviewProps> = ({ runtime, onStatusChange 
       })
     return () => {
       cancelled = true
-      loadedRef.current?.model.destroy()
+      try {
+        loadedRef.current?.model.destroy()
+      } catch (reason) {
+        console.warn('Live2D model could not be released', reason)
+      }
       loadedRef.current = null
-      destroyStage()
     }
   }, [runtime.modelUrl])
+
+  // 共享 stage 持有唯一的 WebGL 上下文；切换模型时保留它，离开页面才释放，
+  // 否则同一画布在上下文丢失后无法再加载模型。
+  useEffect(() => {
+    return () => {
+      try {
+        destroyStage()
+      } catch (reason) {
+        console.warn('Live2D stage could not be released', reason)
+      }
+    }
+  }, [])
 
   return (
     <section className={styles.preview} data-state={status}>

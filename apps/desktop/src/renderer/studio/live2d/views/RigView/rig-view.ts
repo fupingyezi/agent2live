@@ -135,7 +135,7 @@ export const RIG_PROBE_LABELS: Record<RigProbeId, string> = {
   motion: '动作组'
 }
 
-const BUILD_ALLOWED_STAGES: ReadonlySet<string> = new Set(['psd', 'rig', 'handoff_ready'])
+const BUILD_ALLOWED_STAGES: ReadonlySet<string> = new Set(['psd', 'rig', 'handoff_ready', 'handed_off'])
 
 const PREVIEWABLE_STATUSES: ReadonlySet<ModelBuildDto['status']> = new Set([
   'validation_pending',

@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
   createPet: vi.fn(),
   importPetModel: vi.fn(),
   startPetLaunch: vi.fn(),
+  startPetModelUpdate: vi.fn(),
   getPetRuntime: vi.fn(),
   deactivatePet: vi.fn()
 }))
@@ -121,6 +122,7 @@ beforeEach(() => {
     launchId: 'lch_white',
     expiresAt: '2026-12-13T10:10:30.000Z'
   })
+  api.startPetModelUpdate.mockReset()
   api.deactivatePet.mockReset()
   api.getPetRuntime.mockReset().mockResolvedValue({
     petId: disabledPet.id,
@@ -133,7 +135,8 @@ beforeEach(() => {
     modelUrl: 'agent2live-model://models/preview/model3.json',
     window: disabledPet.window,
     motionMap: {},
-    modelError: null
+    modelError: null,
+    updateAvailable: false
   })
   live2d.destroyStage.mockReset()
   live2d.resizeStage.mockReset()
@@ -197,29 +200,37 @@ describe('pet list', () => {
 })
 
 describe('pet creation', () => {
-  it('disables an unavailable model in the create dialog', async () => {
+  it('disables an unavailable model and submits the selected model line', async () => {
+    const user = userEvent.setup()
     api.listEligibleModels.mockResolvedValue([
       {
-        buildId: 'bld_ready',
-        artifactId: 'mdl_ready',
+        modelId: 'l2dpv_ready',
         characterId: 'chr_a',
         characterName: '紫苑',
+        title: 'Live2D 制作',
+        artVersionNumber: 2,
         sourceKind: 'binder',
         releasedAt: '2026-12-13T09:00:00.000Z',
         previewAssetId: 'ast_ready',
         available: true
       },
       {
-        buildId: 'bld_unavailable',
-        artifactId: 'mdl_unavailable',
+        modelId: 'l2dpv_unavailable',
         characterId: 'chr_b',
         characterName: '霜序',
+        title: 'Live2D 制作',
+        artVersionNumber: 1,
         sourceKind: 'binder',
         releasedAt: '2026-12-12T09:00:00.000Z',
         previewAssetId: null,
         available: false
       }
     ])
+    api.createPet.mockResolvedValue({
+      ...disabledPet,
+      id: 'pet_new',
+      name: '紫苑'
+    })
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } }
     })
@@ -233,6 +244,16 @@ describe('pet creation', () => {
     expect(screen.getByRole('radio', { name: /不可用/ })).toBeDisabled()
     expect(screen.getAllByText(/2026/).length).toBeGreaterThanOrEqual(2)
     expect(screen.getByRole('img', { name: '紫苑' })).toHaveAttribute('src', 'blob:ast_ready')
+
+    await user.click(screen.getByRole('radio', { name: /已完成/ }))
+    await user.click(screen.getByRole('button', { name: '创建桌宠' }))
+    await waitFor(() =>
+      expect(api.createPet).toHaveBeenCalledWith({
+        source: 'live2d',
+        characterId: 'chr_a',
+        modelId: 'l2dpv_ready'
+      })
+    )
   })
 })
 
@@ -323,6 +344,85 @@ describe('pet settings', () => {
     await user.click(screen.getByRole('button', { name: '取消' }))
     expect(onClose).toHaveBeenCalled()
     expect(onConfirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('pet model update', () => {
+  it('applies an update directly for a disabled pet and refreshes runtime', async () => {
+    const user = userEvent.setup()
+    api.getPetRuntime
+      .mockResolvedValueOnce({
+        petId: disabledPet.id,
+        artifactId: disabledPet.activeModelId,
+        artifactHash: 'a'.repeat(64),
+        bindingId: 'rtb_b',
+        personaVersionId: 'per_b',
+        personaName: '白芷',
+        personaSummary: '安静、直接，习惯先确认事实再回答。',
+        modelUrl: 'agent2live-model://models/preview/model3.json',
+        window: disabledPet.window,
+        motionMap: {},
+        modelError: null,
+        updateAvailable: true
+      })
+      .mockResolvedValue({
+        petId: disabledPet.id,
+        artifactId: 'mdl_new',
+        artifactHash: 'b'.repeat(64),
+        bindingId: 'rtb_b',
+        personaVersionId: 'per_b',
+        personaName: '白芷',
+        personaSummary: '安静、直接，习惯先确认事实再回答。',
+        modelUrl: 'agent2live-model://models/preview/new.model3.json',
+        window: disabledPet.window,
+        motionMap: {},
+        modelError: null,
+        updateAvailable: false
+      })
+    api.startPetModelUpdate.mockResolvedValue({
+      kind: 'applied',
+      pet: { ...disabledPet, activeModelId: 'mdl_new', rowVersion: 3 }
+    })
+    renderSettings()
+
+    const button = await screen.findByRole('button', { name: '更新' })
+    await user.click(button)
+
+    await waitFor(() => expect(api.startPetModelUpdate).toHaveBeenCalledWith('pet_b'))
+    expect(window.agent2live.openPet).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByRole('button', { name: '更新' })).toBeNull())
+  })
+
+  it('hands an update launch to the running pet window for an enabled pet', async () => {
+    const user = userEvent.setup()
+    api.getPet.mockResolvedValue(enabledPet)
+    api.getPetRuntime.mockResolvedValue({
+      petId: enabledPet.id,
+      artifactId: enabledPet.activeModelId,
+      artifactHash: 'a'.repeat(64),
+      bindingId: 'rtb_a',
+      personaVersionId: 'per_a',
+      personaName: '紫苑',
+      personaSummary: null,
+      modelUrl: 'agent2live-model://models/preview/model3.json',
+      window: enabledPet.window,
+      motionMap: {},
+      modelError: null,
+      updateAvailable: true
+    })
+    api.startPetModelUpdate.mockResolvedValue({
+      kind: 'launch',
+      launchId: 'lch_update',
+      expiresAt: '2026-12-13T10:10:30.000Z'
+    })
+    renderSettings(enabledPet.id)
+
+    const button = await screen.findByRole('button', { name: '更新' })
+    await user.click(button)
+
+    await waitFor(() => expect(api.startPetModelUpdate).toHaveBeenCalledWith(enabledPet.id))
+    await waitFor(() => expect(window.agent2live.openPet).toHaveBeenCalledWith({ launchId: 'lch_update' }))
+    expect(api.startPetLaunch).not.toHaveBeenCalled()
   })
 })
 

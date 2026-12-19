@@ -38,24 +38,26 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
   },
   PetEligibleModelDto: {
     title: '可创建桌宠的模型',
-    description: '已通过模型验收、可用于创建桌宠的构建',
+    description: '已有完成构建、可用于创建桌宠的模型线',
     example: {
-      buildId: 'bld_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0',
-      artifactId: 'mdl_01M9Q76H8B2D4E6F8G0H2J4K6M',
+      modelId: 'l2dpv_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0',
       characterId: 'chr_01M9Q76H8C3E5F7G9H1J3K5M7N',
       characterName: '紫苑',
+      title: 'Live2D 制作',
+      artVersionNumber: 2,
       sourceKind: 'external_import',
       releasedAt: '2026-12-13T15:20:00+08:00',
       previewAssetId: 'ast_01M9Q76H8D4F6G8H0J2K4M6N8P',
       available: true
     },
     properties: {
-      buildId: '模型构建 ID',
-      artifactId: '模型产物 ID',
+      modelId: '模型线 ID',
       characterId: '角色 ID',
       characterName: '角色名称',
-      sourceKind: '模型来源',
-      releasedAt: '模型就绪时间',
+      title: '模型标题',
+      artVersionNumber: '来源立绘版本号',
+      sourceKind: '最新构建来源',
+      releasedAt: '最近完成时间',
       previewAssetId: '预览图资产 ID',
       available: '当前是否可创建桌宠'
     }
@@ -116,6 +118,15 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
     properties: {
       launchId: '启用请求 ID',
       expiresAt: '过期时间'
+    }
+  },
+  PetModelUpdateStartResult: {
+    title: '桌宠模型更新结果',
+    description: '未启用桌宠直接应用更新；运行中的桌宠返回更新 launch',
+    example: {
+      kind: 'launch',
+      launchId: 'plt_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0',
+      expiresAt: '2026-12-13T15:30:30+08:00'
     }
   },
   StartPetChatResult: {
@@ -292,7 +303,8 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
         clickThrough: false
       },
       motionMap: {},
-      modelError: null
+      modelError: null,
+      updateAvailable: false
     },
     properties: {
       petId: '桌宠 ID',
@@ -305,7 +317,8 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
       modelUrl: '受控模型 URL',
       window: '窗口配置',
       motionMap: '动作意图映射',
-      modelError: '当前模型错误'
+      modelError: '当前模型错误',
+      updateAvailable: '模型线是否有可更新的已完成构建'
     }
   },
   PetModelImportResult: {

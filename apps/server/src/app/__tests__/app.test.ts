@@ -94,7 +94,7 @@ it('reports db, migration, wal, and vector metadata when a database is configure
   expect(body.data).toEqual({ db: true, events: true })
   expect(body.db).toEqual({
     schemaVersion: 'sqlite/1',
-    migration: '0036_provider_invocation_cache',
+    migration: '0037_pet_model_update',
     wal: true,
     vectorDim: 768
   })

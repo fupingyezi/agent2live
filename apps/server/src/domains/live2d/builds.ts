@@ -709,19 +709,17 @@ export class Live2DBuildService {
     ids: RequestIds
   ): Live2DProjectVersionDto {
     const version = this.requireHandoffVersionRow(projectVersionId)
-    if (version.stage === 'handed_off') {
-      throw new AppError('REQUEST_INVALID', { reason: 'version has already been handed off' })
-    }
     const row = this.requireBuildRow(buildId)
     if (row.live2d_project_version_id !== projectVersionId) {
       throw new AppError('RESOURCE_NOT_FOUND', { resource: 'modelBuild' })
     }
-    // 外部导入不经过 PSD/绑定文档，可以从任意未交付阶段直接进入交付就绪。
+    // 外部导入不经过 PSD/绑定文档，可以从任意阶段直接进入交付就绪。
     if (
       row.source_kind !== 'external_import' &&
       version.stage !== 'psd' &&
       version.stage !== 'rig' &&
-      version.stage !== 'handoff_ready'
+      version.stage !== 'handoff_ready' &&
+      version.stage !== 'handed_off'
     ) {
       throw new AppError('REQUEST_INVALID', {
         reason: `version stage does not allow handoff: ${version.stage}`
@@ -793,10 +791,10 @@ export class Live2DBuildService {
       const changed = this.deps.db
         .prepare(
           `update model_builds
-           set status = 'handoff_ready', row_version = row_version + 1
+           set status = 'handoff_ready', completed_at = ?, row_version = row_version + 1
            where id = ? and row_version = ? and status = 'validation_pending'`
         )
-        .run(buildId, expectedBuildRowVersion)
+        .run(now, buildId, expectedBuildRowVersion)
       if (changed.changes !== 1) {
         throw new AppError('ROW_VERSION_CONFLICT', { expected: expectedBuildRowVersion })
       }

@@ -12,7 +12,8 @@ export {
   patchPetMemory,
   petKeys,
   startPetChatRun,
-  startPetLaunch
+  startPetLaunch,
+  startPetModelUpdate
 } from './api'
 export type {
   PetDto,

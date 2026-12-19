@@ -7,6 +7,7 @@ import {
   PetPreview,
   PetSettingsForm,
   usePetSettings,
+  type PetDto,
   type PetPreviewStatus
 } from '@studio/pets'
 import { StudioError, StudioLoading, StudioPageTopbar } from '@studio/components'
@@ -68,6 +69,35 @@ const PetActivationConfirm: React.FC<PetActivationConfirmProps> = ({ settings })
   )
 }
 
+interface PetSettingsActionsProps {
+  settings: PetSettingsViewProps['settings']
+  pet: PetDto
+  updateAvailable: boolean
+}
+
+const PetSettingsActions: React.FC<PetSettingsActionsProps> = ({ settings, pet, updateAvailable }) => (
+  <>
+    {updateAvailable ? (
+      <Button
+        variant="secondary"
+        busy={settings.updateBusy}
+        busyLabel="正在更新…"
+        disabled={settings.busy}
+        onClick={() => void settings.updateModel()}
+      >
+        更新
+      </Button>
+    ) : null}
+    <Button
+      busy={settings.busy}
+      busyLabel={pet.enabled ? '正在取消…' : '正在启用…'}
+      onClick={() => settings.setConfirmOpen(true)}
+    >
+      {pet.enabled ? '取消启用' : '启用桌宠'}
+    </Button>
+  </>
+)
+
 const PetSettingsView: React.FC<PetSettingsViewProps> = ({
   settings,
   previewStatus,
@@ -105,13 +135,11 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
           </Icon>
         }
         actions={
-          <Button
-            busy={busy}
-            busyLabel={pet.enabled ? '正在取消…' : '正在启用…'}
-            onClick={() => settings.setConfirmOpen(true)}
-          >
-            {pet.enabled ? '取消启用' : '启用桌宠'}
-          </Button>
+          <PetSettingsActions
+            settings={settings}
+            pet={pet}
+            updateAvailable={runtimeQuery.data?.updateAvailable === true}
+          />
         }
       />
       <div className={styles.layout}>

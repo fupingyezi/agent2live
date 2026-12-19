@@ -6,8 +6,8 @@ import { createPet, importPetModel, listEligibleModels, petKeys, type PetDto } f
 export interface CreatePetForm {
   mode: 'live2d' | 'import'
   setMode(mode: 'live2d' | 'import'): void
-  selectedBuildId: string | null
-  setSelectedBuildId(buildId: string): void
+  selectedModelId: string | null
+  setSelectedModelId(modelId: string): void
   imported: PetModelImportResult | null
   name: string
   setName(name: string): void
@@ -39,7 +39,7 @@ export function useCreatePetForm(input: {
 
 function useCreatePetSelection(input: { open: boolean; initialMode: 'live2d' | 'import' }) {
   const [mode, setMode] = useState<'live2d' | 'import'>(input.initialMode)
-  const [selectedBuildId, setSelectedBuildId] = useState<string | null>(null)
+  const [selectedModelId, setSelectedModelId] = useState<string | null>(null)
   const [imported, setImported] = useState<PetModelImportResult | null>(null)
   const [name, setName] = useState('')
   const modelsQuery = useEligibleModels(input.open, mode)
@@ -47,19 +47,19 @@ function useCreatePetSelection(input: { open: boolean; initialMode: 'live2d' | '
   useEffect(() => {
     if (!input.open) return
     setMode(input.initialMode)
-    setSelectedBuildId(null)
+    setSelectedModelId(null)
     setImported(null)
     setName('')
   }, [input.initialMode, input.open])
 
   const selectedModel =
-    modelsQuery.data?.find((model) => model.buildId === selectedBuildId && model.available) ?? null
+    modelsQuery.data?.find((model) => model.modelId === selectedModelId && model.available) ?? null
   const canCreate = mode === 'live2d' ? selectedModel !== null : imported !== null
   return {
     mode,
     setMode,
-    selectedBuildId,
-    setSelectedBuildId,
+    selectedModelId,
+    setSelectedModelId,
     imported,
     setImported,
     name,
@@ -77,7 +77,7 @@ function createFromSelection(selection: CreatePetSelection): Promise<PetDto> | n
     if (selection.selectedModel === null) return null
     return createPet({
       source: 'live2d',
-      buildId: selection.selectedModel.buildId,
+      modelId: selection.selectedModel.modelId,
       characterId: selection.selectedModel.characterId
     })
   }

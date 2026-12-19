@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { ERROR_REGISTRY } from '../../system/errors'
 import { isId, newId } from '../../system/ids'
 import {
-  createPetFromBuildInputSchema,
   createPetFromImportInputSchema,
+  createPetFromModelInputSchema,
   createPetInputSchema,
   petDtoSchema,
   petEligibleModelDtoSchema,
@@ -11,7 +11,12 @@ import {
   petWindowConfigSchema,
   updatePetInputSchema
 } from '../pet'
-import { commitPetLaunchInputSchema, failPetLaunchInputSchema, petLaunchDtoSchema } from '../launch'
+import {
+  commitPetLaunchInputSchema,
+  failPetLaunchInputSchema,
+  petLaunchDtoSchema,
+  petModelUpdateStartResultSchema
+} from '../launch'
 
 describe('petWindowConfigSchema', () => {
   it('parses a strict pet window config and rejects unsafe values', () => {
@@ -74,12 +79,13 @@ describe('pet DTO schemas', () => {
     expect(() => petDtoSchema.parse({ ...pet, unexpected: true })).toThrow()
   })
 
-  it('describes eligible handoff models and runtime bindings', () => {
+  it('describes eligible models and runtime bindings', () => {
     const model = {
-      buildId: newId('modelBuild'),
-      artifactId: newId('modelArtifact'),
+      modelId: newId('live2dProjectVersion'),
       characterId: newId('character'),
       characterName: '紫苑',
+      title: 'Live2D 制作',
+      artVersionNumber: 2,
       sourceKind: 'binder' as const,
       releasedAt: 1,
       previewAssetId: newId('asset'),
@@ -87,7 +93,7 @@ describe('pet DTO schemas', () => {
     }
     const runtime = {
       petId: newId('pet'),
-      artifactId: model.artifactId,
+      artifactId: newId('modelArtifact'),
       artifactHash: 'a'.repeat(64),
       bindingId: newId('runtimeBinding'),
       personaVersionId: newId('personaVersion'),
@@ -96,22 +102,25 @@ describe('pet DTO schemas', () => {
       modelUrl: 'agent2live-model://models/bld-test/Haru.model3.json',
       window: windowConfig,
       motionMap: { tap: 'Tap' },
-      modelError: null
+      modelError: null,
+      updateAvailable: false
     }
 
     expect(petEligibleModelDtoSchema.parse(model)).toEqual(model)
     expect(petRuntimeDtoSchema.parse(runtime)).toEqual(runtime)
     expect(() => petEligibleModelDtoSchema.parse({ ...model, available: 'yes' })).toThrow()
+    expect(() => petEligibleModelDtoSchema.parse({ ...model, buildId: newId('modelBuild') })).toThrow()
     expect(() => petRuntimeDtoSchema.parse({ ...runtime, modelError: { message: 'bad' } })).toThrow()
+    expect(() => petRuntimeDtoSchema.parse({ ...runtime, updateAvailable: 'yes' })).toThrow()
   })
 })
 
 describe('pet mutation schemas', () => {
-  it('accepts build and import creation inputs with optional display names', () => {
+  it('accepts model and import creation inputs with optional display names', () => {
     expect(
-      createPetFromBuildInputSchema.parse({
+      createPetFromModelInputSchema.parse({
         characterId: newId('character'),
-        buildId: newId('modelBuild'),
+        modelId: newId('live2dProjectVersion'),
         name: '紫苑'
       })
     ).toMatchObject({ name: '紫苑' })
@@ -121,7 +130,20 @@ describe('pet mutation schemas', () => {
         name: '白芷'
       })
     ).toMatchObject({ name: '白芷' })
-    expect(() => createPetFromBuildInputSchema.parse({ extra: true })).toThrow()
+    expect(() => createPetFromModelInputSchema.parse({ extra: true })).toThrow()
+    expect(() =>
+      createPetFromModelInputSchema.parse({
+        characterId: newId('character'),
+        buildId: newId('modelBuild')
+      })
+    ).toThrow()
+    expect(
+      createPetInputSchema.parse({
+        source: 'live2d',
+        characterId: newId('character'),
+        modelId: newId('live2dProjectVersion')
+      })
+    ).toMatchObject({ source: 'live2d' })
     expect(
       createPetInputSchema.parse({
         source: 'import',
@@ -159,6 +181,36 @@ describe('pet launch schemas', () => {
     expect(failPetLaunchInputSchema.parse({ errorCode: 'LIVE2D_CORE_MISSING' })).toEqual({
       errorCode: 'LIVE2D_CORE_MISSING'
     })
+  })
+
+  it('describes direct-applied and launch-based model updates', () => {
+    const pet = {
+      id: newId('pet'),
+      name: '紫苑',
+      characterId: newId('character'),
+      avatarAssetId: null,
+      activeModelId: newId('modelArtifact'),
+      window: petWindowConfigSchema.parse({ x: 0, y: 0, displayId: -1, scale: 1, clickThrough: false }),
+      enabled: false,
+      lastStartedAt: null,
+      rowVersion: 1,
+      createdAt: 1,
+      updatedAt: 1
+    }
+    expect(petModelUpdateStartResultSchema.parse({ kind: 'applied', pet })).toEqual({
+      kind: 'applied',
+      pet
+    })
+    expect(
+      petModelUpdateStartResultSchema.parse({
+        kind: 'launch',
+        launchId: newId('petLaunch'),
+        expiresAt: 30_000
+      })
+    ).toMatchObject({ kind: 'launch' })
+    expect(() =>
+      petModelUpdateStartResultSchema.parse({ kind: 'unknown', launchId: newId('petLaunch') })
+    ).toThrow()
   })
 })
 

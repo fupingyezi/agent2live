@@ -12,6 +12,9 @@ export function invalidateForEvent(client: QueryClient, event: ServerEvent): voi
   if (event.type.startsWith('live2d.')) {
     void client.invalidateQueries({ queryKey: queryKeys.live2dRoot })
   }
+  if (event.type === 'live2d.model_build.handoff_ready') {
+    void client.invalidateQueries({ queryKey: queryKeys.pets })
+  }
 
   const { kind, id } = event.scope
 
