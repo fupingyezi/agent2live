@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  RIG_VALIDATE_TOOL_ID,
   createLive2DRigDocumentState,
   live2dLayerDocumentStateSchema,
   live2dRigDocumentStateSchema,
@@ -7,20 +8,13 @@ import {
 } from '@agent2live/contracts'
 import { toolSpecOfHandle, validateAgentDefinition } from '@agent2live/agent-runtime'
 import {
-  LIVE2D_RIG_ANALYZE_ID,
   LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-  LIVE2D_RIG_EDIT_ID,
   LIVE2D_RIG_OPTIMIZE_ID,
-  LIVE2D_RIG_VERIFY_ID,
-  live2dRigAnalyzeDefinition,
-  live2dRigEditDefinition,
-  live2dRigOptimizeDefinition,
-  live2dRigVerifyDefinition
+  RIG_OPTIMIZE_TOOL_IDS,
+  live2dRigAgentDefinitions,
+  live2dRigOptimizeDefinition
 } from '../../../src/domains/live2d/rig/agent-definitions'
-import {
-  LIVE2D_RIG_OPTIMIZE_ID as REGISTERED_RIG_OPTIMIZE_ID,
-  live2dRigAgentDefinitions
-} from '../../../src/domains/live2d/rig/agent-definitions'
+import { LIVE2D_RIG_OPTIMIZE_ID as REGISTERED_RIG_OPTIMIZE_ID } from '../../../src/domains/live2d/rig/agent-definitions'
 import {
   RIG_PREVIEW_PROPOSALS_TOOL_ID,
   RIG_READ_STATE_TOOL_ID,
@@ -133,55 +127,32 @@ function handles(fixture: RigFixture) {
 }
 
 describe('live2d rig agent registration', () => {
-  it('validates the pipeline and child definitions', () => {
+  it('validates the single-agent rig optimizer definition', () => {
     expect(live2dRigOptimizeDefinition).toMatchObject({
       id: LIVE2D_RIG_OPTIMIZE_ID,
       version: LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-      kind: 'pipeline',
+      kind: 'single',
       proposalSchema: 'live2d-rig-agent-proposal/1',
-      limits: { tokenBudget: 500_000 },
-      allowedChildren: [
-        { definitionId: LIVE2D_RIG_ANALYZE_ID, definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION },
-        { definitionId: LIVE2D_RIG_EDIT_ID, definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION },
-        { definitionId: LIVE2D_RIG_VERIFY_ID, definitionVersion: LIVE2D_RIG_AGENT_DEFINITION_VERSION }
-      ]
+      limits: { tokenBudget: 500_000, maxOutputTokens: 32_768 }
     })
     expect(validateAgentDefinition(live2dRigOptimizeDefinition)).toEqual([])
-    expect('orchestration' in live2dRigOptimizeDefinition).toBe(false)
-    expect('allowedTools' in live2dRigOptimizeDefinition).toBe(false)
-
-    for (const definition of [
-      live2dRigAnalyzeDefinition,
-      live2dRigEditDefinition,
-      live2dRigVerifyDefinition
-    ]) {
-      expect(definition.version).toBe(LIVE2D_RIG_AGENT_DEFINITION_VERSION)
-      expect(definition.kind).toBe('child')
-      expect('orchestration' in definition).toBe(false)
-      expect('role' in definition).toBe(false)
-      expect(validateAgentDefinition(definition)).toEqual([])
-    }
-    expect(
-      [live2dRigAnalyzeDefinition, live2dRigEditDefinition, live2dRigVerifyDefinition].map(
-        (definition) => definition.id
-      )
-    ).toEqual([LIVE2D_RIG_ANALYZE_ID, LIVE2D_RIG_EDIT_ID, LIVE2D_RIG_VERIFY_ID])
+    expect('pipeline' in live2dRigOptimizeDefinition).toBe(false)
+    expect('allowedChildren' in live2dRigOptimizeDefinition).toBe(false)
   })
 
-  it('exposes read and preview tools to children but never an apply tool', () => {
-    const childDefinitions = [live2dRigAnalyzeDefinition, live2dRigEditDefinition, live2dRigVerifyDefinition]
-    const allTools = childDefinitions.flatMap((definition) => [...definition.allowedTools])
-    expect(allTools).toContain(RIG_READ_STATE_TOOL_ID)
-    expect(allTools).toContain(RIG_PREVIEW_PROPOSALS_TOOL_ID)
-    expect(allTools).not.toContain('rig.apply_operations')
-    expect(allTools.some((toolId) => toolId.includes('apply') || toolId.includes('accept'))).toBe(false)
-    for (const definition of childDefinitions) {
-      expect(definition.allowedTools).toEqual(
-        expect.arrayContaining([RIG_READ_STATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID])
+  it('exposes read, preview and validate tools but never an apply tool', () => {
+    expect(live2dRigOptimizeDefinition.allowedTools).toEqual([...RIG_OPTIMIZE_TOOL_IDS])
+    expect(live2dRigOptimizeDefinition.allowedTools).toEqual(
+      expect.arrayContaining([RIG_READ_STATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_VALIDATE_TOOL_ID])
+    )
+    expect(live2dRigOptimizeDefinition.allowedTools).not.toContain('rig.apply_operations')
+    expect(
+      live2dRigOptimizeDefinition.allowedTools.some(
+        (toolId) => toolId.includes('apply') || toolId.includes('accept')
       )
-    }
-    expect(live2dRigAgentDefinitions).toHaveLength(4)
-    expect(new Set(live2dRigAgentDefinitions.map((definition) => definition.id)).size).toBe(4)
+    ).toBe(false)
+    expect(live2dRigAgentDefinitions).toHaveLength(1)
+    expect(new Set(live2dRigAgentDefinitions.map((definition) => definition.id)).size).toBe(1)
     expect(REGISTERED_RIG_OPTIMIZE_ID).toBe(LIVE2D_RIG_OPTIMIZE_ID)
   })
 
@@ -204,7 +175,6 @@ describe('live2d rig agent registration', () => {
         approval: 'never',
         scope: { kinds: ['live2dDocument'], requiresBase: true }
       })
-
       const rigScope = { kind: 'live2dDocument', id: fixture.rigDocumentId }
       const rigDocument = fixture.ctx.services.live2dDocuments.get(fixture.rigDocumentId)
       await expect(
@@ -277,6 +247,21 @@ describe('live2d rig agent registration', () => {
       ).resolves.toMatchObject({
         rootScope: rigScope,
         resource: { kind: 'live2dDocument', id: fixture.rigDocumentId }
+      })
+    } finally {
+      await fixture.ctx.close()
+    }
+  })
+
+  it('declares rig.validate as a read-only tool bound to the run rig document', async () => {
+    const fixture = await rigFixture()
+    try {
+      const validate = handles(fixture).find((handle) => handle.id === RIG_VALIDATE_TOOL_ID)!
+      expect(toolSpecOfHandle(validate)).toMatchObject({
+        id: RIG_VALIDATE_TOOL_ID,
+        sideEffect: 'read',
+        approval: 'never',
+        scope: { kinds: ['live2dDocument'], requiresBase: true }
       })
     } finally {
       await fixture.ctx.close()

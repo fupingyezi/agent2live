@@ -9,6 +9,8 @@ import {
   applyRigOperations,
   live2dRigAgentProposalSchema,
   rigOperationsSchema,
+  rigValidateInputSchema,
+  rigValidateResultSchema,
   startLive2DRigAgentRunInputSchema,
   validateRigOperations,
   type RigOperation
@@ -246,5 +248,38 @@ describe('validateRigOperations', () => {
         expectedDocumentRowVersion: 3
       }).success
     ).toBe(true)
+  })
+})
+
+describe('rigValidate contracts', () => {
+  it('accepts typed operations and structured block/warning issues', () => {
+    expect(
+      rigValidateInputSchema.parse({
+        documentId: 'doc_rig',
+        operations: [{ type: 'set_parameter', parameterId: 'p_angle', max: 20 }]
+      })
+    ).toMatchObject({ documentId: 'doc_rig' })
+    expect(
+      rigValidateResultSchema.parse({
+        schemaVersion: 'live2d-rig-validation/1',
+        documentId: 'doc_rig',
+        ok: false,
+        issues: [
+          { severity: 'block', code: 'RIG_FOREIGN_LAYER', message: 'missing', partId: 'part_eyes' },
+          { severity: 'warning', code: 'TARGET_OUT_OF_SCOPE', message: 'scope', partId: 'part_head' }
+        ]
+      })
+    ).toMatchObject({ ok: false })
+  })
+
+  it('rejects unknown severities', () => {
+    expect(() =>
+      rigValidateResultSchema.parse({
+        schemaVersion: 'live2d-rig-validation/1',
+        documentId: 'doc_rig',
+        ok: false,
+        issues: [{ severity: 'error', code: 'X', message: 'bad' }]
+      })
+    ).toThrow()
   })
 })

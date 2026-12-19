@@ -1,26 +1,19 @@
 import type Database from 'better-sqlite3'
 import {
   LIVE2D_RIG_AGENT_PROPOSAL_SCHEMA,
-  RigOperationError,
-  applyRigOperations,
   hashCanonical,
   live2dLayerDocumentStateSchema,
   live2dRigAgentProposalSchema,
   live2dRigDocumentStateSchema,
-  type Live2DRigAgentProposal,
-  type RigOperation
+  type Live2DRigAgentProposal
 } from '@agent2live/contracts'
 import type { AgentRunRecord } from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
 import type { AuditService } from '../../../platform/services/audit'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
-import {
-  LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-  LIVE2D_RIG_OPTIMIZE_ID,
-  LIVE2D_RIG_VERIFY_ID,
-  live2dRigVerificationOutputSchema
-} from './agent-definitions'
+import { LIVE2D_RIG_AGENT_DEFINITION_VERSION, LIVE2D_RIG_OPTIMIZE_ID } from './agent-definitions'
+import { evaluateRigProposal } from './rig-agent-validation'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { RigPreviewAdapter, RigPreviewAvailability } from './preview-adapter'
 
@@ -56,25 +49,6 @@ function stringsOf(value: unknown): string[] {
     : []
 }
 
-/** 提案只能引用用户指定的目标部件及其新增子部件。 */
-function referencedPartIds(operations: readonly RigOperation[]): string[] {
-  const ids: string[] = []
-  for (const operation of operations) {
-    switch (operation.type) {
-      case 'set_part':
-      case 'remove_part':
-        ids.push(operation.partId)
-        break
-      case 'add_part':
-        if (operation.part.parentId !== null) ids.push(operation.part.parentId)
-        break
-      default:
-        break
-    }
-  }
-  return ids
-}
-
 function skipReasonOf(error: unknown, fallback: string): string {
   if (error instanceof AppError) {
     const reason = typeof error.details['reason'] === 'string' ? error.details['reason'] : null
@@ -106,7 +80,6 @@ export class RigAgentAdapter {
     const proposal = this.parseProposal(run)
     if (proposal === null) return this.skip(run, 'invalid_proposal')
     if (proposal.intent.trim() !== expected.intent) return this.skip(run, 'intent_mismatch')
-    if (!this.verifyChildrenPassed(run.id)) return this.skip(run, 'verify_not_passed')
     if (proposal.operations.length === 0) return this.skip(run, 'empty_operations')
     let document
     try {
@@ -129,24 +102,19 @@ export class RigAgentAdapter {
     const layerState =
       layerDocument === undefined ? null : live2dLayerDocumentStateSchema.safeParse(layerDocument.state)
     if (layerState === null || !layerState.success) return this.skip(run, 'layer_document_invalid')
-    // 目标部件为空表示整篇绑定文档可编辑；有显式目标时才限制部件操作的引用范围。
-    const targets = new Set(expected.targetPartIds)
-    if (targets.size > 0 && referencedPartIds(proposal.operations).some((partId) => !targets.has(partId))) {
-      return this.skip(run, 'target_part_out_of_scope')
-    }
-    let candidateState
-    try {
-      candidateState = applyRigOperations(baseState.data, proposal.operations, {
-        actor: 'ai',
+    const evaluation = evaluateRigProposal({
+      operations: proposal.operations,
+      facts: {
+        documentId: document.id,
+        targetPartIds: expected.targetPartIds,
+        state: baseState.data,
         layerItems: layerState.data.items
-      })
-    } catch (error) {
-      if (error instanceof RigOperationError) {
-        const first = error.blockers[0]?.code ?? 'RIG_OPERATION_INVALID'
-        return this.skip(run, `invalid_operations:${first}`)
       }
-      throw error
-    }
+    })
+    const blocker = evaluation.issues.find((issue) => issue.severity === 'block')
+    if (blocker !== undefined) return this.skip(run, `invalid_operations:${blocker.code}`)
+    const candidateState = evaluation.candidateState
+    if (candidateState === null) return this.skip(run, 'invalid_candidate_state')
     let preview
     try {
       preview = await this.deps.previews.render({
@@ -224,32 +192,6 @@ export class RigAgentAdapter {
       // 审计写入失败不能改变收尾结果；跳过原因仍由返回值表达。
     }
     return 'skipped'
-  }
-
-  /** 验证子是候选门禁：缺少或任一 verifier 失败时不能记录候选。 */
-  private verifyChildrenPassed(runId: string): boolean {
-    const rows = this.deps.db
-      .prepare(
-        `select status, output_json from agent_runs
-         where parent_run_id = ? and definition_id = ? and definition_version = ?`
-      )
-      .all(runId, LIVE2D_RIG_VERIFY_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION) as Array<{
-      status: string
-      output_json: string | null
-    }>
-    if (rows.length === 0) return false
-    for (const row of rows) {
-      if (row.status !== 'completed' || row.output_json === null) return false
-      try {
-        const output = JSON.parse(row.output_json) as { kind?: unknown; payload?: unknown }
-        if (output.kind !== 'child_result') return false
-        const parsed = live2dRigVerificationOutputSchema.safeParse(output.payload)
-        if (!parsed.success || parsed.data.passed !== true) return false
-      } catch {
-        return false
-      }
-    }
-    return true
   }
 
   private runContext(run: AgentRunRecord): RigAgentRunContext | null {

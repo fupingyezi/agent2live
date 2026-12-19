@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  RIG_VALIDATE_TOOL_ID,
   createLive2DRigDocumentState,
   hashCanonical,
   isTerminalRunStatus,
@@ -16,12 +17,7 @@ import {
   RIG_PREVIEW_PROPOSALS_TOOL_ID,
   RIG_READ_STATE_TOOL_ID
 } from '../../../src/domains/live2d/rig/agent-tools'
-import {
-  LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-  LIVE2D_RIG_ANALYZE_ID,
-  LIVE2D_RIG_EDIT_ID,
-  LIVE2D_RIG_VERIFY_ID
-} from '../../../src/domains/live2d/rig/agent-definitions'
+import { LIVE2D_RIG_AGENT_DEFINITION_VERSION } from '../../../src/domains/live2d/rig/agent-definitions'
 import type { RigPreviewAdapter } from '../../../src/domains/live2d/rig/preview-adapter'
 import type { RequestIds } from '../../../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from '../../helpers/app'
@@ -31,12 +27,6 @@ import { seedLive2DM0, type Live2DM0Seed } from '../../helpers/seed-live2d-m0'
 const IDS: RequestIds = { requestId: 'rig-agent-ai', traceId: 'rig-agent-ai' }
 
 const INTENT = '让左眼闭眼幅度更自然，并收紧头部摆动'
-
-const ANALYZE_PREFIX = 'You are a read-only Live2D rig analyst'
-
-const EDIT_PREFIX = 'You are the Live2D rig editor'
-
-const VERIFY_PREFIX = 'You are a read-only Live2D rig verifier'
 
 interface PreviewController extends RigPreviewAdapter {
   fail: boolean
@@ -246,11 +236,6 @@ function toolCall(id: string, name: string, args: unknown): ChatToolCall {
   return { id, name, argumentsJson: JSON.stringify(args) }
 }
 
-function systemOf(request: ChatRequest): string {
-  const first = request.messages[0]
-  return first !== undefined && typeof first.content === 'string' ? first.content : ''
-}
-
 function toolMessages(request: ChatRequest): Array<{ text: string; value: Record<string, unknown> | null }> {
   return request.messages
     .filter((message) => message.role === 'tool' && typeof message.content === 'string')
@@ -285,38 +270,46 @@ type ChatGenerate = (
   context: { requestId: string; signal?: AbortSignal }
 ) => Promise<ChatResult> | ChatResult
 
-let analyzeSeq = 0
-
-function analyzeGenerate(): ChatGenerate {
-  return () => {
-    analyzeSeq += 1
-    return chatResult(
-      JSON.stringify({
-        schemaVersion: 'live2d-rig-analysis/1',
-        findings: [
-          {
-            partId: 'part_eyes',
-            category: 'rig',
-            detail: `眼睛部件参数范围检查 ${analyzeSeq}`,
-            confidence: 0.8
-          }
-        ],
-        summary: `分析完成 ${analyzeSeq}`
-      })
-    )
-  }
+function toolOutputAt(
+  messages: Array<{ text: string; value: Record<string, unknown> | null }>,
+  index: number
+): Record<string, unknown> | null {
+  const entry = messages[index]
+  if (entry?.value?.ok !== true) return null
+  const output = entry.value.output
+  return output !== null && typeof output === 'object' && !Array.isArray(output)
+    ? (output as Record<string, unknown>)
+    : null
 }
 
-function operationsFromPreviewTool(message: { value: Record<string, unknown> | null } | undefined): string[] {
-  const output = message?.value?.output
-  if (message?.value?.ok !== true || output === null || typeof output !== 'object') return []
-  const record = output as Record<string, unknown>
-  const before = Array.isArray(record.beforeAssetIds) ? record.beforeAssetIds : []
-  const after = Array.isArray(record.afterAssetIds) ? record.afterAssetIds : []
-  return [...before, ...after].filter((item): item is string => typeof item === 'string')
+function previewAssetIdsFrom(
+  messages: Array<{ text: string; value: Record<string, unknown> | null }>,
+  index: number
+): string[] {
+  const output = toolOutputAt(messages, index)
+  if (output === null) return []
+  const before = Array.isArray(output.beforeAssetIds)
+    ? output.beforeAssetIds.filter((item): item is string => typeof item === 'string')
+    : []
+  const after = Array.isArray(output.afterAssetIds)
+    ? output.afterAssetIds.filter((item): item is string => typeof item === 'string')
+    : []
+  return [...before, ...after]
 }
 
-function editGenerate(fixture: Fixture): ChatGenerate {
+function rigProposalText(
+  fixture: Fixture,
+  operations = fixture.operations,
+  previewAssetIds: string[] = []
+): string {
+  return JSON.stringify({
+    intent: fixture.intent,
+    operations,
+    evidence: { summary: '已生成类型化绑定操作', previewAssetIds }
+  })
+}
+
+function rigEditGenerate(fixture: Fixture): ChatGenerate {
   let seq = 0
   return (request) => {
     const messages = toolMessages(request)
@@ -329,77 +322,62 @@ function editGenerate(fixture: Fixture): ChatGenerate {
     if (messages.length === 1) {
       seq += 1
       return chatResult('', [
+        toolCall(`edit-${seq}`, RIG_VALIDATE_TOOL_ID, {
+          documentId: fixture.documentId,
+          operations: fixture.operations
+        })
+      ])
+    }
+    if (messages.length === 2) {
+      seq += 1
+      return chatResult('', [
         toolCall(`edit-${seq}`, RIG_PREVIEW_PROPOSALS_TOOL_ID, {
           documentId: fixture.documentId,
           operations: fixture.operations
         })
       ])
     }
-    return chatResult(
-      JSON.stringify({
-        schemaVersion: 'live2d-rig-edit/1',
-        operations: fixture.operations,
-        previewAssetIds: operationsFromPreviewTool(messages[1]),
-        summary: '已生成类型化绑定操作'
-      })
-    )
+    return chatResult(rigProposalText(fixture, fixture.operations, previewAssetIdsFrom(messages, 2)))
   }
 }
 
-function verifyGenerate(fixture: Fixture): ChatGenerate {
+function rigRecoveryGenerate(fixture: Fixture): ChatGenerate {
   let seq = 0
   return (request) => {
     const messages = toolMessages(request)
     if (messages.length === 0) {
       seq += 1
       return chatResult('', [
-        toolCall(`verify-${seq}`, RIG_READ_STATE_TOOL_ID, { documentId: fixture.documentId })
+        toolCall(`recover-${seq}`, RIG_VALIDATE_TOOL_ID, {
+          documentId: fixture.documentId,
+          operations: [{ type: 'set_binder_state', needsRebind: false }]
+        })
       ])
     }
     if (messages.length === 1) {
       seq += 1
       return chatResult('', [
-        toolCall(`verify-${seq}`, RIG_PREVIEW_PROPOSALS_TOOL_ID, {
+        toolCall(`recover-${seq}`, RIG_VALIDATE_TOOL_ID, {
           documentId: fixture.documentId,
           operations: fixture.operations
         })
       ])
     }
-    return chatResult(
-      JSON.stringify({
-        schemaVersion: 'live2d-rig-verification/1',
-        passed: true,
-        checks: [{ id: 'preview.rendered', status: 'pass', message: '前后预览可用' }],
-        previewAssetIds: operationsFromPreviewTool(messages[1]),
-        summary: '绑定探针通过'
-      })
-    )
-  }
-}
-
-function routedGenerate(routes: {
-  analyze?: ChatGenerate
-  edit?: ChatGenerate
-  verify?: ChatGenerate
-}): ChatGenerate {
-  return (request, context) => {
-    const system = systemOf(request)
-    if (system.startsWith(ANALYZE_PREFIX)) {
-      return routes.analyze?.(request, context) ?? chatResult('missing analyst')
+    if (messages.length === 2) {
+      seq += 1
+      return chatResult('', [
+        toolCall(`recover-${seq}`, RIG_PREVIEW_PROPOSALS_TOOL_ID, {
+          documentId: fixture.documentId,
+          operations: fixture.operations
+        })
+      ])
     }
-    if (system.startsWith(EDIT_PREFIX)) return routes.edit?.(request, context) ?? chatResult('missing editor')
-    if (system.startsWith(VERIFY_PREFIX))
-      return routes.verify?.(request, context) ?? chatResult('missing verifier')
-    return chatResult('unexpected definition')
+    return chatResult(rigProposalText(fixture, fixture.operations, previewAssetIdsFrom(messages, 2)))
   }
 }
 
-function defaultRoutes(fixture: Fixture): Parameters<typeof routedGenerate>[0] {
-  return {
-    analyze: analyzeGenerate(),
-    edit: editGenerate(fixture),
-    verify: verifyGenerate(fixture)
-  }
+function emptyRigProposalGenerate(fixture: Fixture): ChatGenerate {
+  return () => chatResult(rigProposalText(fixture, [], []))
 }
 
 async function startViaRoute(
@@ -480,44 +458,6 @@ function insertCompletedRun(input: InsertRunInput): string {
       now,
       now
     )
-  const verifySessionId = newId('agentSession')
-  const verifyRunId = newId('agentRun')
-  const verifyPayload = {
-    schemaVersion: 'live2d-rig-verification/1',
-    passed: true,
-    checks: [{ id: 'preview.rendered', status: 'pass', message: 'fixture verify' }],
-    previewAssetIds: [],
-    summary: 'fixture verify passed'
-  }
-  fixture.ctx.db
-    .prepare('insert into agent_sessions (id, created_at) values (?, ?)')
-    .run(verifySessionId, now)
-  fixture.ctx.db
-    .prepare(
-      `insert into agent_runs
-       (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
-        status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
-        output_json, error_code, created_at, finished_at)
-       values (?, ?, ?, 'live2d.rig.verify', ?, 'live2dDocument', ?, 'completed', ?, ?, null, null, ?, ?, null, ?, ?)`
-    )
-    .run(
-      verifyRunId,
-      verifySessionId,
-      runId,
-      LIVE2D_RIG_AGENT_DEFINITION_VERSION,
-      fixture.documentId,
-      hashCanonical({ verifyRunId }),
-      JSON.stringify({ input: {}, baseHashes: {}, snapshotRef: null }),
-      `idem-${verifyRunId}`,
-      JSON.stringify({
-        kind: 'child_result',
-        resultSchema: 'live2d-rig-verification/1',
-        resultHash: hashCanonical(verifyPayload),
-        payload: verifyPayload
-      }),
-      now,
-      now
-    )
   return runId
 }
 
@@ -539,11 +479,27 @@ async function rejectedCode(run: () => Promise<unknown>): Promise<string> {
   throw new Error('expected the call to reject')
 }
 
+async function assertRigSingleAgentEvents(app: TestApp, runId: string): Promise<void> {
+  const events = await app.services.agent.store.readEvents(runId, 0)
+  const proposalEvents = events.filter((event) => event.kind === 'proposal')
+  expect(proposalEvents).toHaveLength(1)
+  const payload = (proposalEvents[0]?.payload as { payload?: unknown } | undefined)?.payload
+  expect(live2dRigAgentProposalSchema.safeParse(payload).success).toBe(true)
+  const requestedTools = events
+    .filter((event) => event.kind === 'tool.call.requested')
+    .map((event) => (event.payload as { call?: { name?: string } }).call?.name ?? '')
+  expect(requestedTools).toEqual(
+    expect.arrayContaining([RIG_READ_STATE_TOOL_ID, RIG_VALIDATE_TOOL_ID, RIG_PREVIEW_PROPOSALS_TOOL_ID])
+  )
+  expect(events.some((event) => event.kind === 'pipeline.stage.completed')).toBe(false)
+  expect(await app.services.agent.store.listChildRuns(runId)).toHaveLength(0)
+}
+
 describe('live2d rig optimize runtime', () => {
-  it('runs the pipeline workflow and records exactly one AI candidate', async () => {
+  it('runs the single-agent tool loop and records exactly one AI candidate', async () => {
     const app = await rigTestApp()
     const fixture = await seedRigFixture(app, app.services.live2dRigPreview as PreviewController)
-    installProvider(app, routedGenerate(defaultRoutes(fixture)))
+    installProvider(app, rigEditGenerate(fixture))
     try {
       const stale = await startViaRoute(fixture, 'rig-agent-stale-row', 99)
       expect(stale.statusCode).toBe(409)
@@ -598,12 +554,7 @@ describe('live2d rig optimize runtime', () => {
       expect(untouched.contentHash).toBe(fixture.stateHash)
       expect(untouched.rowVersion).toBe(fixture.rowVersion)
 
-      const proposalEvents = (await app.services.agent.store.readEvents(started.agentRunId, 0)).filter(
-        (event) => event.kind === 'proposal'
-      )
-      expect(proposalEvents).toHaveLength(1)
-      const payload = (proposalEvents[0]?.payload as { payload?: unknown } | undefined)?.payload
-      expect(live2dRigAgentProposalSchema.safeParse(payload).success).toBe(true)
+      await assertRigSingleAgentEvents(app, started.agentRunId)
 
       const listed = await app.app.inject({
         method: 'GET',
@@ -660,37 +611,6 @@ describe('live2d rig optimize runtime', () => {
     }
   })
 
-  it('shares the pipeline cost budget across child agents', async () => {
-    const ctx = await rigTestApp()
-    const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
-    const routes = defaultRoutes(fixture)
-    routes.analyze = (request) =>
-      toolMessages(request).length === 0
-        ? chatResult(
-            '',
-            [toolCall('budget-read', RIG_READ_STATE_TOOL_ID, { documentId: fixture.documentId })],
-            usage(900_000, 0)
-          )
-        : chatResult(
-            JSON.stringify({
-              schemaVersion: 'live2d-rig-analysis/1',
-              findings: [],
-              summary: '高用量分析'
-            })
-          )
-    installProvider(ctx, routedGenerate(routes))
-    try {
-      const started = await startViaRoute(fixture, 'rig-agent-budget')
-      const settled = await terminalRun(ctx, started.agentRunId)
-      expect(settled.status).toBe('failed')
-      const children = await ctx.services.agent.store.listChildRuns(started.agentRunId)
-      expect(children.some((child) => child.errorCode === 'AGENT_BUDGET_ROLLOUT_BUDGET')).toBe(true)
-      expect(ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
-    } finally {
-      await ctx.close()
-    }
-  })
-
   it('rejects foreign layer ids and unsupported operations before recording a candidate', async () => {
     const ctx = await rigTestApp()
     const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
@@ -724,7 +644,7 @@ describe('live2d rig optimize runtime', () => {
     const ctx = await rigTestApp()
     const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
     const wholeDocument = { ...fixture, targetPartIds: [] }
-    installProvider(ctx, routedGenerate(defaultRoutes(wholeDocument)))
+    installProvider(ctx, rigEditGenerate(wholeDocument))
     try {
       const started = await startViaRoute(wholeDocument, 'rig-agent-no-targets')
       expect(started.statusCode).toBe(202)
@@ -805,25 +725,6 @@ describe('live2d rig optimize runtime', () => {
     } finally {
       errorSpy.mockRestore()
       await service.close()
-    }
-  })
-
-  it('rejects a candidate when verifier children are missing and audits the skip', async () => {
-    const ctx = await rigTestApp()
-    const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
-    try {
-      const runId = insertCompletedRun({ fixture, proposal: proposal(fixture) })
-      ctx.db
-        .prepare("delete from agent_runs where parent_run_id = ? and definition_id = 'live2d.rig.verify'")
-        .run(runId)
-      await ctx.services.live2dRigAgent.reconcile()
-      expect(ctx.services.live2dEditRuns.findByAgentRunId(runId)).toBeNull()
-      const audits = ctx.db
-        .prepare("select metadata_json from audit_events where action = 'live2d_rig_agent.finalize_skipped'")
-        .all() as Array<{ metadata_json: string }>
-      expect(audits.some((entry) => entry.metadata_json.includes('verify_not_passed'))).toBe(true)
-    } finally {
-      await ctx.close()
     }
   })
 
@@ -915,6 +816,62 @@ describe('live2d rig start validation', () => {
         )
       )
       expect(code).toBe('PROVIDER_NOT_CONFIGURED')
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('live2d rig optimize single-agent edge cases', () => {
+  it('aborts a runaway tool loop at the token budget boundary', async () => {
+    const ctx = await rigTestApp()
+    const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
+    let seq = 0
+    installProvider(ctx, () => {
+      seq += 1
+      return chatResult(
+        '',
+        [toolCall(`budget-${seq}`, RIG_READ_STATE_TOOL_ID, { documentId: fixture.documentId })],
+        usage(300_000, 0)
+      )
+    })
+    try {
+      const started = await startViaRoute(fixture, 'rig-agent-budget')
+      const settled = await terminalRun(ctx, started.agentRunId)
+      expect(settled.status).toBe('failed')
+      expect(settled.errorCode).toBe('AGENT_BUDGET_TOKENS')
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId)).toBeNull()
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('recovers from a blocked rig.validate result within the same run', async () => {
+    const ctx = await rigTestApp()
+    const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
+    const requests: ChatRequest[] = []
+    const generate = rigRecoveryGenerate(fixture)
+    installProvider(ctx, (request, context) => {
+      requests.push(request)
+      return generate(request, context)
+    })
+    try {
+      const started = await startViaRoute(fixture, 'rig-agent-validation-recovery')
+      const settled = await terminalRun(ctx, started.agentRunId)
+      expect(settled.status).toBe('completed')
+      const candidate = await waitFor(() => ctx.services.live2dEditRuns.findByAgentRunId(started.agentRunId))
+      expect(candidate.status).toBe('preview_ready')
+      const events = await ctx.services.agent.store.readEvents(started.agentRunId, 0)
+      const validateResults = events
+        .filter((event) => event.kind === 'tool.result')
+        .map((event) => JSON.stringify(event.payload))
+        .filter((payload) => payload.includes('live2d-rig-validation/1'))
+      expect(validateResults.some((payload) => payload.includes('RIG_BINDING_OP_DENIED'))).toBe(true)
+      expect(validateResults.some((payload) => payload.includes('"ok":true'))).toBe(true)
+      expect(
+        requests.some((request) => JSON.stringify(request.messages).includes('RIG_BINDING_OP_DENIED'))
+      ).toBe(true)
+      expect(await ctx.services.agent.store.listChildRuns(started.agentRunId)).toHaveLength(0)
     } finally {
       await ctx.close()
     }

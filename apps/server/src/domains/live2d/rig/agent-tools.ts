@@ -1,8 +1,11 @@
 /** 绑定功能区的模型侧工具：读绑定摘要、渲染候选操作的前后预览，都不写入文档。 */
 import { z } from 'zod'
 import {
+  RIG_VALIDATE_TOOL_ID,
   live2dRigDocumentStateSchema,
   rigOperationsSchema,
+  rigValidateInputSchema,
+  rigValidateResultSchema,
   validateRigOperations,
   type RigOperation
 } from '@agent2live/contracts'
@@ -13,6 +16,7 @@ import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { layerItemsOf, parseRigState } from './document'
 import { readRigStateSummary, rigStateSummarySchema } from './state-summary'
+import { evaluateRigProposal } from './rig-agent-validation'
 import type { RigPreviewAdapter } from './preview-adapter'
 
 export const LIVE2D_RIG_AGENT_TOOL_VERSION = '1.0.0'
@@ -20,6 +24,8 @@ export const LIVE2D_RIG_AGENT_TOOL_VERSION = '1.0.0'
 export const RIG_READ_STATE_TOOL_ID = 'rig.read_state'
 
 export const RIG_PREVIEW_PROPOSALS_TOOL_ID = 'rig.preview_proposals'
+
+export { RIG_VALIDATE_TOOL_ID }
 
 const entityIdSchema = z.string().min(1).max(64)
 
@@ -95,6 +101,14 @@ function validatePreviewInput(
   }
 }
 
+function targetPartIdsFromSnapshot(snapshot: unknown): string[] {
+  if (snapshot === null || typeof snapshot !== 'object' || Array.isArray(snapshot)) return []
+  const value = (snapshot as Record<string, unknown>).targetPartIds
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && item.length > 0)
+    : []
+}
+
 /** 工具只能绑定到运行自身的绑定文档，基底 hash 取宿主读取的当前内容。 */
 function rigDocumentScope(
   deps: Pick<RigAgentToolDeps, 'documents'>,
@@ -130,6 +144,48 @@ function rigDocumentScope(
       }
     }
   }
+}
+
+function createRigValidateTool(input: RigAgentToolDeps): ToolHandle {
+  return defineTool(
+    {
+      id: RIG_VALIDATE_TOOL_ID,
+      version: LIVE2D_RIG_AGENT_TOOL_VERSION,
+      description:
+        '校验类型化绑定操作是否可应用：返回 block（非法范围、重复 id、未知图层、父链环、AI 修改 binder state 等）与 warning（目标部件范围外、文档质量提示）；不写文档、不落候选。',
+      inputSchema: rigValidateInputSchema,
+      outputSchema: rigValidateResultSchema,
+      sideEffect: 'read',
+      approval: 'never',
+      scope: rigDocumentScope(input, RIG_VALIDATE_TOOL_ID),
+      timeoutMs: READ_TIMEOUT_MS,
+      maxOutputBytes: READ_MAX_OUTPUT_BYTES,
+      concurrency: 'safe'
+    },
+    async (value, context) => {
+      const document = input.documents.get(value.documentId)
+      if (document.kind !== 'rig') {
+        throw new AppError('REQUEST_INVALID', { reason: 'rig.validate requires a rig document' })
+      }
+      const state = parseRigState(document)
+      const { layerItems } = layerItemsOf(input.documents, document.live2dProjectVersionId)
+      const evaluation = evaluateRigProposal({
+        operations: value.operations,
+        facts: {
+          documentId: document.id,
+          targetPartIds: targetPartIdsFromSnapshot(context.snapshot),
+          state,
+          layerItems
+        }
+      })
+      return {
+        schemaVersion: 'live2d-rig-validation/1' as const,
+        documentId: value.documentId,
+        ok: evaluation.issues.every((issue) => issue.severity !== 'block'),
+        issues: evaluation.issues
+      }
+    }
+  )
 }
 
 /**
@@ -219,5 +275,5 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
     }
   )
 
-  return [readState, previewProposals]
+  return [readState, previewProposals, createRigValidateTool(input)]
 }

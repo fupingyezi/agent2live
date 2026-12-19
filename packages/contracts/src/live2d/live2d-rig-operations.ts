@@ -564,3 +564,38 @@ export const live2dRigAgentProposalSchema = z
   .strict()
 
 export type Live2DRigAgentProposal = z.infer<typeof live2dRigAgentProposalSchema>
+
+export const RIG_VALIDATE_TOOL_ID = 'rig.validate'
+
+export const rigValidateInputSchema = z
+  .object({
+    documentId: operationEntityIdSchema,
+    operations: rigOperationsSchema
+  })
+  .strict()
+
+export type RigValidateInput = z.infer<typeof rigValidateInputSchema>
+
+export const rigValidateIssueSchema = z
+  .object({
+    severity: z.enum(['block', 'warning']),
+    code: z.string().min(1).max(64),
+    message: z.string().min(1).max(500),
+    partId: operationEntityIdSchema.optional(),
+    parameterId: operationEntityIdSchema.optional(),
+    layerId: operationEntityIdSchema.optional()
+  })
+  .strict()
+
+export type RigValidateIssue = z.infer<typeof rigValidateIssueSchema>
+
+export const rigValidateResultSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-rig-validation/1'),
+    documentId: operationEntityIdSchema,
+    ok: z.boolean(),
+    issues: z.array(rigValidateIssueSchema).max(64)
+  })
+  .strict()
+
+export type RigValidateResult = z.infer<typeof rigValidateResultSchema>
