@@ -160,8 +160,8 @@ undo/redo 不再作用于已淘汰范围。
 
 `UNIQUE(agent_run_id, result_id)`：传统定义（分解、PSD 导入、图层优化、绑定优化等）一个运行产生
 一条 `result_id='default'` 候选；`live2d.layers.state` 一次运行可把 `results[]` 拆成多条独立候选
-（不同 `result_id`），失败的子任务记录为 `status='failed'`、`candidate_state_json` 与
-`candidate_operations_json` 均为 `null`，`evidence_json` 保留 `label` 与 `failureReason`。
+（不同 `result_id`）。失败的子任务（`status='failed'`）不记录候选也不进入文档，界面不显示；
+校验或预览不通过的子任务同样只保留在 Agent 运行输出中，不影响同一运行内其他结果。
 
 候选有两种形态：
 

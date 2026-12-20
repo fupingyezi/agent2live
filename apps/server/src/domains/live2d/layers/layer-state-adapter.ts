@@ -30,10 +30,7 @@ import { LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, LIVE2D_LAYERS_STATE_ID } from '
 export interface LayerStateAdapterDeps {
   db: Database.Database
   documents: Pick<Live2DDocumentService, 'get'>
-  editRuns: Pick<
-    Live2DEditRunService,
-    'findByAgentRunIdAndResultId' | 'recordResultCandidate' | 'recordFailedResult'
-  >
+  editRuns: Pick<Live2DEditRunService, 'findByAgentRunIdAndResultId' | 'recordResultCandidate'>
   previews: Pick<LayerPreviewService, 'render'>
   assets: Pick<AssetService, 'getAsset' | 'openContent' | 'ingestGenerated'>
   audit?: Pick<AuditService, 'append'>
@@ -56,16 +53,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function stringOf(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
-}
-
-function reasonOf(error: unknown): string {
-  if (error instanceof AppError) {
-    const reason = error.details['reason']
-    if (typeof reason === 'string' && reason.length > 0) return reason.slice(0, 500)
-    return error.code
-  }
-  if (error instanceof Error && error.message.length > 0) return error.message.slice(0, 500)
-  return 'unknown error'
 }
 
 function newLayerId(): string {
@@ -135,7 +122,7 @@ function operationsForResult(
 }
 
 /**
- * 图层状态运行收尾：一次运行内多个结果各自落成独立候选，失败结果保留为 failed 行；
+ * 图层状态运行收尾：一次运行内多个结果各自落成独立候选；失败结果不记录候选也不进入文档，
  * 任一结果的校验、预览或落库失败都不影响其他结果。
  */
 export class LayerStateAdapter {
@@ -168,14 +155,11 @@ export class LayerStateAdapter {
     if (!baseState.success) return this.skip(run, 'invalid_base_state')
     let recorded = false
     for (const result of parsedOutput.results) {
+      if (result.status === 'failed') continue
       if (this.deps.editRuns.findByAgentRunIdAndResultId(run.id, result.id) !== null) continue
+      if (result.kind === 'add_layer_state' && result.id.length === 0) continue
       const resultContext = this.candidateContext(expected, document.rowVersion, result)
       const proposalHash = hashCanonical(result)
-      if (result.status === 'failed') {
-        await this.recordFailed(run, result, expected, document.rowVersion, resultContext, proposalHash)
-        continue
-      }
-      if (result.kind === 'add_layer_state' && result.id.length === 0) continue
       const operations = operationsForResult(result, expected)
       let candidateState: Live2DLayerDocumentState
       try {
@@ -186,16 +170,7 @@ export class LayerStateAdapter {
           run: { id: run.id },
           lookupAsset: this.lookupAsset
         })
-      } catch (error) {
-        await this.recordFailed(
-          run,
-          result,
-          expected,
-          document.rowVersion,
-          resultContext,
-          proposalHash,
-          `invalid_operations:${reasonOf(error)}`
-        )
+      } catch {
         continue
       }
       let preview
@@ -206,18 +181,7 @@ export class LayerStateAdapter {
           operations,
           activeLayerStateId: result.kind === 'add_layer_state' ? result.id : null
         })
-      } catch (error) {
-        const code =
-          error instanceof AppError ? error.code : error instanceof Error ? error.name : 'preview_failed'
-        await this.recordFailed(
-          run,
-          result,
-          expected,
-          document.rowVersion,
-          resultContext,
-          proposalHash,
-          `preview_failed:${code}`
-        )
+      } catch {
         continue
       }
       try {
@@ -258,48 +222,6 @@ export class LayerStateAdapter {
       }
     }
     return recorded ? 'recorded' : 'skipped'
-  }
-
-  private async recordFailed(
-    run: AgentRunRecord,
-    result: Live2DLayerStateResult,
-    expected: LayerStateRunContext,
-    baseRowVersion: number,
-    context: Record<string, unknown>,
-    proposalHash: string,
-    failureOverride?: string
-  ): Promise<void> {
-    const failureReason = failureOverride ?? result.failureReason ?? 'result failed'
-    try {
-      await this.deps.editRuns.recordFailedResult({
-        agentRunId: run.id,
-        resultId: result.id,
-        documentId: expected.documentId,
-        definitionId: LIVE2D_LAYERS_STATE_ID,
-        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-        baseRowVersion,
-        baseContentHash: expected.baseContentHash,
-        intent: expected.intent,
-        operationSource: 'ai',
-        proposalSchema: LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
-        proposalHash,
-        context,
-        evidence: {
-          ...result.evidence,
-          kind: result.kind,
-          label: result.label,
-          failureReason: failureReason.slice(0, 500)
-        }
-      })
-    } catch (error) {
-      if (
-        error instanceof AppError &&
-        (error.code === 'LIVE2D_EDIT_RUN_STALE' || error.code === 'RESOURCE_NOT_FOUND')
-      ) {
-        return
-      }
-      throw error
-    }
   }
 
   private candidateContext(

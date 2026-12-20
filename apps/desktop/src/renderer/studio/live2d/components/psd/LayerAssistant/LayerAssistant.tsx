@@ -85,6 +85,11 @@ function evidenceSummary(candidate: Live2DEditRunDto): string | null {
   return value.length > 0 ? value : null
 }
 
+/** 已处理或失败的候选不再占用对话流。 */
+function isSettledCandidate(candidate: Live2DEditRunDto): boolean {
+  return candidate.status === 'accepted' || candidate.status === 'rejected' || candidate.status === 'failed'
+}
+
 /** 仅保留影响接受的状态提示；内部质量校验与越界细节不进入候选卡。 */
 function reviewNotice(review: LayerCandidateReview): string | null {
   if (review.stale) return '改动已过期，请重新生成。'
@@ -587,10 +592,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const candidates = React.useMemo(
     () =>
       allCandidates.filter(
-        (candidate) =>
-          sessionRunIds.has(candidate.agentRunId) &&
-          candidate.status !== 'accepted' &&
-          candidate.status !== 'rejected'
+        (candidate) => sessionRunIds.has(candidate.agentRunId) && !isSettledCandidate(candidate)
       ),
     [allCandidates, sessionRunIds]
   )

@@ -277,12 +277,11 @@ describe('live2d layer state run', () => {
         const items = ctx.services.live2dEditRuns
           .listForDocument(fixture.layersDocument.id)
           .filter((candidate) => candidate.proposalSchema === LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA)
-        return items.length === 2 ? items : null
+        return items.length === 1 ? items : null
       })
-      expect(candidates).toHaveLength(2)
+      expect(candidates).toHaveLength(1)
       expect(candidates.every((candidate) => candidate.agentRunId === started.agentRunId)).toBe(true)
       const ready = candidates.find((candidate) => candidate.resultId === 'eyes.closed')!
-      const failed = candidates.find((candidate) => candidate.resultId === 'smile')!
       expect(ready).toMatchObject({
         status: 'preview_ready',
         candidateState: null,
@@ -315,11 +314,7 @@ describe('live2d layer state run', () => {
       expect(ready.beforeAssetIds).toHaveLength(1)
       expect(ready.afterAssetIds).toHaveLength(1)
       expect(ready.beforeAssetIds[0]).not.toBe(ready.afterAssetIds[0])
-      expect(failed).toMatchObject({
-        status: 'failed',
-        candidateOperations: null,
-        evidence: expect.objectContaining({ failureReason: '缺少微笑参考图', label: '微笑' })
-      })
+      expect(candidates.some((candidate) => candidate.resultId === 'smile')).toBe(false)
 
       const events = await ctx.services.agent.store.readEvents(started.agentRunId, 0)
       const results = events
@@ -355,7 +350,7 @@ describe('live2d layer state run', () => {
       })
       expect(acceptedState.items.filter((item) => item.id.startsWith('l_'))).toHaveLength(4)
       const afterAccept = ctx.services.live2dEditRuns.listForDocument(fixture.layersDocument.id)
-      expect(afterAccept.find((candidate) => candidate.resultId === 'smile')?.status).toBe('failed')
+      expect(afterAccept.find((candidate) => candidate.resultId === 'smile')).toBeUndefined()
       expect(afterAccept.find((candidate) => candidate.resultId === 'eyes.closed')?.status).toBe('accepted')
     } finally {
       await ctx.close()
