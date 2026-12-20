@@ -20,9 +20,9 @@ export type { TabItem, TabListProps } from './TabList'
 export { Breadcrumb } from './Breadcrumb'
 export type { BreadcrumbItem, BreadcrumbProps } from './Breadcrumb'
 
-/** 承载动作而非页面跳转的分组菜单。 */
+/** 承载动作而非页面跳转的分组菜单；传入视口坐标时作为指针定位菜单使用。 */
 export { Menu } from './Menu'
-export type { MenuGroup, MenuItem, MenuProps } from './Menu'
+export type { MenuGroup, MenuItem, MenuPosition, MenuProps } from './Menu'
 
 /** 长列表底部的页码导航。 */
 export { Pagination } from './Pagination'

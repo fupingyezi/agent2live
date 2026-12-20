@@ -243,3 +243,65 @@ describe('navigation', () => {
     expect(within(steps).getByText('分层').closest('[data-state="current"]')).not.toBeNull()
   })
 })
+
+describe('pointer menu', () => {
+  it('opens at the pointer position and selects an item then closes', async () => {
+    const onDelete = vi.fn()
+    const onOpenChange = vi.fn()
+    render(
+      <Menu
+        label="图层操作"
+        position={{ x: 24, y: 48 }}
+        onOpenChange={onOpenChange}
+        groups={[
+          {
+            id: 'layer',
+            items: [{ id: 'remove', label: '删除图层', tone: 'danger', onSelect: onDelete }]
+          }
+        ]}
+      />
+    )
+    const menu = screen.getByRole('menu', { name: '图层操作' })
+    expect(menu).toBeVisible()
+    expect(menu.parentElement).toHaveStyle({ left: '24px', top: '48px' })
+    const item = screen.getByRole('menuitem', { name: '删除图层' })
+    expect(item).toHaveAttribute('data-tone', 'danger')
+    expect(item).toHaveFocus()
+    await userEvent.click(item)
+    expect(onDelete).toHaveBeenCalledOnce()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('closes on Escape and on outside pointerdown', async () => {
+    const onOpenChange = vi.fn()
+    render(
+      <Menu
+        label="图层操作"
+        position={{ x: 10, y: 10 }}
+        onOpenChange={onOpenChange}
+        groups={[
+          {
+            id: 'layer',
+            items: [
+              { id: 'locked', label: '锁定图层', disabled: true, onSelect: vi.fn() },
+              { id: 'remove', label: '删除图层', onSelect: vi.fn() }
+            ]
+          }
+        ]}
+      />
+    )
+    expect(screen.getByRole('menuitem', { name: '删除图层' })).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+    fireEvent.pointerDown(document.body)
+    expect(onOpenChange).toHaveBeenCalledTimes(2)
+    fireEvent.pointerDown(screen.getByRole('menu', { name: '图层操作' }))
+    expect(onOpenChange).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders nothing without a position', () => {
+    const { container } = render(<Menu label="图层操作" position={null} onOpenChange={vi.fn()} groups={[]} />)
+    expect(container).toBeEmptyDOMElement()
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+})

@@ -5,6 +5,26 @@
   gap: var(--a2l-space-1);
 }
 
+.pointerMenu {
+  position: fixed;
+  z-index: 60;
+  min-width: 180px;
+  padding: var(--a2l-space-2);
+  color: var(--a2l-color-text);
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-card-sm);
+  box-shadow: var(--a2l-shadow-popover);
+  animation: pointer-menu-in var(--a2l-motion-fast) var(--a2l-ease-standard);
+}
+
+@keyframes pointer-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
 .group {
   display: flex;
   flex-direction: column;
