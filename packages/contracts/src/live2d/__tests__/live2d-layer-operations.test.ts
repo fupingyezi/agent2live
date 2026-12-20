@@ -490,3 +490,53 @@ describe('validateLayerOperations', () => {
     expect(withoutEyes.validation.passed).toBe(false)
   })
 })
+
+describe('remove_layer and layer states', () => {
+  function stateDocument(): Live2DLayerDocumentState {
+    const base = layerDocument()
+    return {
+      ...base,
+      items: [
+        ...base.items,
+        layerItem({
+          id: 'l5',
+          name: 'closed eyes',
+          role: 'eyes',
+          source: { kind: 'layer_state' }
+        })
+      ],
+      layerStates: [
+        {
+          id: 'eyes.closed',
+          label: '闭眼',
+          showLayerIds: ['l5'],
+          hideLayerIds: ['l3'],
+          source: 'auto',
+          editRunId: 'run-1'
+        }
+      ]
+    }
+  }
+
+  it('drops a state whose only visible layer is removed', () => {
+    const next = applyLayerOperations(stateDocument(), [{ type: 'remove_layer', layerId: 'l5' }])
+    expect(next.items.some((item) => item.id === 'l5')).toBe(false)
+    expect(next.layerStates).toBeUndefined()
+    expect(live2dLayerDocumentStateSchema.safeParse(next).success).toBe(true)
+  })
+
+  it('prunes removed base layers from state visibility lists', () => {
+    const next = applyLayerOperations(stateDocument(), [{ type: 'remove_layer', layerId: 'l3' }])
+    expect(next.layerStates).toEqual([
+      {
+        id: 'eyes.closed',
+        label: '闭眼',
+        showLayerIds: ['l5'],
+        hideLayerIds: [],
+        source: 'auto',
+        editRunId: 'run-1'
+      }
+    ])
+    expect(live2dLayerDocumentStateSchema.safeParse(next).success).toBe(true)
+  })
+})

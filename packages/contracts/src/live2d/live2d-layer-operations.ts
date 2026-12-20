@@ -237,6 +237,29 @@ function layerLocked(layerId: string): LayerOperationBlocker {
   return { code: 'LAYER_LOCKED', layerId, message: `layer is locked: ${layerId}` }
 }
 
+function lastLayerBlocker(layerId: string): LayerOperationBlocker {
+  return {
+    code: 'INVALID_INDEX',
+    layerId,
+    message: 'layer document must keep at least one layer'
+  }
+}
+
+/** 删除图层时同步清理状态定义里的引用；只显示该层的状态随图层一起消失。 */
+function pruneLayerStateReferences(
+  layerStates: Live2DLayerStateDefinition[] | undefined,
+  layerId: string
+): Live2DLayerStateDefinition[] | undefined {
+  if (layerStates === undefined) return undefined
+  const pruned = layerStates.flatMap((state) => {
+    if (!state.showLayerIds.includes(layerId) && !state.hideLayerIds.includes(layerId)) return [state]
+    const showLayerIds = state.showLayerIds.filter((id) => id !== layerId)
+    if (showLayerIds.length === 0) return []
+    return [{ ...state, showLayerIds, hideLayerIds: state.hideLayerIds.filter((id) => id !== layerId) }]
+  })
+  return pruned.length === 0 ? undefined : pruned
+}
+
 function simulate(
   baseState: Live2DLayerDocumentState,
   operations: readonly unknown[],
@@ -375,14 +398,11 @@ function simulate(
       }
       case 'remove_layer': {
         if (items.length === 1) {
-          blockers.push({
-            code: 'INVALID_INDEX',
-            layerId: operation.layerId,
-            message: 'layer document must keep at least one layer'
-          })
+          blockers.push(lastLayerBlocker(operation.layerId))
           break
         }
         items = items.filter((_, position) => position !== index)
+        layerStates = pruneLayerStateReferences(layerStates, operation.layerId)
         break
       }
       case 'replace_layer_pixels': {
@@ -413,7 +433,7 @@ function simulate(
     state: {
       ...baseState,
       items,
-      ...(layerStates === undefined ? {} : { layerStates }),
+      ...(layerStates === undefined ? { layerStates: undefined } : { layerStates }),
       validation: validationForItems(items, layerStates)
     },
     blockers
