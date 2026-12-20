@@ -221,6 +221,13 @@ export function startSeeThroughRun(
 }
 
 /** 绑定助手冻结意图、目标部件与发起时的文档版本；候选由运行收尾后写入编辑运行集合。 */
+export function bindRigDocument(documentId: string, rowVersion: number): Promise<Live2DDocumentDto> {
+  return live2dApi.request<Live2DDocumentDto>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/bind`,
+    { method: 'POST', ifMatch: rowVersion }
+  )
+}
+
 export function startRigAgentRun(
   documentId: string,
   input: StartLive2DRigAgentRunInput,

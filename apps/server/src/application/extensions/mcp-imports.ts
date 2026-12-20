@@ -133,6 +133,22 @@ function restoreSnapshot(
   })()
 }
 
+function validateImportSources(
+  normalized: ReturnType<typeof normalizeMcpImport>,
+  toolSource: ToolSourceService
+) {
+  for (const candidate of normalized.candidates) {
+    const config = candidate.config
+    if (toolSource.isBuiltin?.(config.id))
+      throw new AppError('MCP_IMPORT_INVALID', { reason: 'reserved_builtin_source' })
+    const secretValues =
+      config.transport === 'stdio' ? Object.values(config.env) : Object.values(config.headers)
+    if (secretValues.some((value) => !value.startsWith('secret:'))) {
+      throw new AppError('MCP_IMPORT_INVALID', { reason: 'secret_broker_required' })
+    }
+  }
+}
+
 export function createMcpImportService(input: {
   db: Database.Database
   clock: Clock
@@ -158,14 +174,7 @@ export function createMcpImportService(input: {
           reason: normalized.issues[0]?.code ?? 'invalid_import'
         })
       }
-      for (const candidate of normalized.candidates) {
-        const config = candidate.config
-        const secretValues =
-          config.transport === 'stdio' ? Object.values(config.env) : Object.values(config.headers)
-        if (secretValues.some((value) => !value.startsWith('secret:'))) {
-          throw new AppError('MCP_IMPORT_INVALID', { reason: 'secret_broker_required' })
-        }
-      }
+      validateImportSources(normalized, input.toolSource)
       const ids = [...new Set(normalized.candidates.map((candidate) => candidate.config.id))]
       const placeholders = ids.map(() => '?').join(', ')
       const snapshot =

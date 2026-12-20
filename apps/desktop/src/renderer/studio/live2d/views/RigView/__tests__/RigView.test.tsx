@@ -19,6 +19,7 @@ import type {
 
 const queryApi = vi.hoisted(() => ({
   listLive2DDocuments: vi.fn(),
+  getRigCapabilities: vi.fn(async () => ({ available: true, requiresProject: false, reason: null })),
   listModelBuilds: vi.fn(),
   listRigAgentRuns: vi.fn(),
   getLive2DVersion: vi.fn(),
@@ -28,7 +29,7 @@ const queryApi = vi.hoisted(() => ({
 vi.mock('../../../api/queries', () => queryApi)
 
 const mutationApi = vi.hoisted(() => ({
-  patchLive2DDocument: vi.fn(),
+  bindRigDocument: vi.fn(),
   startRigAgentRun: vi.fn(),
   acceptEditRun: vi.fn(),
   rejectEditRun: vi.fn(),
@@ -49,6 +50,7 @@ const runtimeApi = vi.hoisted(() => ({
 vi.mock('@agent2live/live2d-runtime', () => runtimeApi)
 
 vi.mock('@studio/hooks', () => ({
+  useAssetUrl: (id: string | null) => ({ url: id ? '/test-assets/' + id : null, isLoading: false }),
   useJob: () => ({ data: null, isPending: false, isError: false })
 }))
 
@@ -337,7 +339,7 @@ beforeEach(() => {
     modelUrl: `agent2live-model://models/${buildId}/Haru.model3.json`,
     entry: 'Haru.model3.json'
   }))
-  mutationApi.patchLive2DDocument
+  mutationApi.bindRigDocument
     .mockReset()
     .mockImplementation(async () => documents.find((document) => document.kind === 'rig') ?? documents[1])
   mutationApi.startRigAgentRun
@@ -537,15 +539,9 @@ describe('RigView', () => {
 
     await user.click(complete)
     await waitFor(() => {
-      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+      expect(mutationApi.bindRigDocument).toHaveBeenCalledTimes(1)
     })
-    expect(mutationApi.patchLive2DDocument.mock.calls[0]?.[1]).toMatchObject({
-      schema: 'live2d-rig-document/1',
-      sourceLayerContentHash: LAYER_HASH,
-      needsRebind: false,
-      parameters: [],
-      parts: []
-    })
+    expect(mutationApi.bindRigDocument).toHaveBeenCalledWith('doc_rig', 5)
   })
 
   it('marks the rig bound to the current layer content hash', async () => {
@@ -561,20 +557,9 @@ describe('RigView', () => {
     await user.click(actions.getByRole('button', { name: '重新绑定' }))
 
     await waitFor(() => {
-      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+      expect(mutationApi.bindRigDocument).toHaveBeenCalledTimes(1)
     })
-    const [documentId, state, rowVersion] = mutationApi.patchLive2DDocument.mock.calls[0] as [
-      string,
-      Record<string, unknown>,
-      number
-    ]
-    expect(documentId).toBe('doc_rig')
-    expect(rowVersion).toBe(5)
-    expect(state).toMatchObject({
-      schema: 'live2d-rig-document/1',
-      sourceLayerContentHash: LAYER_HASH,
-      needsRebind: false
-    })
+    expect(mutationApi.bindRigDocument).toHaveBeenCalledWith('doc_rig', 5)
   })
 
   it('shows a failed rebind in the global notification region', async () => {
@@ -583,7 +568,7 @@ describe('RigView', () => {
       documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
       documentOf('doc_rig', 'rig', rigDocumentState(OTHER_LAYER_HASH, true), OTHER_LAYER_HASH, 5)
     ]
-    mutationApi.patchLive2DDocument.mockRejectedValueOnce(new Error('重新绑定失败'))
+    mutationApi.bindRigDocument.mockRejectedValueOnce(new Error('重新绑定失败'))
     renderPage()
     await waitForPage()
 
@@ -661,13 +646,9 @@ describe('RigView', () => {
     await user.click(actions.getByRole('button', { name: '重新构建' }))
 
     await waitFor(() => {
-      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+      expect(mutationApi.bindRigDocument).toHaveBeenCalledTimes(1)
     })
-    expect(mutationApi.patchLive2DDocument.mock.calls[0]?.[1]).toMatchObject({
-      schema: 'live2d-rig-document/1',
-      sourceLayerContentHash: LAYER_HASH,
-      needsRebind: false
-    })
+    expect(mutationApi.bindRigDocument).toHaveBeenCalledWith('doc_rig', 5)
     await waitFor(() => {
       expect(mutationApi.startModelBuild).toHaveBeenCalledTimes(1)
     })
@@ -931,4 +912,78 @@ describe('RigView', () => {
     expect(actions.getByRole('button', { name: '已完成' })).toBeDisabled()
     expect(screen.queryByText(/交给桌宠|handed_off|桌宠已加载/)).not.toBeInTheDocument()
   })
+})
+
+it('retries the managed service and requires a saved project before starting the assistant', async () => {
+  chatApi.sessionId = null
+  chatApi.runIds = []
+  queryApi.getRigCapabilities
+    .mockResolvedValueOnce({ available: false, requiresProject: true, reason: null })
+    .mockResolvedValueOnce({ available: true, requiresProject: true, reason: null })
+  const user = userEvent.setup()
+  renderPage()
+  const retry = await screen.findByRole('button', { name: '重试' })
+  const generate = () => screen.getByRole('button', { name: '从当前图层生成绑定工程' })
+  expect(generate()).toBeDisabled()
+  await user.click(retry)
+  await waitFor(() => expect(generate()).toBeEnabled())
+  await user.type(screen.getByRole('textbox', { name: '绑定意图' }), '调整眨眼幅度')
+  expect(screen.getByRole('button', { name: '开始 AI 绑定建议' })).toBeDisabled()
+  await user.click(generate())
+  expect(mutationApi.bindRigDocument).toHaveBeenCalledWith('doc_rig', 4)
+  expect(mutationApi.startRigAgentRun).not.toHaveBeenCalled()
+})
+
+it('shows a late candidate and rebuilds once after accepting without another confirmation', async () => {
+  const user = userEvent.setup()
+  const { client } = renderPage()
+  await waitForPage()
+  expect(screen.queryByText('接受并重建')).not.toBeInTheDocument()
+  candidates = [candidate()]
+  await client.invalidateQueries({ queryKey: live2dKeys.rigAgentRuns('doc_rig') })
+  const card = await screen.findByTestId('rig-candidate-edit_run_1')
+  expect(within(card).getByText(/等待接受/)).toBeInTheDocument()
+  mutationApi.acceptEditRun.mockImplementationOnce(async () => {
+    candidates = []
+    return documents[1]
+  })
+  await user.click(within(card).getByRole('button', { name: '接受并重建' }))
+  await waitFor(() => expect(mutationApi.startModelBuild).toHaveBeenCalledTimes(1))
+  expect(mutationApi.acceptEditRun).toHaveBeenCalledExactlyOnceWith('doc_rig', 'edit_run_1', 4)
+  expect(mutationApi.bindRigDocument).not.toHaveBeenCalled()
+  expect(screen.queryByTestId('rig-candidate-edit_run_1')).not.toBeInTheDocument()
+})
+
+it('keeps the candidate available and never builds if acceptance fails', async () => {
+  candidates = [candidate()]
+  mutationApi.acceptEditRun.mockRejectedValueOnce(new Error('版本冲突'))
+  renderPage()
+  const user = userEvent.setup()
+  const submit = await screen.findByRole('button', { name: '接受并重建' })
+  await user.click(submit)
+  await waitFor(() => expect(submit).toBeEnabled())
+  expect(mutationApi.startModelBuild).not.toHaveBeenCalled()
+  expect(screen.getByText('接受改动')).toBeEnabled()
+})
+
+it('restores pending review on reopening without selecting a historical chat or resending intent', async () => {
+  chatApi.sessionId = null
+  chatApi.runIds = []
+  candidates = [
+    candidate({ beforeAssetIds: ['before1', 'before2'], afterAssetIds: ['after1', 'after2'] }),
+    candidate({ id: 'old', status: 'accepted' }),
+    candidate({ id: 'expired', baseRowVersion: 2 })
+  ]
+  renderPage()
+  const card = await screen.findByTestId('rig-candidate-edit_run_1')
+  expect(within(card).getAllByAltText('修改前')).toHaveLength(2)
+  expect(within(card).getAllByAltText('修改后')).toHaveLength(2)
+  expect(screen.queryByTestId('rig-candidate-old')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('rig-candidate-expired')).not.toBeInTheDocument()
+  expect(screen.getByText('待确认')).toBeInTheDocument()
+  expect(mutationApi.startRigAgentRun).not.toHaveBeenCalled()
+  const user = userEvent.setup()
+  await user.click(within(card).getByRole('button', { name: '接受改动' }))
+  await waitFor(() => expect(mutationApi.acceptEditRun).toHaveBeenCalledTimes(1))
+  expect(mutationApi.startModelBuild).not.toHaveBeenCalled()
 })

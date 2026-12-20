@@ -294,13 +294,7 @@ export function registerDomainRoutes(
       live2dLayerAgent: services.live2dLayerAgent,
       live2dSeeThrough: services.live2dSeeThrough
     })
-    registerLive2DRigRoutes(scope, {
-      live2dBuildJobs: services.live2dBuildJobs,
-      live2dBuilds: services.live2dBuilds,
-      live2dModelImports: services.live2dModelImports,
-      live2dModelPreviews: services.live2dModelPreviews,
-      live2dRigAgent: services.live2dRigAgent
-    })
+    registerLive2DRigRoutes(scope, services)
     registerPetModelImportRoutes(scope, { modelImports: services.petModelImports })
     registerPetLaunchRoutes(scope, { launches: services.petLaunches })
     registerPetChatRoutes(scope, { chat: services.petChat })

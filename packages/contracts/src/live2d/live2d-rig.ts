@@ -59,6 +59,11 @@ export const live2dRigDocumentStateSchema = z
     schema: z.literal(LIVE2D_RIG_DOCUMENT_SCHEMA),
     sourceLayerContentHash: rigHashSchema.nullable(),
     needsRebind: z.boolean(),
+    // Only the server can attach a saved project. Its content hash is also the blob key.
+    psd2live: z
+      .object({ version: z.string().min(1).max(128), sha256: rigHashSchema })
+      .strict()
+      .optional(),
     binderStateAssetId: z.string().min(1).max(64).nullable(),
     parameters: z.array(live2dRigParameterSchema).max(LIVE2D_RIG_MAX_PARAMETERS),
     parts: z.array(live2dRigPartSchema).max(LIVE2D_RIG_MAX_PARTS),

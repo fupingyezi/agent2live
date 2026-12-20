@@ -11,6 +11,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 
 export const PSD2LIVE_CLI_MANIFEST = 'psd2live-cli.json'
@@ -196,6 +197,20 @@ export function stagePsd2LiveBundle(options = {}) {
   mkdirSync(stageDir, { recursive: true, mode: 0o755 })
   stageJre(stageDir, runArgs.javaPath)
   const classpath = stageClasspath(source, stageDir, runArgs.classpath)
+  const javac = join(dirname(runArgs.javaPath), process.platform === 'win32' ? 'javac.exe' : 'javac')
+  const compiler = spawnSync(
+    javac,
+    [
+      '-proc:none',
+      '-cp',
+      runArgs.classpath.join(delimiter),
+      '-d',
+      join(stageDir, 'bridge'),
+      fileURLToPath(new URL('./Agent2LiveMcp.java', import.meta.url))
+    ],
+    { stdio: 'inherit' }
+  )
+  if (compiler.status !== 0) fail('PSD2LIVE_MCP_COMPILE_FAILED', String(compiler.status))
   const hasResources = copyOptionalDir(runArgs.resourcesDir, join(stageDir, 'resources'))
   const hasRuntime = copyOptionalDir(runArgs.runtimeDir, join(stageDir, 'runtime'))
   for (const license of ['LICENSE', 'THIRD_PARTY_NOTICES.md']) {
@@ -242,5 +257,6 @@ export function assertPsd2LiveBundle(root) {
   for (const entry of manifest.classpath) {
     if (!isFile(join(root, entry))) fail('PSD2LIVE_BUNDLE_JAR_MISSING', entry)
   }
+  if (!isFile(join(root, 'bridge', 'Agent2LiveMcp.class'))) fail('PSD2LIVE_BUNDLE_MCP_MISSING', root)
   return manifest
 }

@@ -38,6 +38,8 @@ interface ModelDefinitionBase {
    */
   systemPromptVersion?: string
   allowedTools: readonly string[]
+  /** 按服务选用本次发现且已经批准的 MCP 工具。 */
+  mcpServers?: readonly string[]
   outputSchema: z.ZodType<unknown>
   /** 模型输出不符合契约时允许的修复轮数；未声明时允许 1 次。 */
   outputRepairAttempts?: number

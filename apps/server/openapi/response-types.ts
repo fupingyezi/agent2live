@@ -510,6 +510,12 @@ export interface Live2DLayerAgentRunStartResult {
   sessionId: string
 }
 
+export interface Live2DRigCapabilities {
+  requiresProject: boolean
+  available: boolean
+  reason: string | null
+}
+
 export interface Live2DRigAgentRunStartResult {
   agentRunId: string
   sessionId: string
@@ -1261,6 +1267,7 @@ export const responseTypeNames = [
   'Live2DLayerRunSummaryDto',
   'Live2DLayerRunListResponse',
   'Live2DLayerAgentRunStartResult',
+  'Live2DRigCapabilities',
   'Live2DRigAgentRunStartResult',
   'JobDto',
   'JobEventDto',

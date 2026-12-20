@@ -29,6 +29,8 @@ function walkLinks(dir, found = []) {
 
 run('pnpm', ['--filter', '@agent2live/server', 'build'])
 run('pnpm', ['--filter', '@agent2live/desktop', 'build'])
+const core = resolve('apps/desktop/out/renderer/live2d/live2dcubismcore.min.js')
+if (!existsSync(core) || statSync(core).size < 100000) throw new Error('PACKAGED_CUBISM_CORE_MISSING')
 
 // electron-builder cannot follow pnpm's workspace symlinks into a packaged app.
 // Stage a self-contained copy of the server runtime (real dependency files).
@@ -88,6 +90,12 @@ const packagedSkill = assertBundledSkillFiles(join(server, 'skills'))
 console.log(`packaged bundled skill: ${packagedSkill}`)
 const packagedPsd2Live = assertPsd2LiveBundle(join(contents, 'Resources', 'psd2live'))
 console.log(`packaged PSD2Live: ${packagedPsd2Live.version} (${packagedPsd2Live.classpath.length} jars)`)
+run('pnpm', [
+  'exec',
+  'tsx',
+  'apps/server/scripts/check-psd2live-mcp.ts',
+  resolve(contents, 'Resources', 'psd2live')
+])
 const native = walk(server, (file) => file.endsWith('.node') || file.endsWith('.dylib'))
 const hasSqlite =
   native.some((file) => file.endsWith('darwin-arm64.node') || file.includes('better_sqlite3.node')) &&

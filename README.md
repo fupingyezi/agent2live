@@ -67,6 +67,26 @@ pnpm dev
 2. 进入角色，按立绘、分层、PSD 图层、绑定四段依次完成。
 3. 交付模型后，在侧栏「桌宠」创建桌宠并上桌。
 
+### Live2D 绑定助手
+
+打包应用自带 PSD2Live 和 Cubism Core。开发时默认查找同级 `../psd2live`，也可在项目根目录
+`.env` 设置 `PSD2LIVE_DIR` 指向 PSD2Live 源码目录。开发环境需具备该项目的 Java 和 Gradle 构建条件。
+应用自动注册和启动内置 MCP。在「工具与技能」中可以查看 PSD2Live 的连接状态和工具数量。
+助手按服务接入动态发现的全部工具。PSD2Live 3.4.0 的 CORE 配置提供 25 个顶层工具，
+通过 `workspace_list_operations` 分页列出 190 项操作，并可用 `workspace_call` 调用。数量随服务版本变化。
+
+旧项目先在绑定工作台生成绑定。助手可在工程副本上编辑参数、变形器、网格、部件与物理等内容。
+同一轮调用共享工程副本，临时文件仅在本轮工作目录内可用。
+例如要让手中的道具跟手移动，可指定托住道具的那只手和需要一起移动的道具图层。改挂会替换网格原先继承的动作。
+在「绑定改动」卡片中检查前后图，点击「接受并重建」可更新画布。「接受改动」仅保存工程，可稍后手动重建。
+重新打开工作台时，当前版本待确认的改动会显示在助手中，无需再次发送指令。重新绑定会从当前 PSD 建立新工程，不自动迁移旧调整。
+
+使用可生成 `warp:DeformBodyXY` 的分层 PSD 验证真实绑定、预览与模型导出，测试中的对话模型使用固定响应。
+
+```sh
+PSD2LIVE_DIR=../psd2live AGENT2LIVE_RIG_SMOKE_PSD=/path/to/fixture.psd pnpm exec vitest run apps/server/tests/integration/live2d/live2d-rig-ai.test.ts -t 'binds, previews|discovers the built-in MCP'
+```
+
 ### 常见问题
 
 - **模型预览空白或报缺少 Core**：确认已执行上面的 Cubism Core 预置脚本。

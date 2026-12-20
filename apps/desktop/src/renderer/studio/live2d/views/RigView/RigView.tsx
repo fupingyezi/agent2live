@@ -17,17 +17,16 @@ import {
 import { live2dKeys } from '../../api/keys'
 import {
   cancelModelBuildJob,
-  patchLive2DDocument,
+  bindRigDocument,
   requestModelHandoffReady,
   startModelBuild,
   undoLive2DDocument
 } from '../../api/mutations'
-import { getModelPreview, listLive2DDocuments, listModelBuilds } from '../../api/queries'
+import { getRigCapabilities, getModelPreview, listLive2DDocuments, listModelBuilds } from '../../api/queries'
 import type { ModelBuildDto } from '../../api/types'
 import { readLayerDocumentStatus } from '../../layer-document-status'
 import { live2dHref } from '../../view-state'
 import {
-  boundRigState,
   buildCanvasTransform,
   buildFailureMessage,
   buildStartBlockReason,
@@ -148,14 +147,7 @@ export const RigView: React.FC<RigViewProps> = ({
   }, [builds, rebuildTargetId])
 
   const previewBuild = isPreviewableBuild(selectedBuild) ? selectedBuild : null
-  const previewQuery = useQuery({
-    queryKey: live2dKeys.buildPreview(previewBuild?.id ?? ''),
-    queryFn: ({ signal }) => {
-      if (previewBuild === null) throw new Error('preview build is missing')
-      return getModelPreview(previewBuild.id, signal)
-    },
-    enabled: previewBuild !== null
-  })
+  const previewQuery = useBuildPreview(previewBuild)
 
   const updatingBuild =
     builds.find((build) => build.status === 'queued' || build.status === 'running') ?? null
@@ -175,16 +167,18 @@ export const RigView: React.FC<RigViewProps> = ({
   const externalImport = selectedBuild?.sourceKind === 'external_import'
   const bindingNotice = externalImport ? null : rigBindingNotice(rigState, layerContentHash, layerDocument)
   const delivered = selectedBuild?.status === 'handoff_ready'
-  const bindingSteps =
-    layerDocument !== null && layerDocument.rowVersion > 1
-      ? ` ${String(layerDocument.rowVersion - 1)} 步`
-      : ''
-  const bindingAssistantText =
-    bindingNotice === null
-      ? null
-      : bindingNotice.phase === 'unbound'
-        ? '当前图层已就绪，完成绑定后才能构建模型。'
-        : `图层改过${bindingSteps}，绑定用的是改动前的内容。重新绑定沿用参数和动作配置，只重算网格与物理；当前模型仍可使用，重新绑定后再次构建会更新模型。`
+  const service = useBindingService(
+    !!rigDocument && !buildsQuery.isPending,
+    externalImport,
+    !!rigState?.psd2live
+  )
+  const bindingAssistantText = bindingMessage(
+    service,
+    bindingNotice,
+    busy,
+    selectedBuild,
+    rigDocument?.contentHash
+  )
 
   const selectedBuildIdentity =
     selectedBuild === null ? null : `${selectedBuild.id}:${selectedBuild.inputHash}`
@@ -240,9 +234,8 @@ export const RigView: React.FC<RigViewProps> = ({
 
   const markBound = (): void => {
     if (rigDocument === null || rigState === null || layerDocument === null) return
-    const next = boundRigState(rigState, layerDocument.contentHash, layerState?.items ?? null)
     void runAction('bind', async () => {
-      await patchLive2DDocument(rigDocument.id, next, rigDocument.rowVersion)
+      await bindRigDocument(rigDocument.id, rigDocument.rowVersion)
       await refreshDocuments()
     })
   }
@@ -391,8 +384,7 @@ export const RigView: React.FC<RigViewProps> = ({
     void runAction('build', async () => {
       // 绑定落后于图层时先同步，构建读取的绑定 hash 必须与当前图层一致。
       if (bindingNotice !== null) {
-        const next = boundRigState(rigState, layerContentHash, layerState.items)
-        await patchLive2DDocument(rigDocument.id, next, rigDocument.rowVersion)
+        await bindRigDocument(rigDocument.id, rigDocument.rowVersion)
         await refreshDocuments()
       }
       const started = await startModelBuild(
@@ -407,10 +399,9 @@ export const RigView: React.FC<RigViewProps> = ({
       await queryClient.invalidateQueries({ queryKey: live2dKeys.builds(versionId) })
     })
   }
-  const canUpdateBinding = rigDocument !== null && rigState !== null && layerState !== null && busy === null
+  const canUpdateBinding = layerState !== null && busy === null && !service.unavailable && !updating
   const activeExperienceLabel = EXPERIENCE_ROWS.find((row) => row.id === activeExperience)?.label ?? '待机'
   const busyForActions = busy !== null
-  const canUndo = busy !== null || rigDocument === null
   // 构建通过校验即可完成；体验验收证据不再作为完成前置条件。
   const completableBuild =
     selectedBuild !== null && selectedBuild.status === 'validation_pending' ? selectedBuild : null
@@ -444,6 +435,12 @@ export const RigView: React.FC<RigViewProps> = ({
       inspectorSize="344px"
       inspector={
         <div className={styles.inspector}>
+          <BindingControls
+            service={service}
+            hasNotice={bindingNotice !== null}
+            canUpdateBinding={canUpdateBinding}
+            markBound={markBound}
+          />
           <RigAssistant
             versionId={versionId}
             versionNumber={versionNumber ?? null}
@@ -454,8 +451,10 @@ export const RigView: React.FC<RigViewProps> = ({
             modelUpdating={updating}
             delivered={delivered}
             activeExperienceLabel={activeExperienceLabel}
+            startBlocked={service.blocked || bindingNotice !== null}
             bindingAssistantText={bindingAssistantText}
             layersHref={layersHref}
+            {...(startBlockReason === null && !externalImport ? { onRebuildAccepted: startBuild } : {})}
             onLayerRootCauseChange={handleLayerRootCauseChange}
           />
         </div>
@@ -484,7 +483,7 @@ export const RigView: React.FC<RigViewProps> = ({
             </>
           ) : layerRootCause !== null ? (
             <>
-              <Button variant="secondary" size="sm" disabled={canUndo} onClick={undoEdit}>
+              <Button variant="secondary" size="sm" disabled={busyForActions} onClick={undoEdit}>
                 撤销修改
               </Button>
               {rebuildButton}
@@ -494,7 +493,7 @@ export const RigView: React.FC<RigViewProps> = ({
             </>
           ) : delivered ? (
             <>
-              <Button variant="secondary" size="sm" disabled={canUndo} onClick={undoEdit}>
+              <Button variant="secondary" size="sm" disabled={busyForActions} onClick={undoEdit}>
                 撤销修改
               </Button>
               {rebuildButton}
@@ -504,7 +503,7 @@ export const RigView: React.FC<RigViewProps> = ({
             </>
           ) : (
             <>
-              <Button variant="secondary" size="sm" disabled={canUndo} onClick={undoEdit}>
+              <Button variant="secondary" size="sm" disabled={busyForActions} onClick={undoEdit}>
                 撤销修改
               </Button>
               {rebuildButton}
@@ -607,4 +606,88 @@ export const RigView: React.FC<RigViewProps> = ({
       </div>
     </WorkbenchLayout>
   )
+}
+
+function useBindingService(enabled: boolean, externalImport: boolean, hasProject: boolean) {
+  const capabilities = useQuery({
+    queryKey: ['live2d', 'rig-capabilities'],
+    queryFn: ({ signal }) => getRigCapabilities(signal),
+    enabled: enabled && !externalImport,
+    staleTime: 60000,
+    retry: false
+  })
+  const unavailable = capabilities.isError || capabilities.data?.available === false
+  const legacyProject = !externalImport && capabilities.data?.requiresProject && !hasProject
+
+  return {
+    externalImport,
+    legacyProject,
+    unavailable,
+    reason: capabilities.data?.reason,
+    retry: capabilities.refetch,
+    blocked: externalImport || unavailable || !!legacyProject || capabilities.isPending,
+    hasProject
+  }
+}
+
+type BindingService = ReturnType<typeof useBindingService>
+
+function bindingMessage(
+  service: BindingService,
+  notice: ReturnType<typeof rigBindingNotice>,
+  busy: string | null,
+  build: ModelBuildDto | null,
+  hash?: string
+) {
+  if (service.externalImport) return '外部模型包没有可编辑的绑定工程。'
+  if (busy === 'bind') return '正在生成绑定工程…'
+  if (notice?.phase === 'unbound') return '当前图层已就绪，完成绑定后才能构建模型。'
+  if (notice) return '图层已改动。重新绑定会从当前图层生成新工程，旧工程的手动调整不会自动迁移。'
+  if (service.legacyProject) return '先生成绑定工程，再使用 AI 调整动作。'
+  if (service.hasProject && build?.inputManifest?.['rigContentHash'] !== hash)
+    return '绑定已保存，构建后可在模型中查看。'
+  return null
+}
+
+interface BindingControlsProps {
+  service: BindingService
+  hasNotice: boolean
+  canUpdateBinding: boolean
+  markBound: () => void
+}
+
+const BindingControls: React.FC<BindingControlsProps> = ({
+  service,
+  hasNotice,
+  canUpdateBinding,
+  markBound
+}) => {
+  return (
+    <>
+      {service.unavailable && !service.externalImport ? (
+        <InlineNotice tone="danger">
+          内置绑定服务{service.reason === 'tool_missing' ? '缺少编辑工具' : '启动失败'}。
+          <Button variant="quiet" size="sm" onClick={() => void service.retry()}>
+            重试
+          </Button>
+        </InlineNotice>
+      ) : null}
+      {service.legacyProject && !hasNotice ? (
+        <Button size="sm" variant="secondary" disabled={!canUpdateBinding} onClick={markBound}>
+          从当前图层生成绑定工程
+        </Button>
+      ) : null}
+    </>
+  )
+}
+
+function useBuildPreview(previewBuild: ModelBuildDto | null) {
+  return useQuery({
+    queryKey: live2dKeys.buildPreview(previewBuild?.id ?? ''),
+    queryFn: ({ signal }) => {
+      if (previewBuild === null) throw new Error('preview build is missing')
+      return getModelPreview(previewBuild.id, signal)
+    },
+    enabled: previewBuild !== null
+  })
 }

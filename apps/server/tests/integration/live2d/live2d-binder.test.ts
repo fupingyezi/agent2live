@@ -11,7 +11,7 @@ import {
   type BinderEvidence,
   type BinderResult
 } from '../../../src/domains/live2d/rig/binder'
-import { connectPsd2Live, type Psd2LiveOperation } from '../../../src/domains/live2d/rig/psd2live-client'
+import { connectPsd2Live } from '../../../src/domains/live2d/rig/psd2live-client'
 import {
   Psd2LiveWorkerManager,
   type Psd2LiveSpawnInput,
@@ -222,7 +222,7 @@ describe('psd2live binder error contracts', () => {
 })
 
 describe('psd2live client', () => {
-  it('rejects top-level tools outside the allowlist before contacting the server', async () => {
+  it('rejects top-level tools absent from discovery before contacting the server', async () => {
     const server = await startFakePsd2Live()
     cleanups.push(() => server.close())
     const client = await connectPsd2Live({ url: server.url, token: server.token })
@@ -235,13 +235,13 @@ describe('psd2live client', () => {
         { signal: new AbortController().signal, timeoutMs: 1_000 }
       )
     ).rejects.toMatchObject({
-      code: 'LIVE2D_BINDER_FAILED',
-      details: { step: 'protocol', reason: 'tool_not_allowed' }
+      code: 'LIVE2D_BINDER_UNAVAILABLE',
+      details: { reason: 'tool_missing' }
     })
     expect(server.calls).toHaveLength(0)
   })
 
-  it('rejects workspace operations outside the allowlist before contacting the server', async () => {
+  it('reports unknown operations from the workspace server', async () => {
     const server = await startFakePsd2Live()
     cleanups.push(() => server.close())
     const client = await connectPsd2Live({ url: server.url, token: server.token })
@@ -249,15 +249,15 @@ describe('psd2live client', () => {
 
     await expect(
       client.callOperation(
-        'project_delete_psd' as Psd2LiveOperation,
+        'unknown_operation',
         { request_id: 'req-1' },
         { signal: new AbortController().signal, timeoutMs: 1_000 }
       )
     ).rejects.toMatchObject({
       code: 'LIVE2D_BINDER_FAILED',
-      details: { step: 'protocol', reason: 'operation_not_allowed' }
+      details: { step: 'protocol', reason: 'UNKNOWN_OPERATION' }
     })
-    expect(server.calls).toHaveLength(0)
+    expect(server.calls[0]?.operation).toBe('unknown_operation')
   })
 
   it('validates tool result payloads instead of trusting free-form text', async () => {

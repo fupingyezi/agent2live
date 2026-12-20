@@ -6,6 +6,7 @@ import {
   hashCanonical,
   isId,
   live2dLayerDocumentStateSchema,
+  live2dRigDocumentStateSchema,
   newId,
   type Live2DStage,
   type ModelBuildDto,
@@ -199,12 +200,16 @@ export class Live2DBuildJobService {
     }
 
     try {
-      const psdBytes = await this.psdBytesOf(build, psdAssetId)
+      const project = live2dRigDocumentStateSchema.parse(build.rigState).psd2live
+      const psdBytes = project
+        ? this.deps.blobs.openRead(project.sha256)
+        : await this.psdBytesOf(build, psdAssetId)
       const workDir = join(this.deps.workRoot, buildId)
       await mkdir(workDir, { recursive: true })
       context.progress(5, 'binder')
       const result = await this.deps.binder.build({
         psdBytes,
+        archive: project !== undefined,
         rigState: build.rigState,
         workDir,
         signal: context.signal

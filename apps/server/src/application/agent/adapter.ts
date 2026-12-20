@@ -221,6 +221,15 @@ function indexAgentDomains(
   return byKind
 }
 
+// 外部错误可能携带连接参数，日志只保留稳定错误码。
+const failureCode = (error: unknown): string => {
+  if (typeof error === 'object' && error !== null) {
+    const code = (error as { code?: unknown }).code
+    if (typeof code === 'string') return code.slice(0, 64)
+  }
+  return error instanceof Error ? error.name : 'UNKNOWN'
+}
+
 export function createAgentRuntime(input: {
   db: Database.Database
   dataDir: string
@@ -294,14 +303,6 @@ export function createAgentRuntime(input: {
   let initialToolSourceReady: Promise<void> | null = null
   // 中断扫描可能先于后台来源同步完成；每次按当前列表解析，注册后的调用即可按外部副作用分类。
   const sideEffectOf = (toolId: string): ToolSideEffect | null => toolSideEffects(listToolHandles())(toolId)
-  // 外部错误可能携带连接参数；日志只保留稳定错误码，不写出原始 message。
-  const failureCode = (error: unknown): string => {
-    if (typeof error === 'object' && error !== null) {
-      const code = (error as { code?: unknown }).code
-      if (typeof code === 'string') return code.slice(0, 64)
-    }
-    return error instanceof Error ? error.name : 'UNKNOWN'
-  }
   /**
    * 同步持久化来源并重建外部工具集合。同步失败仍按数据库中的已批准记录注册，
    * 让上次进程留下的批准在来源暂时不可用时保持可解析；下一次同步再收敛状态。
@@ -315,18 +316,15 @@ export function createAgentRuntime(input: {
       console.error('mcp tool source sync failed', { code: failureCode(error) })
       results = []
     }
-    externalToolHandles.length = 0
+    const nextHandles: ToolHandle[] = []
     await registerApprovedMcpTools({
       toolSource,
-      registry: {
-        register: (handle) => {
-          externalToolHandles.push(handle)
-        }
-      },
+      registry: { register: (handle) => nextHandles.push(handle) },
       clock: input.clock,
       artifacts,
       ...(input.audit === undefined ? {} : { audit: input.audit })
     })
+    externalToolHandles.splice(0, externalToolHandles.length, ...nextHandles)
     return results
   }
 
@@ -346,7 +344,13 @@ export function createAgentRuntime(input: {
   function ensureToolSourcesReady(): Promise<void> {
     if (!toolSource) return Promise.resolve()
     initialToolSourceReady ??= syncToolSources()
-      .then(() => undefined)
+      .then((results) => {
+        // 内置服务可能正在编译或启动。下一轮按需重试，避免首次失败一直隐藏工具。
+        if (
+          results.some((result) => result.status === 'unavailable' && toolSource.isBuiltin?.(result.serverId))
+        )
+          initialToolSourceReady = null
+      })
       .catch((error: unknown) => {
         // 初次注册失败不能永久污染 ready；下次引用 MCP 的 run 可重试同步。
         initialToolSourceReady = null
@@ -498,6 +502,7 @@ export function createAgentRuntime(input: {
         return invocationId
       }
     },
-    listAgentDefinitions: () => createAgentDefinitionDebugMetadata(definitions, sideEffectOf)
+    listAgentDefinitions: () =>
+      createAgentDefinitionDebugMetadata(definitions, sideEffectOf, externalToolHandles)
   }
 }

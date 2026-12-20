@@ -26,6 +26,7 @@ const DEFAULT_POLL_INTERVAL_MS = 1_000
 
 export interface BinderBuildRequest {
   psdBytes: Uint8Array
+  archive?: boolean
   rigState: Record<string, unknown>
   workDir: string
   signal: AbortSignal
@@ -367,7 +368,7 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
             workDir: request.workDir
           })
           evidence.runDir = worker.runDir
-          evidence.psdPath = join(worker.runDir, 'input.psd')
+          evidence.psdPath = join(worker.runDir, inputFilename(request))
           evidence.exportDir = join(worker.runDir, 'export')
           await writeFile(evidence.psdPath, request.psdBytes)
           await mkdir(evidence.exportDir, { recursive: true })
@@ -385,7 +386,7 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
 
         const imported = await phase('import', () =>
           connected.importPsd(
-            { path: evidence.psdPath, discardUnsaved: true },
+            { path: evidence.psdPath, discardUnsaved: true, archive: request.archive === true },
             {
               signal: request.signal,
               timeoutMs: callTimeoutMs,
@@ -405,8 +406,7 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
         evidence.projectId = imported.projectId
         evidence.binderState = imported.state
 
-        // PSD2Live 导出的是它自己导入工作区的结果；allowlist 没有把本地绑定文档
-        // 应用到该工作区的工具，因此本地 rigState 只以 hash 进入证据，不改变导出语义。
+        // 有绑定工程时直接从冻结归档导出，旧版纯 PSD 构建仍允许首次导入。
         const exported = await phase('export', () =>
           connected.exportTarget(
             {
@@ -465,4 +465,8 @@ export function createPsd2LiveBinder(options: Psd2LiveBinderOptions): BinderAdap
       }
     }
   }
+}
+
+function inputFilename(request: BinderBuildRequest) {
+  return request.archive ? 'input.psd2live' : 'input.psd'
 }

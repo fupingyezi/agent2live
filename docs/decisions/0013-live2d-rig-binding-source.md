@@ -1,68 +1,41 @@
-# ADR 0013: Live2D 绑定文档与 PSD2Live 绑定能力的真相源
+# ADR 0013 Live2D 绑定工程与图层的事实来源
 
-状态：已接受
-
-日期：2026-12-16
+2026-12-16 接受，2026-12-20 按 PSD2Live 3.4.0 实测修订。
 
 ## 背景
 
-绑定工作台维护一份本地 `Live2DRigDocument`（参数、部件、变形器、物理与图层依赖 hash），
-绑定助手生成类型化 `RigOperation` 候选，用户接受后写回该文档。模型构建任务把绑定文档
-随图层文档一起冻结进快照，但真正执行导出的是打包的 PSD2Live 3.4.0。
-
-核对 PSD2Live 3.4.0 与当前客户端适配后确认：
-
-- PSD2Live 只提供 `import_psd`、`export_target`、`read_state` 等工程级操作，没有把
-  agent2live 的 `Live2DRigDocumentState` 应用到工程、或按候选操作渲染前后预览的接口。
-- `SdkPsd2LiveClient.previewProposals` 恒抛 `LIVE2D_BINDER_UNAVAILABLE`
-  （reason = `preview_unsupported`），`createPsd2LiveRigPreview` 无法产出真实前后图。
-- `createPsd2LiveBinder` 只把本地 `rigState` 的 hash 记入证据；`import_psd` 与
-  `export_target` 的请求不携带本地参数/部件/变形器/物理改动，导出结果来自 PSD2Live
-  自己导入的工作区。因此本地绑定文档当前不能驱动真实构建产物。
-
-继续开放绑定助手会让用户看到“已完成并生成候选”的假象：候选只改本地 `rigState` 与
-预览图，却不会进入真实 PSD2Live 导出，也无法验证候选对最终模型的影响。
+原客户端仅对接 PSD 导入与模型导出，绑定文档的修改无法进入导出的模型，因此曾停用生产预览。
+PSD2Live 3.4.0 的 CORE MCP 工具还能打开和保存工程、编辑参数和变形轴、渲染指定姿态。
+应用现在用这些工具生成可重新打开的工程，并用同一工程导出模型。
 
 ## 决策
 
-1. **PSD2Live 3.4.0 仍是导出与构建的唯一执行方**；在出现可应用的绑定操作协议之前，
-   绑定助手不生成候选，也不再把本地 `rigState` 声称为可驱动构建的事实源。
-2. **绑定助手在生产路径显式降级为不可用**：
-   - `createPsd2LiveRigPreview.availability()` 返回
-     `{ available: false, reason: 'preview_unsupported' }`。
-   - `RigAgentService.start` 在创建任何 run 之前检查预览能力，不可用时返回稳定错误
-     `LIVE2D_BINDER_UNAVAILABLE`（HTTP 503，details.reason = `preview_unsupported`）。
-   - 已存在的候选仍可查看、拒绝或接受为本地文档操作，但不再产生新的未验证候选。
-   - 测试与 E2E 注入的 fake preview 显式声明可用，只用于覆盖候选流程，不代表生产能力。
-3. **构建链路的真相源保持现状并如实记录**：本地 `rigState` 仍随 `ModelBuild` 冻结作为
-   审计/输入证据；PSD2Live 导出使用其导入工作区的状态。架构文档明确这一边界，不再把
-   绑定助手描述为可直接修改 PSD2Live 内部绑定。
-4. **后续接入条件**：当 PSD2Live 提供可应用的绑定操作/预览协议时，在
-   `SdkPsd2LiveClient` 增加对应方法，`preview-adapter` 使用 `import_psd` 返回的
-   `imported.state` 传递并应用候选操作，补齐 `mediaOutputs`、真实 opt-in 冒烟与
-   `availability()`；在此之前不伪造能力。
+- 图层文档决定初始绑定输入。优先用当前图层像素合成 PSD，缺少原生像素的旧文档使用原始 PSD。
+  绑定时核对文档版本与图层内容哈希。重新绑定会从 PSD 建立新工程，旧工程的调整不会自动迁移。
+- 绑定内容以保存的 `.psd2live` 工程为准。归档按 SHA-256 存入 BlobStore，绑定文档的
+  `psd2live` 字段记录内容哈希和运行时版本。参数、部件、变形器与物理摘要来自工程概览。
+  仅对名称能唯一匹配的源图层建立部件关联。概览截断时停止操作，避免把部分数据当作完整工程。
+- 通过 `workspace_inspect` 分页读取工程内网格的位置、来源图层和父变形器，旧归档无需重绑。
+  `bind_mesh` 将指定网格改挂到已有变形器，按画布坐标保留默认姿势。网格改为继承新父级动作，
+  PSD 分组和绘制顺序不变。提交候选前回读所有目标的父级，优先用已有非默认关键值对比动作。
+- 应用通过公共 MCP 来源服务注册内置 PSD2Live。服务按 `tools/list` 同步工具、检查契约指纹并记录调用。
+  内置服务的客户端由宿主提供，数据库不保存进程端口或令牌。自定义来源沿用原有审批流程。
+  Agent 的 `mcpServers` 按服务 ID 展开已注册工具，再应用当前 Skill 的工具范围。
+- 绑定助手使用 PSD2Live 的 CORE 工具和 `workspace_call` 访问运行时操作目录。
+  每轮在独立目录、回环端口、临时令牌和 JVM 下打开工程副本。同轮调用共享工作区，完成或中止后释放。
+  图片由宿主入库，文件路径限定在本轮目录。原生编辑用 `psd2live_workspace` 提交当前工程，
+  无需翻译成宿主快捷操作。每个候选最多对比四个姿态。仅调整参数时前后图可能相同。
+- 预览从当前归档打开副本，按顺序渲染基线、应用操作、渲染结果、另存候选。
+  同一次运行仅对相同文档、图层哈希、工程和操作复用预览。接受候选时校验基底版本并写入
+  新工程引用和摘要。拒绝或取消保留原绑定，撤销与重做通过历史记录切换引用。
+  普通文档 PATCH 无权写入或替换工程。
+- 候选保存运行开始时的用户原话，模型复述可有差异。收尾时核对提案哈希、文档版本、内容哈希和作用域。
+  重新打开工作台时显示仍匹配当前文档的待确认改动。用户可只接受，也可选择「接受并重建」，接受失败时不会启动构建。
+- 构建使用冻结快照中的工程。缺少已引用的归档时构建失败，防止悄悄丢失已接受的调整。
+  没有归档的旧文档仍可从 PSD 构建，首次使用助手前需生成绑定。
 
-## 备选方案
+## 运行与验证
 
-- **继续用 fake preview 冒充生产预览**：候选可接受但无法验证对真实模型的影响，用户会
-  基于虚假前后图做决定，违背“失败只降级对应能力”的产品边界。
-- **在 agent2live 内自行生成 moc3/绑定产物**：绕过 PSD2Live 会导致两套导出实现分叉，
-  超出当前 CDC 边界与 Cubism 许可约束。
-- **移除绑定文档与候选模型**：本地绑定文档仍用于冻结模型输入快照与图层依赖审计；
-  保留文档和候选查看能力，只关闭无真实预览支撑的新候选生成，改动最小。
-
-## 后果
-
-- 用户在生产环境尝试绑定助手会得到明确的“绑定服务不可用（preview_unsupported）”，
-  不再出现静默 completed 无候选或无法验证的候选卡。
-- 绑定页的对话、会话与已有候选仍是只读/审查入口；后续接入真实协议时只需替换适配器
-  能力与预览实现。
-- 测试中的 workflow 覆盖依赖 fake preview；这些测试验证候选状态机与校验，不证明
-  PSD2Live 3.4.0 具备绑定应用能力。
-
-## 关联
-
-- 架构文档：`docs/architecture/2026-11-26-live2d-four-stage-workbench.md`
-- 相关 ADR：`docs/decisions/0001-cubism-4-2-export-baseline.md`（导出基线）
-- 相关实现：`apps/server/src/domains/live2d/rig/preview-adapter.ts`、
-  `rig-agent-service.ts`、`rig-agent-adapter.ts`、`binder.ts`
+开发环境从项目配置或同级 PSD2Live 源码目录解析运行时。打包应用使用随包 Java、类路径和
+MCP 启动类。打包检查会启动 MCP 验证握手并遍历操作目录。绑定前后图由 PSD2Live 渲染，导出模型由
+Cubism Core 播放。真实工程回归命令见 [README](../../README.md)。

@@ -83,7 +83,7 @@ import { prepareSessionHistory, type SessionHistoryDeps } from './session-histor
 import { createSessionScope } from './session-scope'
 import { resolveRunSnapshot } from './snapshot'
 import { pause, type HarnessTimers } from './timing'
-import { TOOL_RESULT_READ_TOOL_ID } from './tool-exposure'
+import { TOOL_RESULT_READ_TOOL_ID, discoverToolIds } from './tool-exposure'
 import type { PipelineChildRuntime } from '../pipeline/types'
 
 /** 存储型审批门仍从门面模块导出，宿主与测试的装配路径保持不变。 */
@@ -414,6 +414,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
         prepareSessionHistory(sessionHistory, run, messageBudgetTokens, signal),
       prepareSkills,
       skillRuntimeOf,
+      resolveToolIds,
       buildToolRegistry,
       rolloutBudgetFor: (run, definition) => rolloutBudgetFor(childBudgetDeps, run, definition),
       completionGuard: (run, definition) => hostCompletionGuard(deps, run, definition),
@@ -467,6 +468,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
       rearmPendingAsk: (run) => rearmPendingAsk(interaction, run),
       prepareSkills,
       skillRuntimeOf,
+      resolveToolIds,
       buildToolRegistry,
       messageBudgetTokensOf: (run, definition) =>
         resolveRunMessageBudget(deps.providerGateways, run, definition)
@@ -898,6 +900,10 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     } finally {
       if (state.pendingEmitters.get(run.id) === build) state.pendingEmitters.delete(run.id)
     }
+  }
+
+  function resolveToolIds(definition: NonPipelineAgentDefinition) {
+    return discoverToolIds(definition, deps.toolGateway)
   }
 
   async function buildToolRegistry(

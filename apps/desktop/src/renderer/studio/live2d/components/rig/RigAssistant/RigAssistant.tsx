@@ -11,13 +11,14 @@ import {
 } from '@agent2live/ui-kit'
 import {
   isTerminalRunStatus,
+  live2dRigAgentProposalSchema,
   type AgentRunStatus,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState,
   type Live2DRigDocumentState
 } from '@agent2live/contracts'
 import { Box, Boxes, Play } from 'lucide-react'
-import { interruptAgentRun, queryKeys, steerAgentRun } from '@studio/api'
+import { interruptAgentRun, queryKeys, steerAgentRun, type AgentRunDto } from '@studio/api'
 import { failureText } from '@studio/components'
 import {
   AgentChat,
@@ -53,12 +54,14 @@ export interface RigAssistantProps {
   layerState: Live2DLayerDocumentState | null
   busy: boolean
   /** 新模型构建期间禁用所有绑定修改，避免候选基于即将过期的输入。 */
+  startBlocked?: boolean
   modelUpdating?: boolean
   delivered?: boolean
   activeExperienceLabel?: string
   /** 当前阶段由页面推导的助手开场白，避免助手重复拼接版本与文档事实。 */
   bindingAssistantText?: string | null
   layersHref: string
+  onRebuildAccepted?(): void
   onLayerRootCauseChange?(rootCause: RigLayerRootCause | null): void
 }
 
@@ -83,7 +86,8 @@ interface RigCandidateCardProps {
   layerItems: readonly Live2DLayerDocumentItem[]
   disabled: boolean
   layersHref: string
-  onAccept(candidate: Live2DEditRunDto): void
+  canRebuild: boolean
+  onAccept(candidate: Live2DEditRunDto, rebuild?: boolean): void
   onReject(candidate: Live2DEditRunDto): void
 }
 
@@ -94,6 +98,7 @@ const RigCandidateCard: React.FC<RigCandidateCardProps> = ({
   disabled,
   layersHref,
   onAccept,
+  canRebuild,
   onReject
 }) => {
   const summary = rigCandidateSummary(candidate)
@@ -113,12 +118,7 @@ const RigCandidateCard: React.FC<RigCandidateCardProps> = ({
         />
       </header>
       <p className={styles.candidateSummary}>{summary?.summary ?? candidate.intent}</p>
-      {candidate.beforeAssetIds.length > 0 || candidate.afterAssetIds.length > 0 ? (
-        <div className={styles.previewCompare} data-testid={`rig-candidate-preview-${candidate.id}`}>
-          <AssetCanvas assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" empty="无修改前预览" />
-          <AssetCanvas assetId={candidate.afterAssetIds[0] ?? null} label="修改后" empty="无修改后预览" />
-        </div>
-      ) : null}
+      <RigPreviewPairs candidate={candidate} />
       {summary !== null ? (
         <p className={styles.muted}>
           {`${String(summary.parameterCount)} 参数 · ${String(summary.partCount)} 部件`}
@@ -136,10 +136,16 @@ const RigCandidateCard: React.FC<RigCandidateCardProps> = ({
       {blockReason !== null && candidate.status === 'preview_ready' ? (
         <InlineNotice tone="warning">{blockReason}</InlineNotice>
       ) : null}
+      {blockReason === null ? <p className={styles.muted}>等待接受，当前模型尚未改变。</p> : null}
       <div className={styles.row}>
+        {canRebuild && blockReason === null ? (
+          <Button size="sm" variant="primary" disabled={disabled} onClick={() => onAccept(candidate, true)}>
+            接受并重建
+          </Button>
+        ) : null}
         <Button
           size="sm"
-          variant="primary"
+          variant={canRebuild ? 'secondary' : 'primary'}
           disabled={disabled || blockReason !== null}
           onClick={() => onAccept(candidate)}
         >
@@ -183,11 +189,13 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   state,
   layerState,
   busy,
+  startBlocked = false,
   modelUpdating = false,
   delivered = false,
   activeExperienceLabel = '待机',
   bindingAssistantText = null,
   layersHref,
+  onRebuildAccepted,
   onLayerRootCauseChange
 }) => {
   const queryClient = useQueryClient()
@@ -205,31 +213,15 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     scopeId: document.id
   })
 
-  const candidatesQuery = useQuery({
-    queryKey: live2dKeys.rigAgentRuns(document.id),
-    queryFn: ({ signal }) => listRigAgentRuns(document.id, signal),
-    refetchInterval: runStatus !== null && !isTerminalRunStatus(runStatus) ? 2000 : false
-  })
+  const { candidatesQuery, reviewNotice } = useRigCandidates(document.id, runId, runStatus)
 
   React.useEffect(() => {
     setTargetPartIds((current) => current.filter((id) => state.parts.some((part) => part.id === id)))
   }, [state.parts])
 
-  const allCandidates = candidatesQuery.data ?? []
-  const sessionRunIds = React.useMemo(
-    () => new Set((chat.currentSession?.runs ?? []).map((run) => run.id)),
-    [chat.currentSession]
-  )
-  // 结果卡只属于产生它的会话；已接受或已拒绝的候选不再占用对话流。
   const candidates = React.useMemo(
-    () =>
-      allCandidates.filter(
-        (candidate) =>
-          sessionRunIds.has(candidate.agentRunId) &&
-          candidate.status !== 'accepted' &&
-          candidate.status !== 'rejected'
-      ),
-    [allCandidates, sessionRunIds]
+    () => visibleRigCandidates(candidatesQuery.data, chat, document, runId),
+    [candidatesQuery.data, chat.currentSessionId, chat.currentSession, document, runId]
   )
   const layerItems = layerState?.items ?? []
   const rootCauseKey = candidates
@@ -281,7 +273,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
 
   const startAssistant = (intentText = chat.draft): void => {
     const intent = intentText.trim()
-    if (intent.length === 0) return
+    if (startBlocked || intent.length === 0) return
     void runAction('start', async () => {
       const started = await startRigAgentRun(document.id, {
         intent,
@@ -335,7 +327,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     setRunId(chat.latestRunId)
   }, [chat.currentSessionId, chat.latestRunId, runId])
 
-  const acceptCandidate = (candidate: Live2DEditRunDto): void => {
+  const acceptCandidate = (candidate: Live2DEditRunDto, rebuild = false): void => {
     const blockReason = rigCandidateAcceptBlockReason(candidate, document)
     if (blockReason !== null) {
       notify({ tone: 'warning', title: '还不能采用绑定改动', message: blockReason })
@@ -344,6 +336,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     void runAction(`accept:${candidate.id}`, async () => {
       await acceptEditRun(document.id, candidate.id, document.rowVersion)
       await refreshDocumentData()
+      if (rebuild && onRebuildAccepted) onRebuildAccepted()
+      else notify({ tone: 'success', title: '已接受绑定改动', message: '重新构建后可在画布上查看。' })
     })
   }
 
@@ -367,6 +361,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             layerItems={layerItems}
             disabled={controlsDisabled}
             layersHref={layersHref}
+            canRebuild={onRebuildAccepted !== undefined}
             onAccept={acceptCandidate}
             onReject={rejectCandidate}
           />
@@ -374,30 +369,21 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
       </>
     )
   }
-  const startDisabled = controlsDisabled || chat.draft.trim().length === 0
+
   const synced = !state.needsRebind && state.sourceLayerContentHash !== null
   const latestCandidate = candidates[0] ?? null
   const latestRootCause = latestCandidate === null ? null : rigLayerRootCause(latestCandidate.evidence)
-  const chatIntent = latestCandidate?.intent ?? submittedIntent
-  const assistantLine = modelUpdating
-    ? '模型更新中，完成后可继续调整。'
-    : bindingAssistantText !== null
-      ? bindingAssistantText
-      : latestRootCause !== null
-        ? '图层像素需要补齐，绑定页暂无法处理，请返回图层页调整。'
-        : latestCandidate !== null
-          ? '绑定改动已就绪，确认后可应用。'
-          : '描述希望调整的动作。'
-  const statusBadge = modelUpdating
-    ? { label: '更新中', tone: 'accent' as StatusTone }
-    : !synced
-      ? { label: '绑定已失效', tone: 'danger' as StatusTone }
-      : latestRootCause !== null
-        ? { label: '根因在图层', tone: 'warning' as StatusTone }
-        : delivered
-          ? { label: '已完成', tone: 'success' as StatusTone }
-          : { label: '已绑定图层', tone: 'success' as StatusTone }
+  const chatIntent = chat.currentSessionId === null ? null : (latestCandidate?.intent ?? submittedIntent)
+  const { assistantLine, statusBadge } = assistantStatus(
+    modelUpdating,
+    bindingAssistantText,
+    latestRootCause,
+    latestCandidate,
+    synced,
+    delivered
+  )
   const runActive = runId !== null && (runStatus === null || !isTerminalRunStatus(runStatus))
+  const startDisabled = controlsDisabled || (!runActive && startBlocked) || chat.draft.trim().length === 0
   const projection = projectAgentMessages(chat.messages, {
     intentKey: 'intent',
     fallbackIntent: chatIntent,
@@ -459,11 +445,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           onSend: submitSteer,
           onStop: stopRun
         }}
-        dock={
-          candidatesQuery.isError ? (
-            <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice>
-          ) : null
-        }
+        dock={reviewNotice}
         headerStatus={<StatusPill label={statusBadge.label} tone={statusBadge.tone} />}
         composerReferences={chips}
         modelSelect={() => (
@@ -508,13 +490,152 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             title="绑定助手运行"
             name="绑定助手"
             answer={runAnswer}
-            answerContent={renderCandidateCards(placement.currentRun)}
             {...(answerActions === undefined ? {} : { answerActions })}
             onRunStatusChange={handleRunStatusChange}
           />
         ) : null}
+        {renderCandidateCards(placement.currentRun)}
         {renderCandidateCards(placement.unplaced)}
       </AgentChat>
     </div>
+  )
+}
+
+function assistantStatus(
+  modelUpdating: boolean,
+  bindingAssistantText: string | null,
+  latestRootCause: RigLayerRootCause | null,
+  latestCandidate: Live2DEditRunDto | null,
+  synced: boolean,
+  delivered: boolean
+) {
+  let assistantLine = '描述希望调整的动作。'
+  if (latestCandidate) assistantLine = '绑定改动已就绪，确认后可应用。'
+  if (latestRootCause) assistantLine = '图层像素需要补齐，绑定页暂无法处理，请返回图层页调整。'
+  if (bindingAssistantText && !latestCandidate) assistantLine = bindingAssistantText
+  if (modelUpdating) assistantLine = '模型更新中，完成后可继续调整。'
+  if (latestCandidate?.status === 'preview_ready' && !modelUpdating && synced)
+    return { assistantLine, statusBadge: { label: '待确认', tone: 'accent' as StatusTone } }
+  const statusBadge = bindingBadge(modelUpdating, synced, latestRootCause, delivered)
+  return { assistantLine, statusBadge }
+}
+
+function bindingBadge(
+  modelUpdating: boolean,
+  synced: boolean,
+  latestRootCause: RigLayerRootCause | null,
+  delivered: boolean
+) {
+  return modelUpdating
+    ? { label: '更新中', tone: 'accent' as StatusTone }
+    : !synced
+      ? { label: '绑定已失效', tone: 'danger' as StatusTone }
+      : latestRootCause !== null
+        ? { label: '根因在图层', tone: 'warning' as StatusTone }
+        : delivered
+          ? { label: '已完成', tone: 'success' as StatusTone }
+          : { label: '已绑定图层', tone: 'success' as StatusTone }
+}
+
+// The chat run can complete before the renderer finishes saving the candidate.
+// Keep listening for late results even if the edit-run event was missed.
+function useRigCandidates(documentId: string, runId: string | null, status: AgentRunStatus | null) {
+  const client = useQueryClient()
+  const output =
+    runId && status === 'completed'
+      ? client.getQueryData<AgentRunDto>(queryKeys.agentRun(runId))?.output
+      : null
+  const hasProposal = hasRigEdits(output)
+  const [expired, setExpired] = React.useState<string | null>(null)
+  const candidatesQuery = useQuery({
+    queryKey: live2dKeys.rigAgentRuns(documentId),
+    queryFn: ({ signal }) => listRigAgentRuns(documentId, signal),
+    refetchInterval: (query) => {
+      if (status !== null && !isTerminalRunStatus(status)) return 2000
+      if (!hasProposal || expired === runId || query.state.data?.some((c) => c.agentRunId === runId))
+        return false
+      return 2000
+    }
+  })
+  const waiting = hasProposal && !candidatesQuery.data?.some((c) => c.agentRunId === runId)
+  React.useEffect(() => {
+    if (!waiting || !runId) return
+    const timer = setTimeout(() => setExpired(runId), 125000)
+    return () => clearTimeout(timer)
+  }, [waiting, runId])
+  const failed = candidatesQuery.isError || (waiting && expired === runId)
+  const reviewNotice = rigReviewNotice(
+    failed,
+    candidatesQuery.isError,
+    waiting,
+    () => void candidatesQuery.refetch()
+  )
+  return { candidatesQuery, reviewNotice }
+}
+
+interface RigPreviewPairsProps {
+  candidate: Live2DEditRunDto
+}
+
+const RigPreviewPairs: React.FC<RigPreviewPairsProps> = ({ candidate }) => {
+  return candidate.beforeAssetIds.length > 0 || candidate.afterAssetIds.length > 0 ? (
+    <div className={styles.previewCompare} data-testid={`rig-candidate-preview-${candidate.id}`}>
+      {Array.from(
+        { length: Math.max(candidate.beforeAssetIds.length, candidate.afterAssetIds.length) },
+        (_, index) => (
+          <React.Fragment key={index}>
+            <AssetCanvas
+              assetId={candidate.beforeAssetIds[index] ?? null}
+              label="修改前"
+              empty="无修改前预览"
+            />
+            <AssetCanvas
+              assetId={candidate.afterAssetIds[index] ?? null}
+              label="修改后"
+              empty="无修改后预览"
+            />
+          </React.Fragment>
+        )
+      )}
+    </div>
+  ) : null
+}
+
+function hasRigEdits(output: AgentRunDto['output'] | undefined) {
+  if (output?.kind !== 'proposal') return false
+  const parsed = live2dRigAgentProposalSchema.safeParse(output.payload)
+  return parsed.success && parsed.data.operations.length > 0
+}
+
+function rigReviewNotice(failed: boolean, isError: boolean, waiting: boolean, refresh: () => void) {
+  return failed ? (
+    <InlineNotice tone="warning">
+      {isError ? '改动读取失败。' : '没有取得可接受的预览，绑定尚未改变。'}
+      <Button size="sm" variant="quiet" onClick={refresh}>
+        刷新改动
+      </Button>
+    </InlineNotice>
+  ) : waiting ? (
+    <p role="status" className={styles.muted}>
+      正在准备绑定预览，尚未应用。
+    </p>
+  ) : null
+}
+
+// Reopening the workbench starts with no selected chat. Surface pending edits for
+// the current document there, without attributing them to another conversation.
+function visibleRigCandidates(
+  items: Live2DEditRunDto[] | undefined,
+  chat: Pick<ReturnType<typeof useAgentSessions>, 'currentSessionId' | 'currentSession'>,
+  document: Live2DDocumentDto,
+  runId: string | null
+) {
+  if (!items) return []
+  if (chat.currentSessionId === null)
+    return items.filter((item) => rigCandidateAcceptBlockReason(item, document) === null)
+  const runs = new Set(chat.currentSession?.runs.map((run) => run.id))
+  if (runId) runs.add(runId)
+  return items.filter(
+    (item) => runs.has(item.agentRunId) && item.status !== 'accepted' && item.status !== 'rejected'
   )
 }

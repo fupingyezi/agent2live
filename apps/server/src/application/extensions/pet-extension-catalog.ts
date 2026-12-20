@@ -16,6 +16,7 @@ interface CatalogOptions {
 }
 
 interface McpServerRow {
+  tool_count: number
   id: string
   name: string
   transport: McpTransport
@@ -144,7 +145,8 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
   function mcpServers(): PetExtensionItem[] {
     const rows = db
       .prepare(
-        `select id, name, transport, source, config_json, connection_status, lifecycle, row_version
+        `select id, name, transport, source, config_json, connection_status, lifecycle, row_version,
+          (select count(*) from mcp_tools where server_id=mcp_servers.id and status <> 'disabled') as tool_count
          from mcp_servers where lifecycle = 'active' order by id asc`
       )
       .all() as McpServerRow[]
@@ -171,11 +173,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
         description: 'MCP 服务',
         transport: row.transport,
         connectionStatus: row.connection_status,
-        toolCount: (
-          db.prepare('select count(*) as count from mcp_tools where server_id = ?').get(row.id) as {
-            count: number
-          }
-        ).count,
+        toolCount: row.tool_count,
         contentHash,
         status,
         enabled: isEnabled,

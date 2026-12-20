@@ -117,7 +117,49 @@ export const setRigBinderStateOperationSchema = z
   })
   .strict()
 
+export const translateRigAxisSchema = z
+  .object({
+    type: z.literal('translate_axis'),
+    parameterId: operationEntityIdSchema,
+    target: z
+      .string()
+      .regex(/^warp:.+/)
+      .max(256),
+    value: z.number(),
+    delta: z.tuple([z.number().min(-1).max(1), z.number().min(-1).max(1)])
+  })
+  .strict()
+
+// Bind existing ArtMeshes in canvas space. PSD layer groups and draw order are unchanged.
+export const bindRigMeshSchema = z
+  .object({
+    type: z.literal('bind_mesh'),
+    targets: z
+      .array(
+        z
+          .string()
+          .max(256)
+          .regex(/^mesh:.+$/)
+      )
+      .min(1)
+      .max(128),
+    parent: z
+      .string()
+      .max(256)
+      .regex(/^(warp|rotation):.+$/)
+  })
+  .strict()
+
+// 只指向本轮隔离工程，模型不能指定其它工程的路径、资产或归档哈希。
 export const rigOperationSchema = z.discriminatedUnion('type', [
+  z
+    .object({
+      type: z.literal('psd2live_workspace'),
+      poses: z.array(z.record(z.string(), z.number().finite())).min(1).max(4).optional()
+    })
+    .strict(),
+  bindRigMeshSchema,
+  translateRigAxisSchema,
   setRigParameterOperationSchema,
   addRigParameterOperationSchema,
   removeRigParameterOperationSchema,
@@ -265,7 +307,7 @@ function simulate(
   const knownLayers = hashLayerItems(options.layerItems)
   let parameters = baseState.parameters.map((parameter) => ({ ...parameter }))
   let parts = baseState.parts.map((part) => ({ ...part, layerIds: [...part.layerIds] }))
-  let deformers = baseState.deformers.map((deformer) => ({ ...deformer }))
+  const deformers = baseState.deformers.map((deformer) => ({ ...deformer }))
   let physics = baseState.physics
   let needsRebind = baseState.needsRebind
   let sourceLayerContentHash = baseState.sourceLayerContentHash
@@ -451,22 +493,22 @@ function simulate(
         parts = parts.filter((part) => part.id !== operation.partId)
         break
       }
+      case 'psd2live_workspace': {
+        if (!baseState.psd2live || operations.length !== 1 || actor !== 'ai')
+          blockers.push(invalidRange('A workspace preview requires one bound project'))
+        break
+      }
+      case 'bind_mesh': {
+        if (!baseState.psd2live || !deformers.some((d) => d['target'] === operation.parent))
+          blockers.push(invalidRange('bind_mesh requires an existing PSD2Live deformer'))
+        break
+      }
+      case 'translate_axis': {
+        validateAxisTranslation(operation, baseState, parameters, blockers)
+        break
+      }
       case 'set_deformer': {
-        if (operation.deformerIndex > deformers.length) {
-          blockers.push(invalidRange(`rig deformer index is outside the list: ${operation.deformerIndex}`))
-          break
-        }
-        if (operation.deformerIndex === deformers.length && deformers.length >= LIVE2D_RIG_MAX_DEFORMERS) {
-          blockers.push(invalidRange(`rig document cannot exceed ${LIVE2D_RIG_MAX_DEFORMERS} deformers`))
-          break
-        }
-        const deformer = { ...operation.deformer }
-        deformers =
-          operation.deformerIndex === deformers.length
-            ? [...deformers, deformer]
-            : deformers.map((current, position) =>
-                position === operation.deformerIndex ? deformer : current
-              )
+        replaceDeformer(operation, deformers, blockers)
         break
       }
       case 'set_physics': {
@@ -477,7 +519,7 @@ function simulate(
   }
 
   const next: Live2DRigDocumentState = {
-    schema: baseState.schema,
+    ...baseState,
     sourceLayerContentHash,
     needsRebind,
     binderStateAssetId,
@@ -599,3 +641,43 @@ export const rigValidateResultSchema = z
   .strict()
 
 export type RigValidateResult = z.infer<typeof rigValidateResultSchema>
+
+function validateAxisTranslation(
+  operation: z.infer<typeof translateRigAxisSchema>,
+  baseState: Live2DRigDocumentState,
+  parameters: Live2DRigParameter[],
+  blockers: RigOperationBlocker[]
+) {
+  const deformers = baseState.deformers
+  const axis = parameters.find((item) => item.id === operation.parameterId)
+  if (!baseState.psd2live || !deformers.some((item) => item['target'] === operation.target)) {
+    blockers.push(invalidRange('translate_axis requires an existing PSD2Live warp target'))
+  } else if (
+    !axis ||
+    operation.value < axis.min ||
+    operation.value > axis.max ||
+    operation.value === axis.defaultValue ||
+    operation.delta.every((value) => value === 0)
+  ) {
+    blockers.push(
+      invalidRange('translate_axis requires a non-default in-range parameter value and nonzero delta')
+    )
+  }
+}
+
+function replaceDeformer(
+  operation: z.infer<typeof setRigDeformerOperationSchema>,
+  deformers: Live2DRigDocumentState['deformers'],
+  blockers: RigOperationBlocker[]
+) {
+  if (operation.deformerIndex > deformers.length) {
+    blockers.push(invalidRange(`rig deformer index is outside the list: ${operation.deformerIndex}`))
+    return
+  }
+  if (operation.deformerIndex === deformers.length && deformers.length >= LIVE2D_RIG_MAX_DEFORMERS) {
+    blockers.push(invalidRange(`rig document cannot exceed ${LIVE2D_RIG_MAX_DEFORMERS} deformers`))
+    return
+  }
+
+  deformers[operation.deformerIndex] = { ...operation.deformer }
+}

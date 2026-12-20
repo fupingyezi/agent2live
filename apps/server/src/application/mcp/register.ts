@@ -70,7 +70,7 @@ export interface McpToolRegistryTarget {
 }
 
 export interface RegisterApprovedMcpToolsInput {
-  toolSource: Pick<ToolSourceService, 'listApproved' | 'listRemoteTools' | 'call'>
+  toolSource: Pick<ToolSourceService, 'listApproved' | 'listRemoteTools' | 'call' | 'isBuiltin'>
   registry: McpToolRegistryTarget
   clock: Clock
   artifacts?: ArtifactStore
@@ -133,7 +133,45 @@ function appendSkipAudit(audit: Pick<AuditService, 'append'> | undefined, skip: 
   }
 }
 
+function toolPolicy(builtin: boolean) {
+  if (!builtin) return { sideEffect: 'external', approval: 'policy', capabilities: ['network'] } as const
+  return {
+    sideEffect: 'proposal',
+    approval: 'never',
+    capabilities: [],
+    mediaOutputs: (output: unknown) => (output as { images?: McpToolCallResult['images'] }).images ?? []
+  } as const
+}
+
+// 内置实现由应用提供，原始 schema 交给模型，服务端执行完整协议校验。
+function convertParameters(descriptor: McpToolDescriptor, builtin: boolean) {
+  try {
+    if (builtin)
+      return {
+        ok: true as const,
+        schema: z.record(z.string(), z.unknown()),
+        parametersJson: descriptor.inputSchema
+      }
+    return convertMcpInputSchema(descriptor.inputSchema)
+  } catch {
+    return null
+  }
+}
+
+function serializePayload(payload: unknown) {
+  let serialized: string
+  try {
+    const json = JSON.stringify(payload)
+    if (typeof json !== 'string') throw new Error('payload is not JSON')
+    serialized = json
+  } catch {
+    throw new AgentRuntimeError('TOOL_OUTPUT_INVALID', { reason: 'output_not_json' })
+  }
+  return serialized
+}
+
 function createHandle(input: {
+  builtin: boolean
   definition: ToolDefinitionRecord
   description: string
   converted: ConvertedMcpInputSchema
@@ -142,6 +180,8 @@ function createHandle(input: {
   artifacts?: ArtifactStore
 }): ToolHandle {
   const { definition, description, converted, toolSource, clock, artifacts } = input
+  const timeoutMs = input.builtin ? 180000 : MCP_TOOL_TIMEOUT_MS
+  const maxOutputBytes = input.builtin ? 190000 : MCP_TOOL_MAX_OUTPUT_BYTES
   return defineTool(
     {
       id: definition.modelName,
@@ -150,11 +190,9 @@ function createHandle(input: {
       inputSchema: converted.schema,
       outputSchema: z.unknown(),
       parametersJson: converted.parametersJson,
-      sideEffect: 'external',
-      approval: 'policy',
-      capabilities: ['network'],
-      timeoutMs: MCP_TOOL_TIMEOUT_MS,
-      maxOutputBytes: MCP_TOOL_MAX_OUTPUT_BYTES,
+      ...toolPolicy(input.builtin),
+      timeoutMs,
+      maxOutputBytes,
       concurrency: 'exclusive'
     },
     async (args, context) => {
@@ -162,12 +200,13 @@ function createHandle(input: {
       try {
         outcome = await toolSource.call(definition.serverId, definition.toolName, args, {
           signal: context.signal,
-          timeoutMs: MCP_TOOL_CALL_TIMEOUT_MS
+          ...(input.builtin ? { runId: context.runId, snapshot: context.snapshot } : {}),
+          timeoutMs: timeoutMs - 1000
         })
       } catch (error) {
         throw asRuntimeError(error)
       }
-      if (outcome.isError) {
+      if (outcome.isError && !input.builtin) {
         throw new AgentRuntimeError('TOOL_EXECUTION_BLOCKED', {
           reason: 'external_tool_error',
           tool: definition.modelName
@@ -181,18 +220,12 @@ function createHandle(input: {
         tool: definition.modelName,
         trust: EXTERNAL_TRUST,
         retrievedAt,
+        ...(input.builtin ? { isError: outcome.isError, images: outcome.images ?? [] } : {}),
         data: content
       }
-      let serialized: string
-      try {
-        const json = JSON.stringify(payload)
-        if (typeof json !== 'string') throw new Error('payload is not JSON')
-        serialized = json
-      } catch {
-        throw new AgentRuntimeError('TOOL_OUTPUT_INVALID', { reason: 'output_not_json' })
-      }
+      const serialized = serializePayload(payload)
       const bytes = Buffer.byteLength(serialized, 'utf8')
-      if (bytes <= MCP_TOOL_MAX_OUTPUT_BYTES) return payload
+      if (bytes <= maxOutputBytes) return payload
       if (!artifacts) {
         // 外部调用可能已经产生副作用；结果无法落盘时返回不可重试的阻断，避免调用方重放造成重复副作用。
         throw new AgentRuntimeError('TOOL_EXECUTION_BLOCKED', {
@@ -312,15 +345,9 @@ export async function registerApprovedMcpTools(
         recordSkip(definition, 'remote_schema_mismatch')
         continue
       }
-      let converted: ReturnType<typeof convertMcpInputSchema>
-      try {
-        converted = convertMcpInputSchema(descriptor.inputSchema)
-      } catch {
-        // 任何未预料的转换异常都只废弃当前工具，不能让整个来源或其余来源停止注册。
-        recordSkip(definition, 'schema_unsupported')
-        continue
-      }
-      if (!converted.ok) {
+      const builtin = toolSource.isBuiltin?.(serverId) === true
+      const converted = convertParameters(descriptor, builtin)
+      if (!converted?.ok) {
         recordSkip(definition, 'schema_unsupported')
         continue
       }
@@ -332,6 +359,7 @@ export async function registerApprovedMcpTools(
       }
       registry.register(
         createHandle({
+          builtin,
           definition,
           description: boundedDescription(descriptor.description),
           converted,

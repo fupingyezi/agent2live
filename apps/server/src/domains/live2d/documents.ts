@@ -208,6 +208,11 @@ export class Live2DDocumentService {
     if (!submitted.success) {
       throw new AppError('REQUEST_INVALID', { reason: 'rig document state is invalid' })
     }
+    if (submitted.data.psd2live || parseDocumentState(document.state_json)['psd2live']) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: 'saved rig projects require a server-side binding operation'
+      })
+    }
     const layers = this.deps.db
       .prepare(
         `select state_json, content_hash from live2d_documents

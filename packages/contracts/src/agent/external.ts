@@ -15,7 +15,7 @@ export type McpServerId = z.infer<typeof mcpServerIdSchema>
 export const toolServerDtoSchema = z
   .object({
     id: z.string().min(1).max(32),
-    kind: z.literal('mcp-stdio'),
+    kind: z.enum(['mcp-stdio', 'mcp-http', 'mcp-sse']),
     status: z.enum(['healthy', 'unavailable']),
     toolCount: z.number().int().nonnegative(),
     createdAt: z.number().int().nonnegative()

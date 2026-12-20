@@ -189,7 +189,7 @@ describe('openapi manifest groups', () => {
 
   it('covers Live2D projects, versions, editable documents and candidate decisions', () => {
     const group = manifest.filter((operation) => operation.group === 'live2d')
-    expect(group).toHaveLength(46)
+    expect(group).toHaveLength(48)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'POST /api/v1/art-projects/:id/live2d-projects',
@@ -335,4 +335,12 @@ describe('openapi document', () => {
   it('committed OpenAPI file matches the generator', async () => {
     expect(readFileSync(OPENAPI_OUTPUT, 'utf8')).toBe(await renderOpenApi())
   })
+})
+
+it('declares the conditional rig binding action and capability query', () => {
+  const bind = manifest.find((op) => op.path === '/api/v1/live2d-documents/:id/bind')
+  expect(bind).toMatchObject({ method: 'POST', headers: ['if-match'], responseHeaders: ['etag'] })
+  expect(manifest).toContainEqual(
+    expect.objectContaining({ path: '/api/v1/live2d/rig-capabilities', method: 'GET' })
+  )
 })

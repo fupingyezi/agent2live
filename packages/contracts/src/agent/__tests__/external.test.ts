@@ -91,7 +91,7 @@ describe('toolServerDtoSchema', () => {
 
   it('rejects unknown fields, unsupported kinds and unknown statuses', () => {
     expect(() => toolServerDtoSchema.parse({ ...toolSource, command: 'npx' })).toThrow()
-    expect(() => toolServerDtoSchema.parse({ ...toolSource, kind: 'mcp-http' })).toThrow()
+    expect(() => toolServerDtoSchema.parse({ ...toolSource, kind: 'mcp-ftp' })).toThrow()
     expect(() => toolServerDtoSchema.parse({ ...toolSource, status: 'degraded' })).toThrow()
   })
 

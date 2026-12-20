@@ -883,3 +883,27 @@ describe('registerApprovedMcpTools', () => {
     expect(settled.errorCode).toBe('TOOL_DISABLED')
   })
 })
+
+it('expands a service grant at execution time and preserves the native schema and run context', async () => {
+  const source = Object.assign(new FakeToolSource(), { isBuiltin: (id: string) => id === 'figma' })
+  const schema = {
+    type: 'object',
+    properties: { count: { type: 'integer', minimum: 1 } },
+    required: ['count']
+  }
+  const record = prepareApproved(source, schema)
+  const definition = mcpDefinition(record.modelName, { count: 2 }, [])
+  if (definition.kind !== 'workflow') throw new Error('expected workflow')
+  const runtime = executionRuntime({ ...definition, mcpServers: [record.serverId] })
+  const result = await registerApprovedMcpTools({
+    toolSource: source,
+    registry: { register: (h) => runtime.handles.push(h) },
+    clock: systemClock
+  })
+  expect(result.skipped).toEqual([])
+  expect(toolSpecOfHandle(runtime.handles[0]!)?.parametersJson).toEqual(schema)
+  const run = await runDefinition(runtime.harness, 'by-server')
+  expect(run.status).toBe('completed')
+  expect(source.calls[0]).toMatchObject({ args: { count: 2 }, input: { runId: run.id } })
+  expect(runtime.approvals).toEqual([])
+})

@@ -135,29 +135,7 @@ function inspectBinderSource(
     })
   }
   const directory = text(env['PSD2LIVE_DIR'])
-  if (directory !== null) {
-    const resolved = resolve(directory)
-    const stat = statSync(resolved, { throwIfNoEntry: false })
-    if (stat === undefined || !stat.isDirectory()) {
-      missing.push({ input: 'PSD2LIVE_DIR', reason: `not a directory: ${resolved}` })
-      return null
-    }
-    const override = text(env['PSD2LIVE_MCP_COMMAND'])
-    if (override !== null) {
-      return { mode: 'managed', directory: resolved, launcher: override }
-    }
-    const launcher = join(resolved, process.platform === 'win32' ? 'psd2live-mcp.cmd' : 'psd2live-mcp')
-    const launcherStat = statSync(launcher, { throwIfNoEntry: false })
-    if (launcherStat === undefined || !launcherStat.isFile()) {
-      missing.push({
-        input: 'PSD2LIVE_DIR',
-        reason: `launcher is missing at ${launcher}; set PSD2LIVE_MCP_COMMAND when using a custom launcher`
-      })
-      return null
-    }
-    return { mode: 'managed', directory: resolved, launcher }
-  }
-
+  if (directory !== null) return managedSource(directory, env, missing)
   const url = text(env['PSD2LIVE_MCP_URL'])
   const token = text(env['PSD2LIVE_MCP_TOKEN'])
   if (url === null && token === null) {
@@ -243,6 +221,9 @@ function readManagedVersion(directory: string, env: NodeJS.ProcessEnv): string |
   const override = text(env['PSD2LIVE_VERSION'])
   if (override !== null) return override
   try {
+    const manifest = join(directory, 'psd2live-cli.json')
+    if (statSync(manifest, { throwIfNoEntry: false })?.isFile())
+      return (JSON.parse(readFileSync(manifest, 'utf8')) as { version: string }).version
     const gradle = readFileSync(join(directory, 'build.gradle.kts'), 'utf8')
     const match = /^version\s*=\s*"([^"]+)"/m.exec(gradle)
     const version = match?.[1]?.trim()
@@ -294,7 +275,7 @@ export async function inspectRealBinderPrerequisites(
       reason: `missing or empty at ${CUBISM_CORE_RELATIVE_PATH}`
     })
   }
-  const source = inspectBinderSource(env, missing)
+  const source = inspectBinderSource(withSibling(env, repoRoot), missing)
   const psd = inspectGoldenPsd(env, missing)
   let psd2liveVersion: string | null = null
   if (source !== null) {
@@ -439,4 +420,46 @@ export function createRealBinderEvidence(
       petLoaded: false
     }
   }
+}
+
+function managedSource(
+  directory: string,
+  env: NodeJS.ProcessEnv,
+  missing: RealBinderMissingInput[]
+): Psd2LiveBindingSource | null {
+  const resolved = resolve(directory)
+  const stat = statSync(resolved, { throwIfNoEntry: false })
+  if (stat === undefined || !stat.isDirectory()) {
+    missing.push({ input: 'PSD2LIVE_DIR', reason: `not a directory: ${resolved}` })
+    return null
+  }
+  if (
+    statSync(join(resolved, 'build.gradle.kts'), { throwIfNoEntry: false })?.isFile() ||
+    statSync(join(resolved, 'bridge', 'Agent2LiveMcp.class'), { throwIfNoEntry: false })?.isFile()
+  ) {
+    return { mode: 'managed', directory: resolved, launcher: 'Agent2LiveMcp' }
+  }
+  const override = text(env['PSD2LIVE_MCP_COMMAND'])
+  if (override !== null) {
+    return { mode: 'managed', directory: resolved, launcher: override }
+  }
+  const launcher = join(resolved, process.platform === 'win32' ? 'psd2live-mcp.cmd' : 'psd2live-mcp')
+  const launcherStat = statSync(launcher, { throwIfNoEntry: false })
+  if (launcherStat === undefined || !launcherStat.isFile()) {
+    missing.push({
+      input: 'PSD2LIVE_DIR',
+      reason: `launcher is missing at ${launcher}; set PSD2LIVE_MCP_COMMAND when using a custom launcher`
+    })
+    return null
+  }
+  return { mode: 'managed', directory: resolved, launcher }
+}
+
+function withSibling(env: NodeJS.ProcessEnv, repoRoot: string) {
+  const sibling = resolve(repoRoot, '..', 'psd2live')
+  return !env.PSD2LIVE_DIR &&
+    !env.PSD2LIVE_MCP_URL &&
+    statSync(join(sibling, 'build.gradle.kts'), { throwIfNoEntry: false })?.isFile()
+    ? { ...env, PSD2LIVE_DIR: sibling }
+    : env
 }

@@ -113,6 +113,13 @@ export async function listLayerAgentRuns(
 }
 
 /** 绑定助手候选与图层候选共用编辑运行形状，差异由提案 schema 表达。 */
+export function getRigCapabilities(signal?: AbortSignal) {
+  return live2dApi.request<{ available: boolean; reason: string | null; requiresProject: boolean }>(
+    '/api/v1/live2d/rig-capabilities',
+    withSignal(signal)
+  )
+}
+
 export async function listRigAgentRuns(
   documentId: string,
   signal?: AbortSignal

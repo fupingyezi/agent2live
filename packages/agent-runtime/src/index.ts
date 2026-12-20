@@ -1,5 +1,6 @@
 /** Agent Harness 公共类型与运行时错误。 */
 export * from './contracts'
+export { resolveMcpToolIds } from './harness/tool-exposure'
 
 /** 运行操作模型、稳定身份、内容块与工具展示语义。 */
 export * from './operations/model'

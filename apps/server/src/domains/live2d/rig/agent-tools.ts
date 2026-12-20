@@ -6,7 +6,6 @@ import {
   rigOperationsSchema,
   rigValidateInputSchema,
   rigValidateResultSchema,
-  validateRigOperations,
   type RigOperation
 } from '@agent2live/contracts'
 import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
@@ -16,6 +15,7 @@ import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { layerItemsOf, parseRigState } from './document'
 import { readRigStateSummary, rigStateSummarySchema } from './state-summary'
+import { bindingIssue } from './mesh-bindings'
 import { evaluateRigProposal } from './rig-agent-validation'
 import type { RigPreviewAdapter } from './preview-adapter'
 
@@ -29,11 +29,11 @@ export { RIG_VALIDATE_TOOL_ID }
 
 const entityIdSchema = z.string().min(1).max(64)
 
-const READ_TIMEOUT_MS = 10_000
+const READ_TIMEOUT_MS = 120_000
 
-const PREVIEW_TIMEOUT_MS = 60_000
+const PREVIEW_TIMEOUT_MS = 125_000
 
-const READ_MAX_OUTPUT_BYTES = 64 * 1024
+const READ_MAX_OUTPUT_BYTES = 256 * 1024
 
 const PREVIEW_MAX_OUTPUT_BYTES = 16 * 1024
 
@@ -91,12 +91,17 @@ function validatePreviewInput(
   if (!state.success) {
     throw new Error(`${toolId} requires a valid rig state`)
   }
-  const validation = validateRigOperations(state.data, parsed.data.operations, {
-    actor: 'ai',
-    layerItems: layerItemsOf(documents, document.live2dProjectVersionId).layerItems
+  const validation = evaluateRigProposal({
+    operations: parsed.data.operations,
+    facts: {
+      documentId: document.id,
+      state: state.data,
+      targetPartIds: [],
+      layerItems: layerItemsOf(documents, document.live2dProjectVersionId).layerItems
+    }
   })
-  if (!validation.valid) {
-    const blockers = validation.blockers.map((blocker) => `${blocker.code}: ${blocker.message}`).join('; ')
+  if (!validation.candidateState) {
+    const blockers = validation.issues.map((issue) => `${issue.code}: ${issue.message}`).join('; ')
     throw new Error(`${toolId} operations are invalid: ${blockers}`)
   }
 }
@@ -178,6 +183,17 @@ function createRigValidateTool(input: RigAgentToolDeps): ToolHandle {
           layerItems
         }
       })
+      if (
+        evaluation.candidateState &&
+        state.psd2live &&
+        input.previews.readMeshes &&
+        value.operations.some((op) => op.type === 'bind_mesh')
+      ) {
+        const meshes = await input.previews.readMeshes(state.psd2live.sha256, context.signal)
+        const issue = bindingIssue(value.operations, meshes)
+        if (issue)
+          evaluation.issues.unshift({ severity: 'block', code: 'MESH_BINDING_INVALID', message: issue })
+      }
       return {
         schemaVersion: 'live2d-rig-validation/1' as const,
         documentId: value.documentId,
@@ -197,7 +213,7 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
     {
       id: RIG_READ_STATE_TOOL_ID,
       version: LIVE2D_RIG_AGENT_TOOL_VERSION,
-      description: '读取绑定文档的参数、部件、绑定依赖与图层兼容性摘要。',
+      description: '读取绑定工程的参数、网格位置、父变形器、部件与图层兼容性。',
       inputSchema: rigReadStateInputSchema,
       outputSchema: rigStateSummarySchema,
       sideEffect: 'read',
@@ -207,7 +223,13 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
       maxOutputBytes: READ_MAX_OUTPUT_BYTES,
       concurrency: 'safe'
     },
-    async (value) => readRigStateSummary(input.documents, value)
+    async (value, context) => {
+      const summary = readRigStateSummary(input.documents, value)
+      const project = parseRigState(input.documents.get(value.documentId)).psd2live
+      if (project && input.previews.readMeshes)
+        summary.meshes = await input.previews.readMeshes(project.sha256, context.signal)
+      return summary
+    }
   )
 
   // 预览只读隔离工程，既不创建候选也不写绑定文档，因此不需要审批。
@@ -227,29 +249,7 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
       maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
       concurrency: 'safe',
       // 前后图是绑定候选的视觉证据；不声明 mediaOutputs 时模型只能看到资产 id。
-      mediaOutputs: (output) => {
-        const parsed = rigPreviewProposalsResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        const items: Array<{
-          assetId: string
-          mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
-          label: string
-        }> = []
-        const append = (assetIds: readonly string[], label: string): void => {
-          for (const assetId of assetIds) {
-            try {
-              const asset = input.assets.getAsset(assetId)
-              const mimeType = imageMimeTypeOf(asset.mediaType)
-              if (mimeType !== null) items.push({ assetId: asset.id, mimeType, label })
-            } catch {
-              // 资产缺失或不可读时跳过，不阻塞其余预览图进入模型上下文。
-            }
-          }
-        }
-        append(parsed.data.beforeAssetIds, '修改前')
-        append(parsed.data.afterAssetIds, '修改后')
-        return items.slice(0, 8)
-      }
+      mediaOutputs: (output) => previewMedia(input.assets, output)
     },
     async (value, context) => {
       const document = input.documents.get(value.documentId)
@@ -263,6 +263,7 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
         projectVersionId: document.live2dProjectVersionId,
         state,
         operations: value.operations as readonly RigOperation[],
+        previewOnly: true,
         signal: context.signal
       })
       return {
@@ -276,4 +277,28 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
   )
 
   return [readState, previewProposals, createRigValidateTool(input)]
+}
+
+function previewMedia(assets: RigAgentToolDeps['assets'], output: unknown) {
+  const parsed = rigPreviewProposalsResultSchema.safeParse(output)
+  if (!parsed.success) return []
+  const items: Array<{
+    assetId: string
+    mimeType: 'image/png' | 'image/jpeg' | 'image/webp'
+    label: string
+  }> = []
+  const append = (assetIds: readonly string[], label: string): void => {
+    for (const assetId of assetIds) {
+      try {
+        const asset = assets.getAsset(assetId)
+        const mimeType = imageMimeTypeOf(asset.mediaType)
+        if (mimeType !== null) items.push({ assetId: asset.id, mimeType, label })
+      } catch {
+        // 资产缺失或不可读时跳过，不阻塞其余预览图进入模型上下文。
+      }
+    }
+  }
+  append(parsed.data.beforeAssetIds, '修改前')
+  append(parsed.data.afterAssetIds, '修改后')
+  return items.slice(0, 8)
 }

@@ -2,6 +2,7 @@ import { spawn as spawnChild } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { startPrivateWorker } from './private-worker'
 import { AppError } from '../../../platform/errors'
 import { systemClock, type Clock } from '../../../platform/services/clock'
 
@@ -16,6 +17,8 @@ const PROBE_TIMEOUT_MS = 2_000
 const KILL_GRACE_MS = 2_000
 
 export interface BinderWorkerConfig {
+  isolated?: boolean
+  signal?: AbortSignal
   /** 覆盖 PSD2LIVE_DIR；设置后总是由应用启动并管理进程。 */
   psd2liveDir?: string | null
   /** 仅显式允许时使用的显式外部 MCP 端点。 */
@@ -207,6 +210,7 @@ export class Psd2LiveWorkerManager {
   private readonly readyPollMs: number
   private readonly logger: Psd2LiveWorkerLogger | undefined
   private readonly workers = new Map<string, ManagedWorker>()
+  private readonly privateWorkers = new Set<AbortController>()
   private readonly pending = new Map<string, Promise<ManagedWorker>>()
 
   constructor(options: Psd2LiveWorkerManagerOptions = {}) {
@@ -228,6 +232,26 @@ export class Psd2LiveWorkerManager {
   }
 
   async ensure(config: BinderWorkerConfig): Promise<BinderWorkerLease> {
+    if (config.isolated) {
+      const controller = new AbortController()
+      this.privateWorkers.add(controller)
+      controller.signal.addEventListener('abort', () => this.privateWorkers.delete(controller), {
+        once: true
+      })
+      try {
+        return await startPrivateWorker({
+          env: this.env,
+          runDir: await this.createRunDir(config.workDir),
+          token: this.tokenFactory(),
+          timeoutMs: this.readyTimeoutMs,
+          controller,
+          signal: config.signal ?? controller.signal
+        })
+      } catch (error) {
+        controller.abort()
+        throw error
+      }
+    }
     const resolved = this.resolve(config)
     const runDir = await this.createRunDir(config.workDir)
     if (resolved.kind === 'external') {
@@ -260,6 +284,7 @@ export class Psd2LiveWorkerManager {
   }
 
   async close(): Promise<void> {
+    for (const controller of this.privateWorkers) controller.abort()
     const workers = [...this.workers.values()]
     this.workers.clear()
     for (const worker of workers) {

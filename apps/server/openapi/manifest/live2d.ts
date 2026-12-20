@@ -484,6 +484,27 @@ export const live2dOperations: OperationSpec[] = [
   {
     group: 'live2d',
     method: 'POST',
+    path: '/api/v1/live2d-documents/:id/bind',
+    operationId: 'live2d.rig.bind',
+    tag: 'Live2D',
+    summary: '生成并保存当前图层的 PSD2Live 绑定工程',
+    params: params({ id: id('l2ddoc') }),
+    headers: ['if-match'],
+    responseHeaders: ['etag'],
+    responses: { 200: json('Live2DDocumentDto') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d/rig-capabilities',
+    operationId: 'live2d.rig.capabilities',
+    tag: 'Live2D',
+    summary: '检查内置绑定服务能力',
+    responses: { 200: json('Live2DRigCapabilities') }
+  },
+  {
+    group: 'live2d',
+    method: 'POST',
     path: '/api/v1/live2d-documents/:id/rig-agent-runs',
     operationId: 'live2d.rig.agent.start',
     tag: 'Live2D',

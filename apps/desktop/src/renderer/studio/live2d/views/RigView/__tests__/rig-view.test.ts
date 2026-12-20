@@ -856,7 +856,7 @@ describe('buildFailureMessage', () => {
       }
     })
     expect(buildFailureMessage(failed)).toBe(
-      '最近一次模型构建失败：PSD2Live 不可用，请安装或配置后重试。当前预览仍是上一次成功构建的模型。'
+      '最近一次模型构建失败：内置 PSD2Live 暂时不可用，请重试。当前预览仍是上一次成功构建的模型。'
     )
   })
 

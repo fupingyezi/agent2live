@@ -753,7 +753,7 @@ export function rigGateItems(
 }
 
 const BINDER_FAILURE_LABELS: Record<string, string> = {
-  LIVE2D_BINDER_UNAVAILABLE: 'PSD2Live 不可用，请安装或配置后重试',
+  LIVE2D_BINDER_UNAVAILABLE: '内置 PSD2Live 暂时不可用，请重试',
   LIVE2D_BINDER_FAILED: 'PSD2Live 构建失败',
   LIVE2D_BINDER_TIMEOUT: 'PSD2Live 构建超时'
 }

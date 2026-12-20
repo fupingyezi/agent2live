@@ -1,3 +1,6 @@
+import { join } from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { parsePsdBytes } from '../../../src/domains/live2d/layers/psd-parser'
 import { describe, expect, it, vi } from 'vitest'
 import {
   RIG_VALIDATE_TOOL_ID,
@@ -877,3 +880,365 @@ describe('live2d rig optimize single-agent edge cases', () => {
     }
   })
 })
+
+async function bindSmokeProject(ctx: TestApp) {
+  const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
+  const { live2dDocuments: docs } = ctx.services
+  const psd = await ctx.services.live2dPsdAssets.ingest({
+    bytes: await readFile(process.env.AGENT2LIVE_RIG_SMOKE_PSD!),
+    originalName: 'test.psd'
+  })
+  const layers = docs.get(fixture.layerDocumentId)
+  docs.patch(
+    layers.id,
+    { state: { ...layers.state, bindingReadyPsdAssetId: psd.id } },
+    layers.rowVersion,
+    IDS
+  )
+  const id = fixture.documentId
+  const response = await ctx.app.inject({
+    method: 'POST',
+    url: '/api/v1/live2d-documents/' + id + '/bind',
+    headers: { ...ctx.auth, 'if-match': String(docs.get(id).rowVersion) }
+  })
+  expect(response.statusCode, response.body).toBe(200)
+  const bound = docs.get(id)
+  const state = live2dRigDocumentStateSchema.parse(bound.state)
+  expect(state.psd2live?.sha256).toHaveLength(64)
+  expect(state.deformers.some((d) => d['target'] === 'warp:DeformBodyXY')).toBe(true)
+  expect(() => docs.patch(id, { state }, bound.rowVersion, IDS)).toThrow('REQUEST_INVALID')
+  return { fixture, psd, id, bound, state }
+}
+// Uses a deterministic chat provider, but real MCP processes, images, archives and CLI export.
+it.skipIf(!process.env.AGENT2LIVE_RIG_SMOKE_PSD)(
+  'binds, previews, accepts and builds a real PSD2Live project',
+  async () => {
+    const ctx = await createTestApp({ psdParse: async (input) => parsePsdBytes({ bytes: input.bytes }) })
+    try {
+      const { fixture, psd, id, bound, state } = await bindSmokeProject(ctx)
+      const { live2dDocuments: docs, live2dEditRuns: edits } = ctx.services
+      fixture.rowVersion = bound.rowVersion
+      fixture.targetPartIds = []
+      fixture.operations = [
+        { type: 'add_parameter', parameter: { id: 'ParamTest', min: -1, max: 1, defaultValue: 0 } },
+        { type: 'set_parameter', parameterId: 'ParamTest', min: -2 },
+        {
+          type: 'translate_axis',
+          parameterId: 'ParamTest',
+          target: 'warp:DeformBodyXY',
+          value: 1,
+          delta: [0.04, 0]
+        }
+      ]
+      installProvider(ctx, rigEditGenerate(fixture))
+      const started = await startViaRoute(fixture, 'rig-real-project')
+      expect(started.statusCode).toBe(202)
+      const candidate = await waitFor(() => edits.findByAgentRunId(started.agentRunId), 60000)
+      await assertRigSingleAgentEvents(ctx, started.agentRunId)
+      expect(candidate.beforeAssetIds).toHaveLength(1)
+      expect(candidate.afterAssetIds).toHaveLength(1)
+      expect(ctx.services.assets.getAsset(candidate.beforeAssetIds[0]!).sha256).not.toBe(
+        ctx.services.assets.getAsset(candidate.afterAssetIds[0]!).sha256
+      )
+      expect(docs.get(id).contentHash).toBe(bound.contentHash)
+      const accepted = edits.accept(id, candidate.id, bound.rowVersion, IDS)
+      const modified = live2dRigDocumentStateSchema.parse(accepted.state)
+      expect(modified.psd2live?.sha256).not.toBe(state.psd2live!.sha256)
+      expect(modified.parameters.find((p) => p.id === 'ParamTest')?.min).toBe(-2)
+      const undone = docs.undo(id, accepted.rowVersion, IDS)
+      expect(undone.contentHash).toBe(bound.contentHash)
+      expect(docs.redo(id, undone.rowVersion, IDS).contentHash).toBe(accepted.contentHash)
+      ctx.db
+        .prepare("update live2d_project_versions set stage='rig' where id=?")
+        .run(fixture.projectVersionId)
+      const build = await ctx.services.live2dBuildJobs.start(
+        fixture.projectVersionId,
+        {
+          bindingReadyPsdAssetId: psd.id,
+          canvasTransform: { scale: 1, offsetX: 0, offsetY: 0, rotationDeg: 0 }
+        },
+        'build-real-rig',
+        IDS
+      )
+      await ctx.services.jobs.tick()
+      const completed = ctx.services.live2dBuilds.get(build.buildId)
+      expect(completed.status, JSON.stringify(completed.stageValidation)).toBe('validation_pending')
+      expect(completed.rigState).toEqual(modified)
+      const output = join(ctx.dataDir, 'live2d-builds', build.buildId, 'export')
+      expect(await readFile(join(output, 'input.cdi3.json'), 'utf8')).toContain('ParamTest')
+      await verifySecondPreview(ctx, fixture, modified)
+      expect(docs.get(id).contentHash).toBe(accepted.contentHash)
+    } finally {
+      await ctx.close()
+    }
+  },
+  180000
+)
+
+describe('PSD2Live project archives', () => {
+  it('binds a legacy rig once and protects the saved project from stale and manual writes', async () => {
+    const ctx = await rigTestApp()
+    try {
+      const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
+      const project = { sha256: 'a'.repeat(64), version: '3.4.0' }
+      const bind = vi.fn(async () => ({ ...fixture.state, psd2live: project }))
+      ctx.services.live2dRigPreview.bind = bind
+      const docs = ctx.services.live2dDocuments
+      const request = () =>
+        ctx.app.inject({
+          method: 'POST',
+          url: '/api/v1/live2d-documents/' + fixture.documentId + '/bind',
+          headers: { ...ctx.auth, 'if-match': String(fixture.rowVersion) }
+        })
+      const response = await request()
+      expect(response.statusCode).toBe(200)
+      const saved = docs.get(fixture.documentId)
+      expect(saved.state.psd2live).toEqual(project)
+      expect((await request()).body).toContain('ROW_VERSION_CONFLICT')
+      expect(bind).toHaveBeenCalledTimes(1)
+      expect(() => docs.patch(saved.id, { state: fixture.state }, saved.rowVersion, IDS)).toThrow()
+      expect(docs.get(saved.id).contentHash).toBe(saved.contentHash)
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+async function verifySecondPreview(ctx: TestApp, fixture: Fixture, state: Live2DRigDocumentState) {
+  const input = {
+    runId: 'second-pass',
+    documentId: fixture.documentId,
+    projectVersionId: fixture.projectVersionId,
+    state,
+    operations: [{ type: 'set_parameter', parameterId: 'ParamTest', max: 2 }] as const,
+    signal: AbortSignal.timeout(60000)
+  }
+  const preview = await ctx.services.live2dRigPreview.render({ ...input, previewOnly: true })
+  expect(preview.candidateState?.parameters.find((p) => p.id === 'ParamTest')).toMatchObject({
+    min: -2,
+    max: 2
+  })
+  const hash = preview.candidateState!.psd2live!.sha256
+  expect(ctx.services.blobs.listHashes()).not.toContain(hash)
+  const final = await ctx.services.live2dRigPreview.render(input)
+  expect(final).toEqual(preview)
+  expect(ctx.services.blobs.listHashes()).toContain(hash)
+}
+
+it('discards the binding result if the source layers change during import', async () => {
+  const ctx = await rigTestApp()
+  try {
+    const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
+    const docs = ctx.services.live2dDocuments
+    ctx.services.live2dRigPreview.bind = async () => {
+      const layer = docs.get(fixture.layerDocumentId)
+      const state = live2dLayerDocumentStateSchema.parse(layer.state)
+      state.items[0]!.visible = false
+      docs.applyEdit(layer.id, { state, source: 'manual', editRunId: null }, layer.rowVersion, IDS)
+      return { ...fixture.state, psd2live: { sha256: 'b'.repeat(64), version: '3.4.0' } }
+    }
+    const response = await ctx.app.inject({
+      method: 'POST',
+      url: '/api/v1/live2d-documents/' + fixture.documentId + '/bind',
+      headers: { ...ctx.auth, 'if-match': String(fixture.rowVersion) }
+    })
+    expect(response.body).toContain('ROW_VERSION_CONFLICT')
+    expect(docs.get(fixture.documentId).state.psd2live).toBeUndefined()
+  } finally {
+    await ctx.close()
+  }
+})
+
+// The fixture has two garment meshes driven by the torso and hair driven by the head.
+it.skipIf(!process.env.AGENT2LIVE_RIG_SMOKE_PSD || process.env.AGENT2LIVE_MESH_SMOKE !== '1')(
+  'reparents multiple meshes through the assistant and retains their shared motion after reopening',
+  async () => {
+    const ctx = await createTestApp({ psdParse: async (input) => parsePsdBytes({ bytes: input.bytes }) })
+    try {
+      const { fixture, id, bound, state, psd } = await bindSmokeProject(ctx)
+      const { live2dDocuments: docs, live2dEditRuns: edits, live2dRigPreview: preview } = ctx.services
+      const targets = ['mesh:ArtMeshTopwear', 'mesh:ArtMeshBottomwear']
+      const parent = 'warp:DeformHeadContainer'
+      const inspect = (hash: string) => preview.readMeshes!(hash, AbortSignal.timeout(45000))
+      const before = await inspect(state.psd2live!.sha256)
+      expect(before.find((m) => m.target === targets[0])?.bounds).toHaveLength(4)
+      expect(before.find((m) => m.target === targets[0])?.parent).toBe('warp:DeformBodyZBreath')
+      fixture.rowVersion = bound.rowVersion
+      fixture.targetPartIds = []
+      fixture.operations = [{ type: 'bind_mesh', targets, parent }]
+      const generate = rigEditGenerate(fixture)
+      let assistantSawMeshes = false
+      installProvider(ctx, (request, context) => {
+        if (toolMessages(request).length === 1)
+          assistantSawMeshes = JSON.stringify(toolMessages(request)).includes('mesh:ArtMeshTopwear')
+        return generate(request, context)
+      })
+      const started = await startViaRoute(fixture, 'rig-real-mesh')
+      expect(started.statusCode).toBe(202)
+      const candidate = await waitFor(() => edits.findByAgentRunId(started.agentRunId), 60000)
+      expect(assistantSawMeshes).toBe(true)
+      expect(candidate.beforeAssetIds).toHaveLength(2)
+      expect(candidate.afterAssetIds).toHaveLength(2)
+      const imageHash = (id: string) => ctx.services.assets.getAsset(id).sha256
+      expect(imageHash(candidate.beforeAssetIds[1]!)).not.toBe(imageHash(candidate.afterAssetIds[1]!))
+      expect(docs.get(id).contentHash).toBe(bound.contentHash)
+      const accepted = edits.accept(id, candidate.id, bound.rowVersion, IDS)
+      const modified = live2dRigDocumentStateSchema.parse(accepted.state)
+      const after = await inspect(modified.psd2live!.sha256)
+      for (const mesh of before) {
+        expect(after.find((m) => m.target === mesh.target)?.parent).toBe(
+          targets.includes(mesh.target) ? parent : mesh.parent
+        )
+      }
+      ctx.db
+        .prepare("update live2d_project_versions set stage='rig' where id=?")
+        .run(fixture.projectVersionId)
+      const build = await ctx.services.live2dBuildJobs.start(
+        fixture.projectVersionId,
+        {
+          bindingReadyPsdAssetId: psd.id,
+          canvasTransform: { scale: 1, offsetX: 0, offsetY: 0, rotationDeg: 0 }
+        },
+        'build-linked-model',
+        IDS
+      )
+      await ctx.services.jobs.tick()
+      expect(ctx.services.live2dBuilds.get(build.buildId).status).toBe('validation_pending')
+      expect(docs.undo(id, accepted.rowVersion, IDS).contentHash).toBe(bound.contentHash)
+    } finally {
+      await ctx.close()
+    }
+  },
+  180000
+)
+
+describe('binding review after a completed conversation', () => {
+  it('restores a paraphrased proposal once, preserves the original intent and waits for explicit acceptance', async () => {
+    const ctx = await rigTestApp()
+    try {
+      const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
+      const output = { ...proposal(fixture), intent: '收紧头部摆动并使左眼闭眼更自然' }
+      const runId = insertCompletedRun({ fixture, proposal: output })
+      const { live2dRigAgent: agent, live2dEditRuns: edits, live2dDocuments: docs } = ctx.services
+      await agent.reconcile()
+      await agent.reconcile()
+      const [pending] = agent.listCandidates(fixture.documentId)
+      expect(pending).toMatchObject({
+        agentRunId: runId,
+        status: 'preview_ready',
+        intent: fixture.intent,
+        proposalHash: hashCanonical(output)
+      })
+      expect(fixture.preview.calls).toBe(1)
+      expect(docs.get(fixture.documentId).rowVersion).toBe(fixture.rowVersion)
+      const accepted = edits.accept(fixture.documentId, pending!.id, fixture.rowVersion, IDS)
+      expect(accepted.state).toEqual(pending!.candidateState)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('does not revive a proposal after undo restores the same content at a newer version', async () => {
+    const ctx = await rigTestApp()
+    try {
+      const fixture = await seedRigFixture(ctx, ctx.services.live2dRigPreview as PreviewController)
+      const runId = insertCompletedRun({ fixture, proposal: proposal(fixture) })
+      const docs = ctx.services.live2dDocuments
+      const changed = docs.applyEdit(
+        fixture.documentId,
+        { state: { ...fixture.state, needsRebind: true }, source: 'manual', editRunId: null },
+        fixture.rowVersion,
+        IDS
+      )
+      const restored = docs.undo(fixture.documentId, changed.rowVersion, IDS)
+      expect(restored.contentHash).toBe(fixture.stateHash)
+      await ctx.services.live2dRigAgent.reconcile()
+      expect(ctx.services.live2dEditRuns.findByAgentRunId(runId)).toBeNull()
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+it.skipIf(!process.env.AGENT2LIVE_RIG_SMOKE_PSD)(
+  'discovers the built-in MCP and accepts a native workspace operation',
+  async () => {
+    const ctx = await createTestApp({ psdParse: async (input) => parsePsdBytes({ bytes: input.bytes }) })
+    try {
+      const { fixture, bound, id } = await bindSmokeProject(ctx)
+      fixture.rowVersion = bound.rowVersion
+      fixture.targetPartIds = []
+      fixture.operations = [{ type: 'psd2live_workspace' }]
+      const scope = { documentId: id, operations: fixture.operations }
+      const names = new Set<string>()
+      const results: string[] = []
+      installProvider(ctx, (request) => {
+        const messages = toolMessages(request)
+        const seq = messages.length
+        for (const tool of request.tools ?? []) names.add(tool.function.name)
+        const last = messages.at(-1)
+        if (last) results.push(last.text.slice(0, 1200))
+        const send = (name: string, args: unknown) => chatResult('', [toolCall('native-' + seq, name, args)])
+        if (seq === 0) return send('mcp.psd2live.workspace_list_operations@1', { request: { limit: 2 } })
+        if (seq === 1) return send('mcp.psd2live.workspace_inspect@1', { request: { scope: 'project' } })
+        if (seq === 2) {
+          const payload = last?.value?.output as { data?: { data?: { state?: string } } }
+          return send('mcp.psd2live.workspace_call@1', {
+            operation: 'parameter_create',
+            request: {
+              state: payload?.data?.data?.state,
+              parameter_id: 'ParamNative',
+              name: 'Native',
+              min: -1,
+              max: 1,
+              default: 0
+            }
+          })
+        }
+        if (seq === 3) return send(RIG_VALIDATE_TOOL_ID, scope)
+        if (seq === 4) return send(RIG_PREVIEW_PROPOSALS_TOOL_ID, scope)
+        return chatResult(rigProposalText(fixture, fixture.operations, previewAssetIdsFrom(messages, 4)))
+      })
+      const started = await startViaRoute(fixture, 'native-workspace')
+      expect(started.statusCode).toBe(202)
+      const { live2dEditRuns: edits, live2dDocuments: docs } = ctx.services
+      const candidate = await waitFor(() => edits.findByAgentRunId(started.agentRunId), 45000).catch(
+        (error) => {
+          throw new Error(JSON.stringify({ names: [...names], results, error }))
+        }
+      )
+      const listed = ctx.db
+        .prepare("select id from mcp_tools where server_id='psd2live' and status='approved'")
+        .all() as { id: string }[]
+      expect(listed.length).toBeGreaterThan(5)
+      expect(await ctx.services.extensions.list()).toContainEqual(
+        expect.objectContaining({
+          id: 'psd2live',
+          source: 'builtin',
+          enabled: true,
+          readOnly: true,
+          toolCount: listed.length
+        })
+      )
+      const debug = ctx.services.agent
+        .listAgentDefinitions()
+        .find((definition) => definition.id === 'live2d.rig.optimize')
+      expect(debug?.allowedTools).toContain('mcp.psd2live.workspace_call@1')
+      expect(
+        listed.every((tool) => names.has(tool.id)),
+        JSON.stringify([...names])
+      ).toBe(true)
+      expect(results[0]).toContain('total')
+      expect(docs.get(id).contentHash).toBe(bound.contentHash)
+      const accepted = edits.accept(id, candidate.id, bound.rowVersion, IDS)
+      expect(
+        live2dRigDocumentStateSchema.parse(accepted.state).parameters.map((p) => p.id),
+        JSON.stringify(results)
+      ).toContain('ParamNative')
+      expect(docs.undo(id, accepted.rowVersion, IDS).contentHash).toBe(bound.contentHash)
+    } finally {
+      await ctx.close()
+    }
+  },
+  120000
+)

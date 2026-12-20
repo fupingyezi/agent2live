@@ -92,7 +92,7 @@ export class RigAgentService {
         reason: `target parts are not in the document: ${foreign.join(', ')}`.slice(0, 200)
       })
     }
-    const availability = await this.deps.adapter.availability()
+    const availability = await this.deps.adapter.availability(state.data)
     if (!availability.available) {
       throw new AppError('LIVE2D_BINDER_UNAVAILABLE', {
         reason: availability.reason ?? 'preview_unsupported'
@@ -212,11 +212,15 @@ export class RigAgentService {
   }
 
   private async finalizeRun(runId: string): Promise<void> {
-    const waited = await watchAgentRunUntilTerminal({
-      runId,
-      getRun: (id) => this.deps.agent.getRun(id)
-    })
-    if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return
-    await this.deps.adapter.finalizeCompletedRun(waited.run)
+    try {
+      const waited = await watchAgentRunUntilTerminal({
+        runId,
+        getRun: (id) => this.deps.agent.getRun(id)
+      })
+      if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return
+      await this.deps.adapter.finalizeCompletedRun(waited.run)
+    } finally {
+      await this.deps.adapter.releaseRun(runId)
+    }
   }
 }

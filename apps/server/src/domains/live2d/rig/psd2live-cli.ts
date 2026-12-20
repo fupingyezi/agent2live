@@ -435,7 +435,7 @@ export async function buildWithPsd2LiveCli(
   const now = options.now ?? Date.now
   const startedAt = now()
   const runDir = request.workDir
-  const psdPath = join(runDir, 'input.psd')
+  const psdPath = join(runDir, request.archive ? 'input.psd2live' : 'input.psd')
   const exportDir = join(runDir, 'export')
   const binderVersion = `psd2live@${runtime.version}`
   const evidence: BinderEvidence = {
@@ -469,7 +469,9 @@ export async function buildWithPsd2LiveCli(
     await recorder.phase('export', async () => {
       const result = await runCliProcess(
         runtime,
-        ['--input', psdPath, '--output', exportDir, '--no-cmo3', '--no-json'],
+        request.archive
+          ? ['export', psdPath, '--target', 'moc3', '--output', exportDir]
+          : ['--input', psdPath, '--output', exportDir, '--no-cmo3', '--no-json'],
         request.signal
       )
       if (result.code !== 0) {

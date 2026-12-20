@@ -28,11 +28,14 @@ export interface McpToolDescriptor {
 
 export interface McpToolCallResult {
   content: unknown
+  images?: { assetId: string; mimeType: 'image/png' }[]
   isError: boolean
 }
 
 /** 调用方合并取消信号与超时后交给客户端；两者由客户端共同遵守。 */
 export interface McpCallOptions {
+  runId?: string
+  snapshot?: unknown
   signal: AbortSignal
   timeoutMs: number
 }

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,12 +15,15 @@ const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url)
 const cleanups: Array<() => Promise<void> | void> = []
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0)) await cleanup()
 })
 
 describe('createServices', () => {
   it('wires a secret-backed mcp tool source into the agent runtime', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'services-container-'))
+    vi.stubEnv('PSD2LIVE_DIR', join(dir, 'missing-runtime'))
+    vi.stubEnv('AGENT2LIVE_FAKE_BINDER', '0')
     const db = openDatabase(join(dir, 'app.sqlite'))
     migrate(db, migrations)
     const services = createServices({
@@ -38,7 +41,18 @@ describe('createServices', () => {
     })
 
     expect(services.agent.toolSource).not.toBeNull()
-    // 零来源是合法配置：同步结果为空，运行期没有外部工具。
-    await expect(services.agent.syncToolSources()).resolves.toEqual([])
+    // 没有自定义配置时仍注册内置来源。运行时缺失只影响它自己的连接状态。
+    await expect(services.agent.syncToolSources()).resolves.toMatchObject([
+      { serverId: 'psd2live', status: 'unavailable' }
+    ])
+    expect(await services.extensions.list()).toContainEqual(
+      expect.objectContaining({
+        id: 'psd2live',
+        source: 'builtin',
+        enabled: false,
+        readOnly: true,
+        toolCount: 0
+      })
+    )
   })
 })

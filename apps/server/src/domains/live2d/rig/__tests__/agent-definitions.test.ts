@@ -38,12 +38,14 @@ describe('live2d rig optimize definition', () => {
     expect(validateAgentDefinition(live2dRigOptimizeDefinition)).toEqual([])
     expect(live2dRigOptimizeDefinition.allowedTools).toEqual([...RIG_OPTIMIZE_TOOL_IDS])
     expect(live2dRigOptimizeDefinition.allowedTools).toContain(RIG_VALIDATE_TOOL_ID)
+    expect(live2dRigOptimizeDefinition.mcpServers).toEqual(['psd2live'])
     expect('pipeline' in live2dRigOptimizeDefinition).toBe(false)
     expect('allowedChildren' in live2dRigOptimizeDefinition).toBe(false)
     expect(live2dRigAgentDefinitions.map((definition) => definition.id)).toEqual([LIVE2D_RIG_OPTIMIZE_ID])
   })
 
   it('describes tool-based self-checking and binder-state restrictions', () => {
+    expect(live2dRigOptimizeDefinition.systemPrompt).toContain('bind_mesh')
     expect(live2dRigOptimizeDefinition.systemPrompt).toContain('rig.validate')
     expect(live2dRigOptimizeDefinition.systemPrompt).toContain('rig.preview_proposals')
     expect(live2dRigOptimizeDefinition.systemPrompt).toContain('set_binder_state')
@@ -66,7 +68,7 @@ describe('live2d rig optimize definition', () => {
     expect(task).toContain('targetPartIds=part_eyes')
   })
 
-  it('reports the production PSD2Live preview capability as unavailable', async () => {
+  it('reports an unavailable worker instead of advertising preview support', async () => {
     const adapter = createPsd2LiveRigPreview({
       documents: { listVersionDocuments: () => [] },
       psdAssets: { get: () => ({ sha256: '0'.repeat(64) }) },
@@ -81,7 +83,7 @@ describe('live2d rig optimize definition', () => {
     } as never)
     await expect(adapter.availability?.()).resolves.toEqual({
       available: false,
-      reason: 'preview_unsupported'
+      reason: 'startup_failed'
     })
   })
 })

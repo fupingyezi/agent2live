@@ -18,12 +18,13 @@ import { RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_READ_STATE_TOOL_ID } from './agent-t
 
 export const LIVE2D_RIG_OPTIMIZE_ID = 'live2d.rig.optimize'
 
-export const LIVE2D_RIG_AGENT_DEFINITION_VERSION = '3.0.0'
+export const LIVE2D_RIG_AGENT_DEFINITION_VERSION = '3.1.0'
 
 export const RIG_OPTIMIZE_TOOL_IDS = [
   RIG_READ_STATE_TOOL_ID,
   RIG_PREVIEW_PROPOSALS_TOOL_ID,
-  RIG_VALIDATE_TOOL_ID
+  RIG_VALIDATE_TOOL_ID,
+  'artifact.read'
 ] as const
 
 const NOT_AVAILABLE = '(none)'
@@ -62,7 +63,7 @@ function stringsOf(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string' && item.length > 0)
 }
 
-function viewOf(snapshot: unknown): RigAgentSnapshotView {
+export function viewOf(snapshot: unknown): RigAgentSnapshotView {
   const record = recordOf(snapshot)
   const documents = record === null ? null : recordOf(record.documents)
   const rig = documents === null ? null : recordOf(documents.rig)
@@ -183,12 +184,16 @@ function rigAgentProjection(id: string, version: string): ContextProjection {
 const RIG_OPTIMIZE_SYSTEM_PROMPT = [
   'You are the Live2D rig editor agent for one frozen rig document.',
   'Use rig.read_state to confirm parameters, parts, layers and binder dependency facts. Never invent ids, layer ids or ranges.',
-  'Author typed RigOperations: add, set or remove parameters and parts, and adjust deformers or physics when needed. Target part ids guide part operations; parameter, deformer and physics operations are document-wide. Prefer keeping part edits within the target parts.',
+  'Your mcp.psd2live.* tools share one private copy of this project throughout this run. Use the complete MCP operation catalog for rig edits. Discover operations with workspace_list_operations, inspect exact request schemas with workspace_get_operation, then call the published tool or workspace_call with operation and request. Read workspace_overview for current state, refresh it after writes, use wait_ms only for job-backed operations, and check for errors and job completion. Use relative workspace paths. The source archive is source.psd2live.',
+  'To propose the edited MCP project, use operations=[{"type":"psd2live_workspace"}] for validation, preview and the final proposal. Optionally include poses as an array of parameter-value maps on that operation. Preview after the last change. This captures the project directly. Do not restate native edits as shortcut operations.',
+  'For simple changes from the original project, independent shortcuts are add_parameter {parameter:{id,min,max,defaultValue}}, set_parameter {parameterId,min?,max?,defaultValue?}, translate_axis {parameterId,target,value,delta:[dx,dy]}, or bind_mesh {targets:["mesh:<id>"],parent:"warp:<id>"}. Each operation has a type field. Use exact warp: targets from rig.read_state deformers. For visible motion, use translate_axis at a non-default value in range. Deltas are normalized, positive right/down. Use small offsets. Creating or changing a parameter alone does not author motion.',
+  'For a prop following a hand, inspect rig.read_state meshes (bounds are left,top,right,bottom pixels) and deformer ancestry. Identify the supporting hand by location. Use bind_mesh for all relevant prop meshes with the exact warp: or rotation: parent of that hand. This changes inherited motion, preserves default canvas placement and replaces the previous parent. Part folders do not drive motion. Do not move the other hand unless requested.',
+  'If retaining distinct parents is important, translate their separate warps at the same parameter and value, avoiding double motion on descendants. Check the preview. Reparenting alone can use an existing axis. Do not invent new motion or claim visible movement without evidence. Use selected parts to guide target choice.',
   'AI cannot change binder state: never emit set_binder_state, change needsRebind, sourceLayerContentHash or binderStateAssetId; those fields are owned by the user.',
   'Call rig.validate with the exact operations to inspect structured issues. Fix every block issue; handle warnings if they matter, or explain deliberate warnings in the summary.',
   'Call rig.preview_proposals with the exact operations before answering; the isolated preview must render. Treat preview or validation tool errors as feedback and adjust the operations or return an evidence-based empty result.',
-  'If the real cause is layer pixels, layer ownership or missing layers, do not fake a rig fix: return operations=[] and set evidence.rootCause to {"stage":"layers","layerIds":[...],"summary":"...","region":"..."} describing the layer problem.',
-  'intent and evidence.summary are user-facing zh-CN conclusions. evidence.rootCause.summary is also user-facing: describe the layer problem in plain zh-CN without ids; keep layerIds, region and stage in their own fields. When provided, region is a short zh-CN location description such as 刘海与左眼之间, not coordinates or ids.',
+  'If the real cause is layer pixels or missing source layers, do not fake a rig fix: return operations=[] and set evidence.rootCause to {"stage":"layers","layerIds":[...],"summary":"...","region":"..."} describing the layer problem.',
+  'Copy the original user request into intent. Describe a successful preview as a proposed edit awaiting user acceptance, never as already applied. Do not ask for confirmation in chat. Use evidence.summary for user-facing zh-CN conclusions. evidence.rootCause.summary is also user-facing: describe the layer problem in plain zh-CN without ids; keep layerIds, region and stage in their own fields. When provided, region is a short zh-CN location description such as 刘海与左眼之间, not coordinates or ids.',
   'Do not write the rig document directly, accept candidates or return markdown. Return ONLY one JSON object matching the proposal contract: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"rootCause":...}}.',
   'Return operations=[] with an evidence-based summary only when no safe applicable change can be produced; evidence.summary must then say what could not be done, why in user terms, and what to try next.',
   '',
@@ -203,6 +208,7 @@ export const live2dRigOptimizeDefinition: SingleAgentDefinition = {
   kind: 'single',
   systemPrompt: RIG_OPTIMIZE_SYSTEM_PROMPT,
   allowedTools: [...RIG_OPTIMIZE_TOOL_IDS],
+  mcpServers: ['psd2live'],
   outputSchema: live2dRigAgentProposalSchema,
   proposalSchema: LIVE2D_RIG_AGENT_PROPOSAL_SCHEMA,
   ambiguityHandling: 'fail_with_questions',

@@ -45,7 +45,7 @@ import { fencedEmitter, fencedRecorder } from './lease-guard'
 import { recoverLastCheckpoint, resolveHistoryMedia, toolResultSeqsOf } from './replay-support'
 import { loadLoopSnapshot } from './snapshot'
 import type { HarnessTimers } from './timing'
-import { withToolResultRead } from './tool-exposure'
+import { withToolResultRead, scopedToolIds } from './tool-exposure'
 
 /** 租约有效期：持有者失联后，其它 worker 需要等过这个窗口才能接管同一个 run。 */
 export const LEASE_TTL_MS = 60_000
@@ -91,6 +91,7 @@ export interface LoopSchedulerHost {
     definition: NonPipelineAgentDefinition,
     emitter: ChunkEmitter
   ): Promise<{ skills: LoadedSkill[]; rejectedCount: number; loadFailed: boolean }>
+  resolveToolIds?(definition: NonPipelineAgentDefinition): Promise<readonly string[]>
   skillRuntimeOf(): SkillRuntime
   buildToolRegistry(
     run: AgentRunRecord,
@@ -500,11 +501,8 @@ export async function startLoop(
       }
       activeSkills = prepared.skills
     }
-    const skillScopedTools =
-      activeSkills.length === 0
-        ? definition.allowedTools
-        : deps.host.skillRuntimeOf().effectiveTools(definition, activeSkills)
-    if (definition.allowedTools.length > 0 && skillScopedTools.length === 0) {
+    const { tools: skillScopedTools, emptyScope } = await scopedToolIds(deps.host, definition, activeSkills)
+    if (emptyScope) {
       await emitter.emit({ kind: 'error', code: 'SKILL_TOOL_SET_EMPTY', retryable: false })
       await deps.host.failRun(run.id, 'SKILL_TOOL_SET_EMPTY')
       return

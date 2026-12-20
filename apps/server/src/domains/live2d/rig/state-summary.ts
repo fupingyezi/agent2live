@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { LIVE2D_RIG_MAX_DEFORMERS, validateRigDocument } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
 import type { Live2DDocumentService } from '../documents'
+import { rigMeshSchema } from './mesh-bindings'
 import { layerItemsOf, parseRigState } from './document'
 
 const entityIdSchema = z.string().min(1).max(64)
@@ -23,6 +24,7 @@ export const rigStateSummarySchema = z
     partCount: z.number().int().nonnegative(),
     deformerCount: z.number().int().nonnegative(),
     physicsPresent: z.boolean(),
+    meshes: z.array(rigMeshSchema).max(4096).optional(),
     deformers: z.array(z.record(z.string(), z.unknown())).max(LIVE2D_RIG_MAX_DEFORMERS),
     physics: z.record(z.string(), z.unknown()).nullable(),
     parameters: z

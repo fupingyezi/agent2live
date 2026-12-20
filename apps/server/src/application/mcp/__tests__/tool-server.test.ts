@@ -34,6 +34,7 @@ import {
   isSecretEnvRef,
   mcpContractHash,
   mcpModelName,
+  type BuiltinMcpSource,
   type ToolSourceIds,
   type ToolSourceLogger,
   type ToolSourceService
@@ -140,6 +141,7 @@ class FakeSecretResolver implements SecretResolver {
 }
 
 interface SetupOptions {
+  builtins?: BuiltinMcpSource[]
   secrets?: SecretResolver
   logger?: ToolSourceLogger
 }
@@ -167,6 +169,7 @@ function baseSetup(clients: McpClientFactory, options: SetupOptions = {}): BaseS
     clock,
     ids,
     clients,
+    builtins: options.builtins ?? [],
     ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
     ...(options.logger === undefined ? {} : { logger: options.logger })
   })
@@ -1310,3 +1313,43 @@ function columnNames(db: Database.Database, table: string): string[] {
     (column) => column.name
   )
 }
+
+it('discovers a code-owned server alongside custom sources and refreshes its entire catalog', async () => {
+  const calls: RecordedCall[] = []
+  const behaviour: SourceBehaviour = { tools: [toolOf('draw'), toolOf('move')] }
+  const client = new FakeMcpClient('canvas', behaviour, calls)
+  const { service, db, clients } = setup({
+    builtins: [{ id: 'canvas', name: 'Canvas', transport: 'http', client }]
+  })
+  clients.behaviour('figma').tools = [toolOf('draw')]
+  await service.sync(sourceOf())
+  await Promise.all([service.syncStored(), service.syncStored()])
+  expect(db.prepare("select source,config_json,name from mcp_servers where id='canvas'").get()).toEqual({
+    source: 'builtin',
+    name: 'Canvas',
+    config_json: '{}'
+  })
+  expect(service.listSources()[0]).toMatchObject({ id: 'canvas', kind: 'mcp-http', toolCount: 2 })
+  expect(service.listApproved().map((tool) => tool.toolName)).toEqual(['draw', 'move'])
+  expect(clients.connections.every((c) => c.id === 'figma')).toBe(true)
+  const options = {
+    signal: new AbortController().signal,
+    timeoutMs: 1000,
+    runId: 'test',
+    snapshot: { id: 1 }
+  }
+  await service.call('canvas', 'draw', {}, options)
+  expect(calls[0]?.input).toMatchObject({ runId: 'test', snapshot: { id: 1 } })
+  await expect(service.sync(sourceOf('canvas'))).rejects.toMatchObject({ code: 'REQUEST_INVALID' })
+  behaviour.tools = [toolOf('draw', schemaOf('color')), toolOf('resize')]
+  await service.syncStored()
+  expect(service.listApproved().map((tool) => tool.toolName)).toEqual(['draw', 'resize'])
+  await expect(service.call('canvas', 'move', {}, options)).rejects.toMatchObject({ code: 'TOOL_DISABLED' })
+  behaviour.listError = new Error('offline')
+  await service.syncStored()
+  await expect(service.listRemoteTools('canvas')).rejects.toMatchObject({ code: 'TOOL_SOURCE_UNAVAILABLE' })
+  await expect(service.call('canvas', 'draw', {}, options)).rejects.toMatchObject({
+    code: 'TOOL_SOURCE_UNAVAILABLE'
+  })
+  expect(client.closeCount).toBe(0)
+})

@@ -11,6 +11,9 @@ import type { Live2DBuildService } from '../builds'
 import type { Live2DBuildJobService } from '../rig/binder-job'
 import { MODEL_IMPORT_MAX_ARCHIVE_BYTES, type ExternalModelImportService } from '../rig/model-import'
 import type { ModelPreviewService } from '../rig/preview-service'
+import type { Live2DDocumentService } from '../documents'
+import type { RigPreviewAdapter } from '../rig/preview-adapter'
+import { readVersionRigDocument } from '../rig/rig-document'
 import type { RigAgentService } from '../rig/rig-agent-service'
 import { idsOf, requireIdempotencyKey } from '../../../platform/routes/helpers'
 import { mapMultipartError, readMultipart, type UploadedPart } from '../../../platform/routes/multipart'
@@ -20,6 +23,8 @@ export interface Live2DRigRouteDeps {
   live2dBuilds: Live2DBuildService
   live2dModelImports: Pick<ExternalModelImportService, 'importZipWithStatus'>
   live2dModelPreviews: ModelPreviewService
+  live2dRigPreview: RigPreviewAdapter
+  live2dDocuments: Live2DDocumentService
   live2dRigAgent: Pick<RigAgentService, 'start' | 'listCandidates'>
 }
 
@@ -95,6 +100,8 @@ export function registerLive2DRigRoutes(app: FastifyInstance, deps: Live2DRigRou
     return body
   })
 
+  registerRigBindingRoutes(app, deps)
+
   // 绑定助手按文档启动：意图、目标部件与基底版本随运行冻结，UI 只消费通用运行事件。
   app.post('/api/v1/live2d-documents/:id/rig-agent-runs', async (request, reply) => {
     const { id } = request.params as { id: string }
@@ -117,5 +124,54 @@ export function registerLive2DRigRoutes(app: FastifyInstance, deps: Live2DRigRou
     const body = deps.live2dBuilds.markHandoffReady(id, input.buildId, expected, idsOf(request))
     reply.header('etag', etagFor(body.rowVersion))
     return body
+  })
+}
+
+function registerRigBindingRoutes(app: FastifyInstance, deps: Live2DRigRouteDeps) {
+  app.get('/api/v1/live2d/rig-capabilities', async () => {
+    return {
+      ...((await deps.live2dRigPreview.availability?.()) ?? {
+        available: false,
+        reason: 'preview_unsupported'
+      }),
+      requiresProject: deps.live2dRigPreview.requiresProject === true
+    }
+  })
+
+  app.post('/api/v1/live2d-documents/:id/bind', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const expected = ifMatch(request)
+    const doc = deps.live2dDocuments.get(id)
+    if (doc.kind !== 'rig') throw new AppError('REQUEST_INVALID', { reason: 'expected rig document' })
+    if (doc.rowVersion !== expected)
+      throw new AppError('ROW_VERSION_CONFLICT', { expected, actual: doc.rowVersion })
+    const version = doc.live2dProjectVersionId
+    const view = readVersionRigDocument(deps.live2dDocuments, version)
+    if (!deps.live2dRigPreview.bind)
+      throw new AppError('LIVE2D_BINDER_UNAVAILABLE', { reason: 'binding_unsupported' })
+    const controller = new AbortController()
+    const onClose = () => controller.abort()
+    reply.raw.once('close', onClose)
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180000)])
+      const state = await deps.live2dRigPreview.bind(version, view.layerDocument.contentHash, signal)
+      signal.throwIfAborted()
+      const current = readVersionRigDocument(deps.live2dDocuments, version)
+      if (current.layerDocument.contentHash !== view.layerDocument.contentHash)
+        throw new AppError('ROW_VERSION_CONFLICT', {
+          expected: view.layerDocument.rowVersion,
+          actual: current.layerDocument.rowVersion
+        })
+      const bound = deps.live2dDocuments.applyEdit(
+        id,
+        { state, source: 'manual', editRunId: null },
+        expected,
+        idsOf(request)
+      )
+      reply.header('etag', etagFor(bound.rowVersion))
+      return bound
+    } finally {
+      reply.raw.off('close', onClose)
+    }
   })
 }

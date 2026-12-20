@@ -68,7 +68,11 @@ export type {
   ModelImportManifest,
   ModelImportSessionDeps
 } from './rig/model-import-session'
-export { createPsd2LiveRigPreview, type RigPreviewAdapter } from './rig/preview-adapter'
+export {
+  createPsd2LiveRuntime,
+  createPsd2LiveRigPreview,
+  type RigPreviewAdapter
+} from './rig/preview-adapter'
 export { ModelPreviewService, type ModelArtifactSource } from './rig/preview-service'
 export { insertModelArtifact } from './rig/artifacts'
 export type { ModelArtifactInput } from './rig/artifacts'

@@ -124,6 +124,24 @@ export function evaluateRigProposal(input: RigProposalEvaluationInput): RigPropo
     return { issues: [block('OPERATIONS_INVALID', 'rig operations are invalid')], candidateState: null }
   }
   const operations = parsed.data
+  if (input.facts.state.psd2live) {
+    const unsupported = operations.find(
+      (op) =>
+        !['add_parameter', 'set_parameter', 'translate_axis', 'bind_mesh', 'psd2live_workspace'].includes(
+          op.type
+        )
+    )
+    if (unsupported)
+      return {
+        issues: [
+          block(
+            'UNSUPPORTED_OPERATION',
+            'Use the MCP workspace for this edit instead of a shortcut: ' + unsupported.type
+          )
+        ],
+        candidateState: null
+      }
+  }
   const applied = applyOperations(input, operations)
   const issues = [...scopeWarnings(operations, input.facts.targetPartIds), ...applied.issues]
   return { issues: issues.slice(0, MAX_ISSUES), candidateState: applied.candidateState }

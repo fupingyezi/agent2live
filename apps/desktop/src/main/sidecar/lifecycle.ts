@@ -89,7 +89,19 @@ function resolveBundledPsd2LiveDir(): string | null {
 }
 
 function applyPsd2LiveEnv(env: Record<string, string>): void {
-  if (env.PSD2LIVE_DIR !== undefined) return
+  if (app.isPackaged) {
+    delete env.PSD2LIVE_DIR
+    delete env.PSD2LIVE_MCP_COMMAND
+    delete env.PSD2LIVE_MCP_ARGS
+  } else {
+    if (env.PSD2LIVE_DIR?.trim()) return
+    const envFile = repoEnvCandidates().find((path) => existsSync(path))
+    const configured = envFile && resolveEnvValue([envFile], 'PSD2LIVE_DIR')?.trim()
+    if (envFile && configured) {
+      env.PSD2LIVE_DIR = resolve(dirname(envFile), configured)
+      return
+    }
+  }
   const psd2liveDir = resolveBundledPsd2LiveDir()
   if (psd2liveDir !== null) env.PSD2LIVE_DIR = psd2liveDir
 }
@@ -120,7 +132,7 @@ export async function startSidecar(): Promise<LocalServiceInfo> {
     // Sidecar 无法读取 Electron 的打包状态；显式标记让仅开发使用的能力在打包后关闭。
     env.AGENT2LIVE_PACKAGED = '1'
   }
-  // PSD2Live 随应用分发（打包资源），开发模式自动解析同级本地 checkout；外显环境变量优先。
+  // PSD2Live 随应用分发（打包资源），开发模式优先读取环境变量与项目配置，再解析同级本地 checkout。
   applyPsd2LiveEnv(env)
   const bundledSkillsDir = resolveBundledSkillsDir({
     packaged: app.isPackaged,

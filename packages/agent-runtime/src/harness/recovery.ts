@@ -1,3 +1,4 @@
+import { scopedToolIds } from './tool-exposure'
 import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
@@ -38,6 +39,7 @@ export interface RecoveryHost {
     definition: NonPipelineAgentDefinition,
     emitter: ChunkEmitter
   ): Promise<{ skills: LoadedSkill[]; rejectedCount: number; loadFailed: boolean }>
+  resolveToolIds?(definition: NonPipelineAgentDefinition): Promise<readonly string[]>
   skillRuntimeOf(): SkillRuntime
   buildToolRegistry(
     run: AgentRunRecord,
@@ -126,10 +128,7 @@ export async function recoverInterruptedCalls(
   )
     ? await recoverySkills(deps, run, definition)
     : []
-  const allowedTools =
-    activeSkills.length === 0
-      ? definition.allowedTools
-      : deps.host.skillRuntimeOf().effectiveTools(definition, activeSkills)
+  const { tools: allowedTools } = await scopedToolIds(deps.host, definition, activeSkills)
   const registry = await deps.host.buildToolRegistry(run, definition, activeSkills, allowedTools, null)
   const attempts = unresolved.map((call) => {
     const spec = registry.resolve(call.toolId)

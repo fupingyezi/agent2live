@@ -33,6 +33,7 @@ import {
   createRealBinderEvidence,
   inspectRealBinderPrerequisites,
   writeRealBinderEvidence,
+  type Psd2LiveBindingSource,
   type RealBinderEvidenceBuild,
   type RealBinderEvidenceFile,
   type RealBinderEvidenceModel,
@@ -218,7 +219,12 @@ async function importGoldenPsd(
   return { layerDocument: accepted, psdAssetId, psdSha256 }
 }
 
-async function advanceToRig(api: ApiClient, seed: Live2DChainSeed, versionId: string): Promise<void> {
+async function advanceToRig(
+  api: ApiClient,
+  seed: Live2DChainSeed,
+  versionId: string,
+  source: Psd2LiveBindingSource
+): Promise<void> {
   let version = await currentVersion(api, seed.live2dProjectId, versionId)
   version = await setVersionStage(api, versionId, 'psd', version.rowVersion)
   await setVersionStage(api, versionId, 'rig', version.rowVersion)
@@ -230,6 +236,17 @@ async function advanceToRig(api: ApiClient, seed: Live2DChainSeed, versionId: st
   }
   const parsed = live2dRigDocumentStateSchema.safeParse(rigDocument.state)
   if (!parsed.success) throw new Error('rig document state is invalid')
+  if (source.mode === 'managed' && source.launcher === 'Agent2LiveMcp') {
+    const response = await api.json<Live2DDocumentDto>(
+      'POST',
+      `/api/v1/live2d-documents/${rigDocument.id}/bind`,
+      {
+        headers: { 'if-match': String(rigDocument.rowVersion) }
+      }
+    )
+    expect(live2dRigDocumentStateSchema.parse(response.body.state).psd2live?.sha256).toHaveLength(64)
+    return
+  }
   const bound = markRigBound(parsed.data, layerDocument.contentHash)
   await patchDocument(
     api,
@@ -319,7 +336,7 @@ test.describe('real PSD2Live binder gate', () => {
     let versionStage: string | null = null
     try {
       const psdBytes = readFileSync(prerequisites.psdPath)
-      studio = await launchStudio('agent2live-live2d-real-')
+      studio = await launchRealStudio(prerequisites.source)
       const page = studio.page
       page.setDefaultTimeout(60_000)
       page.setDefaultNavigationTimeout(60_000)
@@ -333,7 +350,7 @@ test.describe('real PSD2Live binder gate', () => {
       if (imported.psdSha256 !== prerequisites.psdSha256) {
         throw new Error('imported PSD bytes do not match the preflight hash')
       }
-      await advanceToRig(api, seed, versionId)
+      await advanceToRig(api, seed, versionId, prerequisites.source)
 
       console.log(`starting the real PSD2Live ${prerequisites.psd2liveVersion} binder build`)
       const startedBuild = await startModelBuild(api, versionId, {
@@ -456,3 +473,9 @@ test.describe('real PSD2Live binder gate', () => {
     }
   })
 })
+
+function launchRealStudio(source: Psd2LiveBindingSource) {
+  return launchStudio('agent2live-live2d-real-', {
+    env: source.mode === 'managed' ? { PSD2LIVE_DIR: source.directory } : {}
+  })
+}

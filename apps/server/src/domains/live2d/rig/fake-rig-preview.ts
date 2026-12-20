@@ -1,3 +1,4 @@
+import { createLive2DRigDocumentState, markRigBound } from '@agent2live/contracts'
 import sharp from 'sharp'
 import type { RigPreviewAdapter, RigPreviewRenderInput, RigPreviewRenderResult } from './preview-adapter'
 import type { AssetService } from '../../../platform/services/assets'
@@ -27,6 +28,9 @@ function previewBytes(tint: { r: number; g: number; b: number }): Promise<Buffer
  */
 export function createFakeRigPreview(deps: FakeRigPreviewDeps): RigPreviewAdapter {
   return {
+    async bind(_versionId, layerHash) {
+      return markRigBound(createLive2DRigDocumentState(), layerHash)
+    },
     async availability() {
       return { available: true, reason: null }
     },

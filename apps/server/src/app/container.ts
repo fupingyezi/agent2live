@@ -66,7 +66,11 @@ import { PET_BUILTIN_AGENTS } from '../application/agent/builtins'
 import { createExternalAgentService, type ExternalAgentService } from '../application/agent/external-agents'
 import { createExternalTaskSourceAdapters } from '../application/agent/external-task-sources'
 import { createMcpClientFactory } from '../application/mcp/client'
-import { createToolSourceService } from '../application/mcp/tool-server'
+import {
+  createToolSourceService,
+  type BuiltinMcpSource,
+  type ToolSourceIds
+} from '../application/mcp/tool-server'
 import { createDiskSkillStore, type DiskSkillStore } from '../application/skills/store'
 import { createSkillInstaller, type SkillInstaller } from '../application/skills/installer'
 import { createMacSandboxManager } from '../application/sandbox/manager'
@@ -98,7 +102,7 @@ import {
   createPreparationObserveCallback,
   createPreparationToolHandles,
   createLocalPsd2LiveBinder,
-  createPsd2LiveRigPreview,
+  createPsd2LiveRuntime,
   createReadyArtGenerateCallback,
   createRigAgentToolHandles,
   createSeeThroughProvider,
@@ -383,28 +387,11 @@ export function createServices(deps: ServiceDeps): Services {
     })
   const skills = createDiskSkillStore({ dataDir: deps.dataDir, db, clock, ids })
   const skillInstaller = createSkillInstaller({ dataDir: deps.dataDir, db, clock })
-  const extensions = createExtensionManagementService({ db, clock })
   const customTools = createCustomToolService({ db, clock, ids, secrets })
   const permissions = createPermissionPolicyService({ db, clock })
   const about = createAboutService({ dataDir: deps.dataDir })
   // 运行期 Skill 来源可与审批账本解耦：测试注入只覆盖加载路径，管理端点仍读数据目录。
   const agentSkillStore = deps.skillStore ?? skills
-  // 外部工具来源与运行时共用同一数据库和 secret 解析器：持久化配置只保存引用，
-  // 连接前才解析成子进程环境，工具调用统一经来源服务的批准与 hash 校验。
-  const toolSourceLog = createLogger({ level: process.env.LOG_LEVEL ?? 'info' })
-  const toolSource = createToolSourceService({
-    db,
-    clock,
-    ids,
-    clients: createMcpClientFactory(),
-    secrets,
-    logger: {
-      warn(event, fields) {
-        toolSourceLog.warn(fields, event)
-      }
-    }
-  })
-  const mcpImports = createMcpImportService({ db, clock, toolSource })
   // 文档服务只依赖库、时钟、审计和事件，先于运行时构造，让 Live2D 领域注册只读快照解析。
   const live2dProjects = new Live2DProjectService({ db, clock, audit, events })
   const live2dDocuments = new Live2DDocumentService({ db, clock, audit, events })
@@ -611,18 +598,21 @@ export function createServices(deps: ServiceDeps): Services {
   })
   // 绑定预览在隔离 PSD2Live 工程内完成；生产与构建共用同一 worker 管理器。
   const psd2LiveWorkers = new Psd2LiveWorkerManager()
-  const live2dRigPreview =
-    deps.rigPreview ??
-    (fakeBinderConfig === null
-      ? createPsd2LiveRigPreview({
-          documents: live2dDocuments,
-          psdAssets: live2dPsdAssets,
-          blobs,
-          assets,
-          workers: psd2LiveWorkers,
-          workRoot: join(deps.dataDir, 'live2d-rig-previews')
-        })
-      : createFakeRigPreview({ assets }))
+  const psd2live = createRigRuntime(deps, fakeBinderConfig !== null, {
+    documents: live2dDocuments,
+    psdAssets: live2dPsdAssets,
+    blobs,
+    assets,
+    workers: psd2LiveWorkers,
+    workRoot: join(deps.dataDir, 'live2d-rig-previews')
+  })
+  const live2dRigPreview: RigPreviewAdapter =
+    deps.rigPreview ?? psd2live?.preview ?? createFakeRigPreview({ assets })
+  const { toolSourceLog, toolSource, extensions, mcpImports } = createMcpServices(
+    deps,
+    ids,
+    psd2live?.sources ?? []
+  )
   const live2dRigAgentTools = createRigAgentToolHandles({
     documents: live2dDocuments,
     assets,
@@ -1099,4 +1089,44 @@ export function createServices(deps: ServiceDeps): Services {
     live2dSeeThrough,
     withEvents
   }
+}
+
+function createRigRuntime(
+  deps: ServiceDeps,
+  fake: boolean,
+  config: Parameters<typeof createPsd2LiveRuntime>[0]
+) {
+  if (deps.rigPreview || fake) return null
+  const runtime = createPsd2LiveRuntime(config)
+  return { preview: runtime.preview, sources: [runtime.source] }
+}
+
+function createMcpServices(
+  { db, clock, secrets }: ServiceDeps,
+  ids: ToolSourceIds,
+  builtins: readonly BuiltinMcpSource[]
+) {
+  const extensions = createExtensionManagementService({
+    db,
+    clock,
+    builtinMcpServerIds: builtins.map((source) => source.id)
+  })
+  // 外部工具来源与运行时共用同一数据库和 secret 解析器：持久化配置只保存引用，
+  // 连接前才解析成子进程环境，工具调用统一经来源服务的批准与 hash 校验。
+  const toolSourceLog = createLogger({ level: process.env.LOG_LEVEL ?? 'info' })
+  const toolSource = createToolSourceService({
+    db,
+    clock,
+    ids,
+    clients: createMcpClientFactory(),
+    builtins,
+    secrets,
+    logger: {
+      warn(event, fields) {
+        toolSourceLog.warn(fields, event)
+      }
+    }
+  })
+  const mcpImports = createMcpImportService({ db, clock, toolSource })
+  return { toolSourceLog, toolSource, extensions, mcpImports }
 }

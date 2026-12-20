@@ -94,11 +94,13 @@ const psd2liveChecks = (await import(
 )) as Psd2LiveChecks
 
 describe('packaged PSD2Live bundle checks', () => {
-  function writeBundle(options: { withJar?: boolean } = {}): string {
+  function writeBundle(options: { withJar?: boolean; withBridge?: boolean } = {}): string {
     const root = tempRoot('packaged-psd2live-')
     mkdirSync(join(root, 'jre', 'bin'), { recursive: true })
     mkdirSync(join(root, 'lib'), { recursive: true })
     writeFileSync(join(root, 'jre', 'bin', 'java'), '#!/bin/sh')
+    mkdirSync(join(root, 'bridge'))
+    if (options.withBridge !== false) writeFileSync(join(root, 'bridge', 'Agent2LiveMcp.class'), 'bridge')
     if (options.withJar !== false) writeFileSync(join(root, 'lib', '000-app.jar'), 'jar')
     writeFileSync(
       join(root, 'psd2live-cli.json'),
@@ -114,6 +116,12 @@ describe('packaged PSD2Live bundle checks', () => {
 
   it('accepts a staged bundle with manifest, java and jars', () => {
     expect(psd2liveChecks.assertPsd2LiveBundle(writeBundle()).version).toBe('3.4.0')
+  })
+
+  it('rejects a CLI-only bundle without the private MCP entry', () => {
+    expect(() => psd2liveChecks.assertPsd2LiveBundle(writeBundle({ withBridge: false }))).toThrow(
+      /PSD2LIVE_BUNDLE_MCP_MISSING/
+    )
   })
 
   it('rejects a bundle whose classpath jar is missing', () => {

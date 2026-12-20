@@ -103,3 +103,47 @@ describe('evaluateRigProposal', () => {
     expect(result.issues).toEqual([])
   })
 })
+
+describe('PSD2Live project archives', () => {
+  it('limits saved project proposals to editable operations and real non-neutral warp keys', () => {
+    const project = {
+      ...state(),
+      psd2live: { sha256: 'e'.repeat(64), version: '3.4.0' },
+      deformers: [{ target: 'warp:head' }]
+    }
+    const move = {
+      type: 'translate_axis',
+      target: 'warp:head',
+      parameterId: 'p_angle',
+      value: 15,
+      delta: [0.02, 0]
+    }
+    expect(evaluate([move], { state: project }).issues).toEqual([])
+    for (const op of [
+      { ...move, target: 'warp:unknown' },
+      { ...move, value: 0 },
+      { ...move, value: 60 },
+      { ...move, delta: [0, 0] },
+      { type: 'set_physics', physics: null }
+    ]) {
+      expect(evaluate([op], { state: project }).candidateState).toBeNull()
+    }
+  })
+})
+
+it('permits mesh binding only to a known parent of an archived project', () => {
+  const project = {
+    ...state(),
+    psd2live: { sha256: 'e'.repeat(64), version: '3.4.0' },
+    deformers: [{ target: 'warp:hand' }]
+  }
+  const binding = { type: 'bind_mesh', targets: ['mesh:case', 'mesh:screen'], parent: 'warp:hand' }
+  expect(evaluate([binding], { state: project }).issues).toEqual([])
+  for (const op of [
+    { ...binding, parent: 'warp:missing' },
+    { ...binding, targets: ['warp:prop'] },
+    { ...binding, targets: [] }
+  ])
+    expect(evaluate([op], { state: project }).candidateState).toBeNull()
+  expect(evaluate([binding]).candidateState).toBeNull()
+})

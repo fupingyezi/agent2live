@@ -5,6 +5,7 @@ import {
   live2dLayerDocumentStateSchema,
   live2dRigAgentProposalSchema,
   live2dRigDocumentStateSchema,
+  type Live2DRigDocumentState,
   type Live2DRigAgentProposal
 } from '@agent2live/contracts'
 import type { AgentRunRecord } from '@agent2live/agent-runtime'
@@ -30,6 +31,7 @@ interface RigAgentRunContext {
   documentId: string
   intent: string
   targetPartIds: string[]
+  baseRowVersion: number
   baseContentHash: string
 }
 
@@ -67,9 +69,13 @@ function skipReasonOf(error: unknown, fallback: string): string {
 export class RigAgentAdapter {
   constructor(private readonly deps: RigAgentAdapterDeps) {}
 
-  async availability(): Promise<RigPreviewAvailability> {
-    const result = await this.deps.previews.availability?.()
+  async availability(state?: Live2DRigDocumentState): Promise<RigPreviewAvailability> {
+    const result = await this.deps.previews.availability?.(state)
     return result ?? { available: true, reason: null }
+  }
+
+  async releaseRun(runId: string) {
+    await this.deps.previews.releaseRun?.(runId)
   }
 
   async finalizeCompletedRun(run: AgentRunRecord): Promise<RigAgentFinalizeResult> {
@@ -79,7 +85,7 @@ export class RigAgentAdapter {
     if (this.deps.editRuns.findByAgentRunId(run.id) !== null) return 'skipped'
     const proposal = this.parseProposal(run)
     if (proposal === null) return this.skip(run, 'invalid_proposal')
-    if (proposal.intent.trim() !== expected.intent) return this.skip(run, 'intent_mismatch')
+    // The model can paraphrase intent. Use the frozen request for attribution and preserve the original proposal hash.
     if (proposal.operations.length === 0) return this.skip(run, 'empty_operations')
     let document
     try {
@@ -90,18 +96,15 @@ export class RigAgentAdapter {
     if (
       document.kind !== 'rig' ||
       document.live2dProjectVersionId !== expected.projectVersionId ||
+      document.rowVersion !== expected.baseRowVersion ||
       document.contentHash !== expected.baseContentHash
     ) {
       return this.skip(run, 'base_changed')
     }
     const baseState = live2dRigDocumentStateSchema.safeParse(document.state)
     if (!baseState.success) return this.skip(run, 'invalid_rig_state')
-    const layerDocument = this.deps.documents
-      .listVersionDocuments(document.live2dProjectVersionId)
-      .find((candidate) => candidate.kind === 'layers')
-    const layerState =
-      layerDocument === undefined ? null : live2dLayerDocumentStateSchema.safeParse(layerDocument.state)
-    if (layerState === null || !layerState.success) return this.skip(run, 'layer_document_invalid')
+    const layerState = this.readLayers(document.live2dProjectVersionId)
+    if (!layerState.success) return this.skip(run, 'layer_document_invalid')
     const evaluation = evaluateRigProposal({
       operations: proposal.operations,
       facts: {
@@ -113,7 +116,7 @@ export class RigAgentAdapter {
     })
     const blocker = evaluation.issues.find((issue) => issue.severity === 'block')
     if (blocker !== undefined) return this.skip(run, `invalid_operations:${blocker.code}`)
-    const candidateState = evaluation.candidateState
+    let candidateState = evaluation.candidateState
     if (candidateState === null) return this.skip(run, 'invalid_candidate_state')
     let preview
     try {
@@ -125,6 +128,7 @@ export class RigAgentAdapter {
         operations: proposal.operations,
         signal: new AbortController().signal
       })
+      candidateState = verifiedCandidateState(baseState.data, candidateState, preview.candidateState)
     } catch (error) {
       return this.skip(run, `preview_failed:${skipReasonOf(error, 'preview_failed')}`)
     }
@@ -194,6 +198,11 @@ export class RigAgentAdapter {
     return 'skipped'
   }
 
+  private readLayers(versionId: string) {
+    const layer = this.deps.documents.listVersionDocuments(versionId).find((d) => d.kind === 'layers')
+    return live2dLayerDocumentStateSchema.safeParse(layer?.state)
+  }
+
   private runContext(run: AgentRunRecord): RigAgentRunContext | null {
     if (
       run.definitionId !== LIVE2D_RIG_OPTIMIZE_ID ||
@@ -208,17 +217,19 @@ export class RigAgentAdapter {
     const projectVersionId = stringOf(context.projectVersionId)
     const intent = stringOf(context.intent)
     const targetPartIds = stringsOf(context.targetPartIds)
+    const baseRowVersion = context.baseRowVersion
     const baseContentHash = stringOf(run.baseHashes.live2dDocument)
     if (
       documentId === null ||
       documentId !== run.scope.id ||
       projectVersionId === null ||
       intent === null ||
+      typeof baseRowVersion !== 'number' ||
       baseContentHash === null
     ) {
       return null
     }
-    return { projectVersionId, documentId, intent, targetPartIds, baseContentHash }
+    return { projectVersionId, documentId, intent, targetPartIds, baseRowVersion, baseContentHash }
   }
 
   private parseProposal(run: AgentRunRecord): Live2DRigAgentProposal | null {
@@ -235,4 +246,15 @@ export class RigAgentAdapter {
     if (hashCanonical(parsed.data) !== output.proposalHash) return null
     return parsed.data
   }
+}
+
+function verifiedCandidateState(
+  base: Live2DRigDocumentState,
+  local: Live2DRigDocumentState,
+  rendered?: Live2DRigDocumentState
+) {
+  if (!base.psd2live) return local
+  if (!rendered?.psd2live || rendered.sourceLayerContentHash !== base.sourceLayerContentHash)
+    throw new AppError('LIVE2D_BINDER_FAILED', { reason: 'missing_project' })
+  return rendered
 }

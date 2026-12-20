@@ -611,6 +611,12 @@ export const live2dSchemaMeta: Record<string, SchemaMeta> = {
       agentRunId: '智能体运行 ID'
     }
   },
+  Live2DRigCapabilities: {
+    title: '内置绑定服务状态',
+    description: '独立工作区及绑定编辑工具是否可用',
+    example: { available: true, reason: null, requiresProject: true },
+    properties: { requiresProject: '是否需要绑定工程', available: '是否可用', reason: '不可用原因' }
+  },
   Live2DRigAgentRunStartResult: {
     title: '绑定智能体启动结果',
     description: '发起绑定智能体后返回的运行 ID',

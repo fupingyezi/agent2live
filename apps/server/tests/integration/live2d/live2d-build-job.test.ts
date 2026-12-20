@@ -1251,3 +1251,26 @@ describe('live2d build completion time', () => {
     }
   })
 })
+
+describe('PSD2Live project archives', () => {
+  it('fails without falling back to PSD when the frozen binding archive is missing', async () => {
+    const fixture = await buildFixture()
+    const { ctx, seed } = fixture
+    try {
+      const docs = ctx.services.live2dDocuments
+      const rig = docs.get(seed.documentIds.rig)
+      const psd2live = { sha256: 'a'.repeat(64), version: '3.4.0' }
+      docs.applyEdit(
+        rig.id,
+        { state: { ...rig.state, psd2live }, source: 'manual', editRunId: null },
+        rig.rowVersion,
+        IDS
+      )
+      const build = await completeBuild(fixture)
+      expect(build.status).toBe('failed')
+      expect(fixture.binder.requests).toHaveLength(0)
+    } finally {
+      await ctx.close()
+    }
+  })
+})

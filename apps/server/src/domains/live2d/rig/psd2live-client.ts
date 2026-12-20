@@ -9,22 +9,10 @@ import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { AppError } from '../../../platform/errors'
 
-/** 顶层工具只暴露工作区入口；具体操作由 workspace_call 按 allowlist 执行。 */
-export const PSD2LIVE_TOOL_ALLOWLIST = ['workspace_call', 'workspace_inspect'] as const
-
-export type Psd2LiveTool = (typeof PSD2LIVE_TOOL_ALLOWLIST)[number]
-
-/** 绑定流程只允许读取、导入和导出；其余工作区操作不暴露给构建。 */
-export const PSD2LIVE_OPERATION_ALLOWLIST = [
-  'project_import_psd',
-  'project_export_target',
-  'job_wait'
-] as const
-
-export type Psd2LiveOperation = (typeof PSD2LIVE_OPERATION_ALLOWLIST)[number]
-
 /** 单次工具结果文本上限；超出说明对端在返回文件正文而不是结构化摘要。 */
 const MAX_TOOL_PAYLOAD_BYTES = 16 * 1024 * 1024
+
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 
 const MAX_TOOL_PAGES = 20
 
@@ -71,11 +59,13 @@ export interface Psd2LiveServerInfo {
 }
 
 export interface Psd2LiveCallOptions {
+  onImage?: ((bytes: Buffer) => void) | undefined
   signal: AbortSignal
   timeoutMs?: number
 }
 
 export interface Psd2LiveWaitOptions {
+  onImage?: ((bytes: Buffer) => void) | undefined
   signal: AbortSignal
   /** 整体等待上限；超过即视为构建超时。 */
   timeoutMs: number
@@ -99,6 +89,7 @@ export interface Psd2LiveImportOptions extends Psd2LiveCallOptions {
 export interface Psd2LiveImportRequest {
   path: string
   discardUnsaved?: boolean
+  archive?: boolean
 }
 
 export interface Psd2LiveImportResult {
@@ -127,7 +118,19 @@ export interface Psd2LiveReadStateResult {
   state: string
 }
 
+interface ToolDescriptor {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+}
+
 export interface Psd2LiveClient {
+  listTools?(): ToolDescriptor[]
+  invokeDiscovered?(
+    name: string,
+    args: Record<string, unknown>,
+    options: Psd2LiveCallOptions
+  ): Promise<{ content: unknown; isError: boolean }>
   serverInfo(): Psd2LiveServerInfo
   hasTool(name: string): boolean
   callTool(
@@ -136,7 +139,7 @@ export interface Psd2LiveClient {
     options: Psd2LiveCallOptions
   ): Promise<Record<string, unknown>>
   callOperation(
-    operation: Psd2LiveOperation,
+    operation: string,
     request: Record<string, unknown>,
     options: Psd2LiveCallOptions,
     waitMs?: number
@@ -146,7 +149,8 @@ export interface Psd2LiveClient {
   exportTarget(request: Psd2LiveExportTargetRequest, options: Psd2LiveCallOptions): Promise<{ jobId: string }>
   waitForJob(jobId: string, options: Psd2LiveWaitOptions): Promise<Record<string, unknown>>
   readState(request: { projectId?: string }, options: Psd2LiveCallOptions): Promise<Psd2LiveReadStateResult>
-  previewProposals(
+  workspace(
+    operation: string,
     request: Record<string, unknown>,
     options: Psd2LiveCallOptions
   ): Promise<Record<string, unknown>>
@@ -293,18 +297,6 @@ async function raceAbort<T>(operation: Promise<T>, signal: AbortSignal, onAbort:
   }
 }
 
-function requireTool(name: string): asserts name is Psd2LiveTool {
-  if (!(PSD2LIVE_TOOL_ALLOWLIST as readonly string[]).includes(name)) {
-    throw failed('protocol', 'tool_not_allowed')
-  }
-}
-
-function requireOperation(name: string): asserts name is Psd2LiveOperation {
-  if (!(PSD2LIVE_OPERATION_ALLOWLIST as readonly string[]).includes(name)) {
-    throw failed('protocol', 'operation_not_allowed')
-  }
-}
-
 function requireWorkspaceState(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0) {
     throw failed('protocol', 'workspace_state_invalid')
@@ -334,12 +326,27 @@ function failureReason(job: ParsedJob): string {
   return sanitizedReason(job.errorCode === null ? job.status : job.errorCode)
 }
 
+function invocationError(
+  error: unknown,
+  options: Psd2LiveCallOptions,
+  timedOut: boolean,
+  timeoutMs: number
+): AppError {
+  if (error instanceof AppError) return error
+  if (options.signal.aborted && !timedOut) return cancelled('mcp_call')
+  if (timedOut || isRequestTimeoutError(error)) return timeout('mcp_call', timeoutMs)
+  if (isAuthError(error)) return unavailable('auth_failed')
+  const status = httpStatusOf(error)
+  if (status === 404 || status === 405) return unavailable('endpoint_not_found')
+  return failed('mcp_call', 'transport_error')
+}
+
 class SdkPsd2LiveClient implements Psd2LiveClient {
   private closed = false
 
   constructor(
     private readonly client: Client,
-    private readonly toolNames: ReadonlySet<string>,
+    private readonly toolNames: ReadonlyMap<string, ToolDescriptor>,
     private readonly info: Psd2LiveServerInfo,
     private readonly nextRequestId: () => string
   ) {}
@@ -350,6 +357,16 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
 
   hasTool(name: string): boolean {
     return this.toolNames.has(name)
+  }
+
+  listTools() {
+    return [...this.toolNames.values()]
+  }
+
+  async invokeDiscovered(name: string, args: Record<string, unknown>, options: Psd2LiveCallOptions) {
+    const raw = await this.invoke(name, args, options, options.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS)
+    collectImages(raw, options)
+    return { content: raw.structuredContent ?? textOf(raw.content), isError: raw.isError === true }
   }
 
   async close(): Promise<void> {
@@ -363,23 +380,20 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
     args: Record<string, unknown>,
     options: Psd2LiveCallOptions
   ): Promise<Record<string, unknown>> {
-    requireTool(name)
-    if (!this.toolNames.has(name)) throw unavailable('tool_missing')
     const timeoutMs = positiveInt(options.timeoutMs, DEFAULT_CALL_TIMEOUT_MS)
     const raw = await this.invoke(name, args, options, timeoutMs)
-    return this.parsePayload(raw)
+    const payload = this.parsePayload(raw)
+    collectImages(raw, options)
+    return payload
   }
 
   async callOperation(
-    operation: Psd2LiveOperation,
+    operation: string,
     request: Record<string, unknown>,
     options: Psd2LiveCallOptions,
     waitMs?: number
   ): Promise<Record<string, unknown>> {
-    requireOperation(operation)
-    const body: Record<string, unknown> =
-      operation === 'job_wait' ? { ...request } : { request_id: this.nextRequestId(), ...request }
-    const args: Record<string, unknown> = { operation, request: body }
+    const args: Record<string, unknown> = { operation, request }
     if (waitMs !== undefined) args['wait_ms'] = waitMs
     return this.callTool('workspace_call', args, options)
   }
@@ -405,8 +419,9 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
       ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs })
     })
     const started = await this.callOperation(
-      'project_import_psd',
+      request.archive ? 'project_open' : 'project_import_psd',
       {
+        request_id: this.nextRequestId(),
         path: request.path,
         discard_unsaved: request.discardUnsaved ?? true,
         project_id: inspected.projectId,
@@ -448,6 +463,7 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
     const started = await this.callOperation(
       'project_export_target',
       {
+        request_id: this.nextRequestId(),
         state: requireWorkspaceState(request.state),
         target: request.target,
         output_directory: request.outputDirectory,
@@ -478,7 +494,11 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
       const payload = await this.callOperation(
         'job_wait',
         { id: jobId, timeout_ms: slice },
-        { signal: options.signal, timeoutMs: callTimeoutMs }
+        {
+          signal: options.signal,
+          timeoutMs: callTimeoutMs,
+          onImage: options.onImage
+        }
       )
       const job = parseJob(payload)
       if (FAILED_JOB_STATUSES.has(job.status)) throw failed('mcp_call', failureReason(job))
@@ -508,15 +528,13 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
     }
   }
 
-  /**
-   * PSD2Live 3.4.0 的工作区操作清单没有绑定预览提案接口；真实绑定预览保持不可用，
-   * 伪预览仍覆盖 CI 中的候选流程。
-   */
-  async previewProposals(
-    _request: Record<string, unknown>,
-    _options: Psd2LiveCallOptions
-  ): Promise<Record<string, unknown>> {
-    throw unavailable('preview_unsupported')
+  async workspace(operation: string, request: Record<string, unknown>, options: Psd2LiveCallOptions) {
+    const data = await this.callOperation(operation, request, options)
+    if (!jobDataSchema.safeParse(data).success) return data
+    return this.resolveJob(parseJob(data), {
+      ...options,
+      timeoutMs: options.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS
+    })
   }
 
   private async resolveJob(job: ParsedJob, options: Psd2LiveWaitOptions): Promise<Record<string, unknown>> {
@@ -529,11 +547,12 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
   }
 
   private async invoke(
-    name: Psd2LiveTool,
+    name: string,
     args: Record<string, unknown>,
     options: Psd2LiveCallOptions,
     timeoutMs: number
   ): Promise<RawToolResult> {
+    if (!this.hasTool(name)) throw unavailable('tool_missing')
     if (options.signal.aborted) throw cancelled('mcp_call')
     const controller = new AbortController()
     const combined = AbortSignal.any([options.signal, controller.signal])
@@ -554,13 +573,7 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
         return failed('mcp_call', 'transport_error')
       })
     } catch (error) {
-      if (error instanceof AppError) throw error
-      if (options.signal.aborted && !timedOut) throw cancelled('mcp_call')
-      if (timedOut || isRequestTimeoutError(error)) throw timeout('mcp_call', timeoutMs)
-      if (isAuthError(error)) throw unavailable('auth_failed')
-      const status = httpStatusOf(error)
-      if (status === 404 || status === 405) throw unavailable('endpoint_not_found')
-      throw failed('mcp_call', 'transport_error')
+      throw invocationError(error, options, timedOut, timeoutMs)
     } finally {
       clearTimeout(timer)
     }
@@ -595,19 +608,24 @@ class SdkPsd2LiveClient implements Psd2LiveClient {
   }
 }
 
-async function listToolNames(client: Client): Promise<ReadonlySet<string>> {
-  const names = new Set<string>()
+async function listTools(client: Client) {
+  const names = new Map<string, ToolDescriptor>()
   const seenCursors = new Set<string>()
   let cursor: string | undefined
   for (let page = 0; page < MAX_TOOL_PAGES; page += 1) {
     const result = await client.listTools(cursor === undefined ? undefined : { cursor })
-    for (const tool of result.tools) names.add(tool.name)
+    for (const tool of result.tools)
+      names.set(tool.name, {
+        name: tool.name,
+        description: tool.description ?? '',
+        inputSchema: tool.inputSchema
+      })
     if (result.nextCursor === undefined) return names
     if (seenCursors.has(result.nextCursor)) break
     seenCursors.add(result.nextCursor)
     cursor = result.nextCursor
   }
-  return names
+  throw unavailable('tool_pagination_incomplete')
 }
 
 /**
@@ -639,9 +657,9 @@ export async function connectPsd2Live(options: Psd2LiveConnectOptions): Promise<
     await client.close().catch(() => undefined)
     throw connectError(error)
   }
-  let toolNames: ReadonlySet<string>
+  let toolNames: ReadonlyMap<string, ToolDescriptor>
   try {
-    toolNames = await listToolNames(client)
+    toolNames = await listTools(client)
   } catch (error) {
     await client.close().catch(() => undefined)
     throw connectError(error)
@@ -658,4 +676,24 @@ export async function connectPsd2Live(options: Psd2LiveConnectOptions): Promise<
     { name: server?.name ?? '', version: server?.version ?? '' },
     idFactory
   )
+}
+
+function collectImages(raw: RawToolResult, options: Psd2LiveCallOptions) {
+  if (!options.onImage || !Array.isArray(raw.content)) return
+  for (const image of raw.content) {
+    if (!isRecord(image) || image['type'] !== 'image') continue
+    const data = image['data']
+    if (
+      image['mimeType'] !== 'image/png' ||
+      typeof data !== 'string' ||
+      data.length > 4 * Math.ceil(MAX_IMAGE_BYTES / 3)
+    ) {
+      throw failed('protocol', 'invalid_image')
+    }
+    const bytes = Buffer.from(data, 'base64')
+    if (bytes.length > MAX_IMAGE_BYTES || bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') {
+      throw failed('protocol', 'invalid_image')
+    }
+    options.onImage(bytes)
+  }
 }
