@@ -30,7 +30,7 @@ import {
   type ToolSourceService,
   type ToolSourceSyncResult
 } from '../../mcp/tool-server'
-import { createAgentRuntime, createServerMediaResolver } from '../adapter'
+import { createAgentRuntime, createServerMediaResolver, normalizeAgentToolError } from '../adapter'
 import { createServerProviderGateway } from '../gateway-provider'
 
 const migrations = fileURLToPath(new URL('../../../../migrations', import.meta.url))
@@ -1265,6 +1265,26 @@ describe('createAgentRuntime tool error normalization', () => {
       status: 'failed',
       errorCode: 'LAYER_OPERATION_INVALID',
       diagnostics: { detail: 'mask too small', secret: 'raw' }
+    })
+  })
+})
+
+describe('normalizeAgentToolError', () => {
+  it('maps ProviderError to model-visible failures with provider diagnostics', () => {
+    expect(
+      normalizeAgentToolError(
+        new ProviderError('PROVIDER_INVALID_REQUEST', 'provider rejected the request', {
+          providerStatus: 400,
+          providerCode: 'InvalidParameter'
+        })
+      )
+    ).toMatchObject({
+      code: 'PROVIDER_INVALID_REQUEST',
+      details: {
+        detail: 'provider rejected the request',
+        providerStatus: 400,
+        providerCode: 'InvalidParameter'
+      }
     })
   })
 })

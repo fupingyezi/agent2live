@@ -64,11 +64,6 @@ function stringsOf(value: unknown): string[] {
     : []
 }
 
-/** 意图回显比较忽略首尾与连续空白，模型复述排版差异不应让候选丢失。 */
-function normalizedIntent(value: string): string {
-  return value.trim().replace(/\s+/g, ' ')
-}
-
 /**
  * 引擎在降级收尾时把失败原因注入 proposal payload；候选解析必须接受这个字段。
  * 模型侧的输出契约仍是干净的 proposal schema，额外字段只出现在落库载荷中。
@@ -96,9 +91,6 @@ export class LayerAgentAdapter {
     const parsed = this.parseProposal(run)
     if (parsed === null) return this.skip(run, 'invalid_proposal')
     const { proposal, proposalHash, degradedBy } = parsed
-    if (normalizedIntent(proposal.intent) !== normalizedIntent(expected.intent)) {
-      return this.skip(run, 'intent_mismatch')
-    }
     if (proposal.operations.length === 0) return this.skip(run, 'empty_operations')
     let document
     try {
@@ -132,12 +124,17 @@ export class LayerAgentAdapter {
     if (blocker !== undefined) return this.skip(run, `invalid_operations:${blocker.message}`)
     const candidateState = evaluation.candidateState
     if (candidateState === null) return this.skip(run, 'invalid_candidate_state')
+    const addedStateIds = proposal.operations
+      .filter((operation) => operation.type === 'add_layer_state')
+      .map((operation) => operation.state.id)
+    const activeLayerStateId = addedStateIds.at(-1) ?? null
     let preview
     try {
       preview = await this.deps.previews.render({
         documentId: document.id,
         state: baseState.data,
-        operations: proposal.operations
+        operations: proposal.operations,
+        ...(activeLayerStateId === null ? {} : { activeLayerStateId })
       })
     } catch (error) {
       const code =
@@ -268,7 +265,6 @@ export class LayerAgentAdapter {
       documentId !== run.scope.id ||
       projectVersionId === null ||
       intent === null ||
-      targetLayerIds.length === 0 ||
       baseContentHash === null
     ) {
       return null

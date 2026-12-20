@@ -80,7 +80,7 @@ function snapshotFactsOf(snapshot: unknown): LayerProposalFacts | string {
   const targetLayerIds = root.targetLayerIds.filter(
     (item): item is string => typeof item === 'string' && item.length > 0
   )
-  if (targetLayerIds.length !== root.targetLayerIds.length || targetLayerIds.length === 0) {
+  if (targetLayerIds.length !== root.targetLayerIds.length) {
     return 'snapshot targetLayerIds is invalid'
   }
   const documents = recordOf(root.documents)
@@ -154,13 +154,14 @@ function outOfScopeLayerIds(
   operations: readonly LayerOperation[],
   targetLayerIds: readonly string[]
 ): string[] {
+  if (targetLayerIds.length === 0) return []
   const allowed = new Set(targetLayerIds)
   for (const operation of operations) {
     if (operation.type === 'add_layer') allowed.add(operation.layer.id)
   }
   const ids: string[] = []
   for (const operation of operations) {
-    if (operation.type === 'add_layer') continue
+    if (operation.type === 'add_layer' || operation.type === 'add_layer_state') continue
     if (allowed.has(operation.layerId) || ids.includes(operation.layerId)) continue
     ids.push(operation.layerId)
   }

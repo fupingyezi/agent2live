@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
-import type { Live2DLayerDocumentItem } from '@agent2live/contracts'
+import type { AgentSessionMessage, LayerOperation, Live2DLayerDocumentItem } from '@agent2live/contracts'
 import { NotificationProvider } from '@agent2live/ui-kit'
 import type { Live2DDocumentDto, Live2DEditOperationDto, Live2DEditRunDto } from '../../../api/types'
 
@@ -27,7 +27,8 @@ const mutationApi = vi.hoisted(() => ({
   acceptEditRun: vi.fn(),
   rejectEditRun: vi.fn(),
   setLive2DStage: vi.fn(),
-  startLayerAgentRun: vi.fn()
+  startLayerAgentRun: vi.fn(),
+  startLayerStateRun: vi.fn()
 }))
 
 vi.mock('../../../api/mutations', () => mutationApi)
@@ -53,7 +54,8 @@ vi.mock('@studio/hooks', () => ({
 
 const chatApi = vi.hoisted(() => ({
   sessionId: 'ases_test' as string | null,
-  runIds: ['agent-run-1'] as string[]
+  runIds: ['agent-run-1'] as string[],
+  messages: [] as AgentSessionMessage[]
 }))
 
 vi.mock('@renderer/shared', async (importOriginal) => {
@@ -67,9 +69,10 @@ vi.mock('@renderer/shared', async (importOriginal) => {
       return {
         sessions: [],
         currentSessionId: sessionId,
+        latestRunId: null as string | null,
         currentSession:
           sessionId === null ? undefined : { id: sessionId, runs: chatApi.runIds.map((id) => ({ id })) },
-        messages: [],
+        messages: chatApi.messages,
         draft,
         setDraft,
         model: null,
@@ -94,8 +97,24 @@ vi.mock('@renderer/shared', async (importOriginal) => {
 vi.mock('../../../components/assistant/AgentRunPanel', async () => {
   const react = await import('react')
   return {
-    AgentRunPanel: ({ runId, title }: { runId: string; title?: string }) =>
-      react.createElement('section', { 'data-testid': `agent-run-panel-${runId}` }, title ?? 'Agent 运行')
+    AgentRunPanel: ({
+      runId,
+      title,
+      answer,
+      answerContent
+    }: {
+      runId: string
+      title?: string
+      answer?: string | null
+      answerContent?: React.ReactNode
+    }) =>
+      react.createElement(
+        'section',
+        { 'data-testid': `agent-run-panel-${runId}` },
+        title ?? 'Agent 运行',
+        answer ?? null,
+        answerContent ?? null
+      )
   }
 })
 
@@ -222,6 +241,8 @@ let layerCandidates: Live2DEditRunDto[]
 
 let operationSequence: number
 
+let layerStates: Record<string, unknown>[]
+
 function layerState(): Record<string, unknown> {
   return {
     schema: 'live2d-layer-document/1',
@@ -230,6 +251,7 @@ function layerState(): Record<string, unknown> {
     height: 32,
     bindingReadyPsdAssetId: 'psd-asset',
     items,
+    ...(layerStates.length === 0 ? {} : { layerStates }),
     validation: { passed: true, blockers: [], warnings: [] }
   }
 }
@@ -276,6 +298,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
   return {
     id: 'cand-1',
     agentRunId: 'agent-run-1',
+    resultId: 'default',
     documentId: 'doc-layers',
     intent: '让脸更柔和',
     operationSource: 'ai',
@@ -286,6 +309,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     baseContentHash: currentContentHash,
     context: { targetLayerIds: ['face'] },
     candidateState: candidateState(),
+    candidateOperations: null,
     beforeAssetIds: ['asset-before'],
     afterAssetIds: ['asset-after'],
     evidence: { summary: '降低脸部透明度饱和', operationCount: 1 },
@@ -293,6 +317,49 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     finishedAt: null,
     ...overrides
   }
+}
+
+function stateCandidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto {
+  const operations: LayerOperation[] = [
+    {
+      type: 'add_layer',
+      layer: {
+        id: 'layer_closed',
+        name: '闭眼',
+        role: 'eyes',
+        bbox: [12, 21, 16, 23],
+        visible: false,
+        opacity: 1,
+        blendMode: 'normal',
+        previewAssetId: 'asset-after',
+        pixelAssetId: 'asset-after',
+        locked: false,
+        source: { kind: 'layer_state' }
+      }
+    },
+    {
+      type: 'add_layer_state',
+      state: {
+        id: 'eyes.closed',
+        label: '闭眼',
+        showLayerIds: ['layer_closed'],
+        hideLayerIds: ['eyes'],
+        source: 'auto'
+      }
+    }
+  ]
+  return candidate({
+    id: 'cand-state',
+    resultId: 'eyes.closed',
+    proposalSchema: 'live2d-layer-state/1',
+    candidateState: null,
+    candidateOperations: operations,
+    context: { resultId: 'eyes.closed', kind: 'add_layer_state', label: '闭眼', source: 'auto' },
+    evidence: { label: '闭眼', summary: '生成闭眼层' },
+    beforeAssetIds: ['asset-before'],
+    afterAssetIds: ['asset-after'],
+    ...overrides
+  })
 }
 
 function defaultItems(): Live2DLayerDocumentItem[] {
@@ -312,8 +379,10 @@ beforeEach(() => {
   operationSequence = 0
   operationList = [operation('applied')]
   layerCandidates = []
+  layerStates = []
   chatApi.sessionId = 'ases_test'
   chatApi.runIds = ['agent-run-1']
+  chatApi.messages = []
 
   queryApi.listLive2DDocuments.mockReset().mockResolvedValue([layersDocument()])
   queryApi.getLive2DDocument.mockReset().mockImplementation(async () => layersDocument())
@@ -376,6 +445,9 @@ beforeEach(() => {
   mutationApi.startLayerAgentRun
     .mockReset()
     .mockResolvedValue({ agentRunId: 'run-mask-1', sessionId: 'ases-mask-1' })
+  mutationApi.startLayerStateRun
+    .mockReset()
+    .mockResolvedValue({ agentRunId: 'run-state-1', sessionId: 'ases-state-1' })
 })
 
 afterEach(() => {
@@ -511,6 +583,7 @@ describe('PsdView', () => {
     layerCandidates = [
       candidate({
         candidateState: candidateState({ faceOpacity: 0.5 }),
+        candidateOperations: null,
         evidence: { summary: '柔化脸部叠层', operationCount: 1 }
       })
     ]
@@ -544,11 +617,49 @@ describe('PsdView', () => {
 
   it('hides result cards that belong to another conversation', async () => {
     chatApi.runIds = ['other-run']
-    layerCandidates = [candidate({ candidateState: candidateState({ faceOpacity: 0.5 }) })]
+    layerCandidates = [
+      candidate({ candidateState: candidateState({ faceOpacity: 0.5 }) }),
+      stateCandidate({ id: 'cand-state-other' })
+    ]
     renderPage()
     await waitForPage()
 
     expect(screen.queryByTestId('layer-candidate-cand-1')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('layer-candidate-cand-state-other')).not.toBeInTheDocument()
+  })
+
+  it('renders a result card inside its assistant message before the message actions', async () => {
+    chatApi.messages = [
+      {
+        id: 'msg-user',
+        role: 'user',
+        source: 'input',
+        text: 'intent=让脸更柔和',
+        at: 1,
+        runId: 'agent-run-1'
+      },
+      {
+        id: 'msg-assistant',
+        role: 'assistant',
+        text: JSON.stringify({
+          intent: '让脸更柔和',
+          operations: [],
+          evidence: { summary: '柔化脸部叠层' }
+        }),
+        at: 2,
+        runId: 'agent-run-1'
+      }
+    ]
+    layerCandidates = [candidate({ candidateState: candidateState({ faceOpacity: 0.5 }) })]
+    renderPage()
+    await waitForPage()
+
+    const card = await screen.findByTestId('layer-candidate-cand-1')
+    const message = screen.getByText('柔化脸部叠层').closest('article')
+    expect(message).not.toBeNull()
+    expect(message).toContainElement(card)
+    const toolbar = within(message!).getByRole('toolbar', { name: '消息操作' })
+    expect(card.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('hides result cards in a new conversation', async () => {
@@ -624,6 +735,27 @@ describe('PsdView', () => {
     )
   })
 
+  it('omits the layer preview when a candidate has no product layers', async () => {
+    const skirt: Live2DLayerDocumentItem = {
+      ...layerItem({ id: 'skirt', role: 'clothes', name: '裙', bbox: [8, 26, 24, 32] }),
+      previewAssetId: 'preview-skirt'
+    }
+    items = [...defaultItems(), skirt]
+    layerCandidates = [
+      candidate({
+        context: { targetLayerIds: ['skirt'] },
+        candidateState: { ...layerState(), items: defaultItems() }
+      })
+    ]
+    renderPage()
+    await waitForPage()
+
+    const card = await screen.findByTestId('layer-candidate-cand-1')
+    expect(within(card).queryByTestId('layer-comparison')).not.toBeInTheDocument()
+    expect(within(card).queryByText('没有产物图层')).not.toBeInTheDocument()
+    expect(within(card).queryByText('产物图层')).not.toBeInTheDocument()
+  })
+
   it('uploads the current selection mask and starts a layer agent run for the chosen targets', async () => {
     const user = userEvent.setup()
     chatApi.sessionId = null
@@ -653,6 +785,32 @@ describe('PsdView', () => {
       })
     })
     expect(await screen.findByTestId('agent-run-panel-run-mask-1')).toBeInTheDocument()
+  })
+
+  it('sends a layer agent request without any layer or selection references', async () => {
+    const user = userEvent.setup()
+    chatApi.sessionId = null
+    mutationApi.startLayerAgentRun.mockResolvedValueOnce({
+      agentRunId: 'run-document-wide',
+      sessionId: 'session-document-wide'
+    })
+    renderPage()
+    await waitForPage()
+
+    fireEvent.change(screen.getByLabelText('优化意图'), { target: { value: '整理整张图的图层' } })
+    const submit = screen.getByRole('button', { name: '开始 AI 优化' })
+    expect(submit).toBeEnabled()
+    await user.click(submit)
+
+    await waitFor(() => {
+      expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
+        intent: '整理整张图的图层',
+        selectionMaskAssetId: null,
+        selectionLayerId: null,
+        targetLayerIds: [],
+        expectedDocumentRowVersion: 4
+      })
+    })
   })
 
   it('starts a layer agent run without a pixel mask and treats selected layers as full targets', async () => {
@@ -921,7 +1079,7 @@ describe('PsdView', () => {
     const inspector = screen.getByRole('complementary', { name: 'Inspector' })
     expect(within(inspector).getByRole('region', { name: 'AI 图层助手' })).toBeInTheDocument()
     const layerAssistantLine = screen.getByTestId('layer-assistant-line')
-    expect(layerAssistantLine).toHaveTextContent('在选定图层或选区内描述调整需求。')
+    expect(layerAssistantLine).toHaveTextContent('描述需要修改的内容。')
     expect(layerAssistantLine).not.toHaveTextContent(/[你我]|？|先|然后|并且|再/)
 
     const actionBar = screen.getByTestId('workbench-actions')
@@ -1095,7 +1253,7 @@ describe('PsdView', () => {
     expect(within(card).getByRole('img', { name: '修改后' })).toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
     expect(within(card).getByText(/重新生成/)).toBeInTheDocument()
-    expect(within(card).getByRole('button', { name: '继续微调' })).toBeEnabled()
+    expect(within(card).queryByRole('button', { name: '继续微调' })).not.toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '拒绝改动' })).toBeEnabled()
   })
 
@@ -1119,6 +1277,7 @@ describe('PsdView', () => {
       candidate({
         context: { targetLayerIds: ['eyes'] },
         candidateState: candidateState({ faceOpacity: 0.5 }),
+        candidateOperations: null,
         afterAssetIds: ['asset-after']
       })
     ]
@@ -1264,5 +1423,125 @@ describe('PsdView cut path', () => {
       })
     })
     expect(studioApi.uploadAsset).not.toHaveBeenCalled()
+  })
+})
+
+describe('PsdView layer states', () => {
+  it('switches preview states from the canvas bar without writing the document', async () => {
+    const user = userEvent.setup()
+    items = [
+      ...defaultItems(),
+      {
+        ...layerItem({ id: 'eyes_closed', role: 'eyes', name: '闭眼', bbox: [12, 21, 16, 23] }),
+        visible: false,
+        source: { kind: 'layer_state' }
+      }
+    ]
+    layerStates = [
+      {
+        id: 'eyes.closed',
+        label: '闭眼',
+        showLayerIds: ['eyes_closed'],
+        hideLayerIds: ['eyes'],
+        source: 'auto',
+        editRunId: 'run-state'
+      }
+    ]
+    renderPage()
+    await waitForPage()
+
+    const switcher = screen.getByTestId('layer-state-switch')
+    const neutral = within(switcher).getByRole('button', { name: '中性' })
+    const closed = within(switcher).getByRole('button', { name: '闭眼' })
+    expect(neutral).toHaveAttribute('aria-pressed', 'true')
+    expect(closed).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByTestId('layer-row-eyes_closed')).not.toBeInTheDocument()
+    expect(screen.getByTestId('layer-count-summary')).toHaveTextContent('基础 4')
+    expect(screen.getByTestId('layer-count-summary')).toHaveTextContent('表情 1')
+
+    await user.click(closed)
+    expect(closed).toHaveAttribute('aria-pressed', 'true')
+    expect(neutral).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('layer-row-eyes_closed')).toBeInTheDocument()
+    expect(screen.getByTestId('layer-row-eyes')).toHaveAttribute('data-state-hidden', 'true')
+    expect(mutationApi.patchLive2DDocument).not.toHaveBeenCalled()
+  })
+
+  it('shows a red dot for pending state candidates and previews and accepts them separately', async () => {
+    const user = userEvent.setup()
+    const pending = stateCandidate({ agentRunId: 'auto-state-run' })
+    chatApi.runIds = ['agent-run-1', 'auto-state-run']
+    layerCandidates = [pending]
+    renderPage()
+    await waitForPage()
+
+    const pendingButton = await screen.findByTestId('layer-state-pending-eyes.closed')
+    expect(pendingButton).toHaveAttribute('data-pending', 'true')
+    expect(pendingButton).toHaveTextContent('闭眼')
+    expect(within(pendingButton).getByText('', { selector: 'span' })).toBeInTheDocument()
+    const card = await screen.findByTestId(`layer-candidate-${pending.id}`)
+    expect(within(card).getByRole('heading', { name: '闭眼' })).toBeInTheDocument()
+    expect(within(card).getByText('生成闭眼层')).toBeInTheDocument()
+    expect(within(card).getByRole('img', { name: '当前（中性）' })).toHaveAttribute(
+      'src',
+      'blob:asset-before'
+    )
+    expect(within(card).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
+
+    await user.click(pendingButton)
+    expect(screen.getByTestId('psd-candidate-canvas')).toBeInTheDocument()
+    const accept = screen.getByTestId('psd-action-accept')
+    expect(accept).toBeEnabled()
+    await user.click(accept)
+    await waitFor(() => {
+      expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc-layers', pending.id, 4)
+    })
+  })
+
+  it('shows failed state candidates greyed out with their failure reason', async () => {
+    layerCandidates = [
+      stateCandidate({
+        id: 'cand-failed',
+        resultId: 'smile',
+        status: 'failed',
+        candidateOperations: null,
+        context: { resultId: 'smile', kind: 'add_layer_state', label: '微笑', source: 'auto' },
+        evidence: { label: '微笑', failureReason: '缺少微笑参考图' },
+        beforeAssetIds: [],
+        afterAssetIds: []
+      })
+    ]
+    renderPage()
+    await waitForPage()
+
+    const failedButton = await screen.findByTestId('layer-state-pending-smile')
+    expect(failedButton).toBeDisabled()
+    expect(failedButton).toHaveAttribute('data-failed', 'true')
+    expect(failedButton).toHaveAttribute('title', '缺少微笑参考图')
+    const card = await screen.findByTestId('layer-candidate-cand-failed')
+    expect(within(card).getByText(/该状态生成失败/)).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '继续微调' })).not.toBeInTheDocument()
+    expect(within(card).queryByText('无预览')).not.toBeInTheDocument()
+    expect(within(card).queryByText('修改后')).not.toBeInTheDocument()
+  })
+
+  it('starts one-click face expression generation through the layer state run endpoint', async () => {
+    const user = userEvent.setup()
+    chatApi.sessionId = null
+    renderPage()
+    await waitForPage()
+
+    const action = screen.getByRole('button', { name: '一键生成脸部表情' })
+    expect(action).toBeEnabled()
+    expect(action.parentElement?.firstElementChild).toBe(action)
+    await user.click(action)
+    await waitFor(() => {
+      expect(mutationApi.startLayerStateRun).toHaveBeenCalledWith('doc-layers', {
+        intent: '生成脸部表情',
+        expectedDocumentRowVersion: 4
+      })
+    })
+    expect(await screen.findByTestId('agent-run-panel-run-state-1')).toBeInTheDocument()
   })
 })

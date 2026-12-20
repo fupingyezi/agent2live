@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { newId, type Live2DDocumentKind } from '@agent2live/contracts'
 import {
   LIVE2D_LAYERS_DECOMPOSE_ID,
-  LIVE2D_LAYERS_IMPORT_PSD_ID
+  LIVE2D_LAYERS_IMPORT_PSD_ID,
+  LIVE2D_LAYERS_STATE_ID
 } from '../../../src/domains/live2d/layers/agent-definitions'
 import {
   LIVE2D_PREPARATION_AUDIT_MODEL_ID,
@@ -81,6 +82,7 @@ describe('live2d agent domain', () => {
         LIVE2D_LAYERS_IMPORT_PSD_ID,
         LIVE2D_LAYERS_DECOMPOSE_ID,
         'live2d.layers.optimize',
+        LIVE2D_LAYERS_STATE_ID,
         LIVE2D_RIG_OPTIMIZE_ID
       ])
       expect(domain.tools).toEqual([])

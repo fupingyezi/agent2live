@@ -148,7 +148,7 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
         if (!next && !submitting) onClose()
       }}
       title="生成角色板"
-      description="选择图像模型与尺寸，生成一张单角色主视图"
+      description="选择图像模型与尺寸，生成角色板主视图与参考图"
       busy={submitting}
       className={styles.modal ?? ''}
       footer={
@@ -217,7 +217,9 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
             </Select>
           </Field>
 
-          <p className={styles.note}>会调用外部生图服务，可能产生费用。</p>
+          <p className={styles.note}>
+            会生成主视图与表情、配色、视角、局部细节和遮挡参考图，多次调用外部生图服务，可能产生费用。
+          </p>
 
           {error !== null ? (
             <div>

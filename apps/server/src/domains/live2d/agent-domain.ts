@@ -1,4 +1,5 @@
 import {
+  boardReferenceAssetsSchema,
   hashCanonical,
   LIVE2D_DOCUMENT_KINDS,
   live2dDecomposeProviderConfigSchema,
@@ -8,13 +9,16 @@ import {
   live2dRigDocumentStateSchema,
   layerOperationsSchema,
   rigOperationsSchema,
+  targetRequirementsSchema,
+  type BoardReferenceAsset,
   type LayerOperation,
   type Live2DDecomposeParameters,
   type Live2DDecomposeProviderConfig,
   type Live2DDocumentDto,
   type Live2DDocumentKind,
   type Live2DLayerCutPath,
-  type RigOperation
+  type RigOperation,
+  type TargetRequirements
 } from '@agent2live/contracts'
 import { AgentRuntimeError, type ToolHandle } from '@agent2live/agent-runtime'
 import type { AgentDomainRegistration } from '../../platform/agent/contracts'
@@ -75,6 +79,12 @@ interface Live2DDocumentSnapshot {
   pendingOperations: LayerOperation[] | null
   pendingRigOperations: RigOperation[] | null
   pinnedConstraints: unknown
+  /** 角色板只读参考资产；只进入参考工具与投影，不作为自动分解输入。 */
+  boardReferenceAssets: BoardReferenceAsset[]
+  /** 图层状态运行冻结的允许参考资产 id；其他运行为 null。 */
+  layerStateReferenceAssetIds: string[] | null
+  /** 准备文档冻结的目标要求；缺失时为 null。 */
+  targetRequirements: TargetRequirements | null
   /** 父协调者派发时写入的子任务说明；根 run 为空。 */
   task: string | null
   label: string | null
@@ -196,6 +206,35 @@ function optionalPendingOperations(context: Record<string, unknown>): LayerOpera
   if (!parsed.success) {
     throw invalidSnapshot('live2d snapshot context operations must be valid layer operations')
   }
+  return parsed.data
+}
+
+function optionalBoardReferenceAssets(context: Record<string, unknown>): BoardReferenceAsset[] {
+  const value = context.boardReferenceAssets
+  if (value === undefined || value === null) return []
+  const parsed = boardReferenceAssetsSchema.safeParse(value)
+  if (!parsed.success) throw invalidSnapshot('live2d snapshot context boardReferenceAssets is invalid')
+  return parsed.data
+}
+
+function optionalNullableStringArray(context: Record<string, unknown>, key: string): string[] | null {
+  const value = context[key]
+  if (value === undefined || value === null) return null
+  if (
+    !Array.isArray(value) ||
+    value.length > 64 ||
+    value.some((entry) => typeof entry !== 'string' || entry.length === 0)
+  ) {
+    throw invalidSnapshot(`live2d snapshot context ${key} must be a string array`)
+  }
+  return value as string[]
+}
+
+function optionalTargetRequirements(context: Record<string, unknown>): TargetRequirements | null {
+  const value = context.target
+  if (value === undefined || value === null) return null
+  const parsed = targetRequirementsSchema.safeParse(value)
+  if (!parsed.success) throw invalidSnapshot('live2d snapshot context target is invalid')
   return parsed.data
 }
 
@@ -358,6 +397,9 @@ export function createLive2DHostDomain(input: {
       const pendingOperations = documentKind === 'rig' ? null : optionalPendingOperations(context)
       const pendingRigOperations = documentKind === 'rig' ? optionalPendingRigOperations(context) : null
       const pinnedConstraints = context.pinnedConstraints === undefined ? null : context.pinnedConstraints
+      const boardReferenceAssets = optionalBoardReferenceAssets(context)
+      const layerStateReferenceAssetIds = optionalNullableStringArray(context, 'layerStateReferenceAssetIds')
+      const targetRequirements = optionalTargetRequirements(context)
       const task = nullableContextString(context, 'task')
       const label = nullableContextString(context, 'label')
       const current = documents.get(scopeId)
@@ -416,6 +458,9 @@ export function createLive2DHostDomain(input: {
         pendingOperations,
         pendingRigOperations,
         pinnedConstraints,
+        boardReferenceAssets,
+        layerStateReferenceAssetIds,
+        targetRequirements,
         task,
         label,
         documents: { preparation, layers, rig }

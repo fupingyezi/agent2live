@@ -2,6 +2,7 @@ import sharp from 'sharp'
 import {
   applyLayerOperations,
   LayerOperationError,
+  resolveLayerVisibility,
   type LayerOperation,
   type Live2DLayerDocumentItem,
   type Live2DLayerDocumentState
@@ -25,6 +26,8 @@ export interface PreviewRenderInput {
   documentId: string
   state: Live2DLayerDocumentState
   operations: readonly LayerOperation[] | null
+  /** 预览合成后激活的图层状态；缺省或 null 表示中性态。 */
+  activeLayerStateId?: string | null
 }
 
 export interface PreviewLayerAsset {
@@ -109,7 +112,7 @@ export class LayerPreviewService {
 
   async render(input: PreviewRenderInput): Promise<PreviewRenderResult> {
     const geometry = previewGeometry(input.state.width, input.state.height)
-    const before = await this.composite(input.state, geometry)
+    const before = await this.composite(input.state, geometry, input.state.items, null)
     let afterState = input.state
     if (input.operations !== null && input.operations.length > 0) {
       try {
@@ -123,7 +126,12 @@ export class LayerPreviewService {
         throw error
       }
     }
-    const after = await this.composite(afterState, geometry)
+    const after = await this.composite(
+      afterState,
+      geometry,
+      afterState.items,
+      input.activeLayerStateId ?? null
+    )
     const beforeAsset = await this.ingest(input.documentId, before, geometry)
     const afterAsset = await this.ingest(input.documentId, after, geometry)
     const layerPreviews = await this.renderLayerPreviews(input, afterState, geometry)
@@ -147,7 +155,7 @@ export class LayerPreviewService {
       const item = afterState.items.find((candidate) => candidate.id === layerId)
       if (item === undefined) continue
       const isolated = { ...item, visible: true, opacity: 1 }
-      const bytes = await this.composite(afterState, geometry, [isolated])
+      const bytes = await this.composite(afterState, geometry, [isolated], new Set([isolated.id]))
       previews.push({ layerId, assetId: await this.ingest(input.documentId, bytes, geometry) })
     }
     return previews
@@ -156,11 +164,16 @@ export class LayerPreviewService {
   private async composite(
     state: Live2DLayerDocumentState,
     geometry: PreviewGeometry,
-    items: readonly Live2DLayerDocumentItem[] = state.items
+    items: readonly Live2DLayerDocumentItem[],
+    activeLayerStateId: string | null | ReadonlySet<string>
   ): Promise<Buffer> {
+    const visible =
+      activeLayerStateId === null || typeof activeLayerStateId === 'string'
+        ? resolveLayerVisibility({ items, layerStates: state.layerStates }, activeLayerStateId)
+        : activeLayerStateId
     const layers: CompositeLayer[] = []
     for (const item of items) {
-      if (!item.visible || item.opacity <= 0) continue
+      if (item.opacity <= 0 || !visible.has(item.id)) continue
       const layerSized = item.pixelAssetId !== undefined || state.previewSpace === 'layer'
       const sourceAssetId = item.pixelAssetId ?? item.previewAssetId
       const source = this.deps.assets.openContent(sourceAssetId)

@@ -128,6 +128,7 @@ function makeEditRun(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDt
   return {
     id: 'edit_1',
     agentRunId: 'run_edit_1',
+    resultId: 'default',
     documentId: 'doc_1',
     intent: '候选',
     operationSource: 'ai',
@@ -138,6 +139,7 @@ function makeEditRun(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDt
     baseContentHash: 'd'.repeat(64),
     context: {},
     candidateState: null,
+    candidateOperations: null,
     beforeAssetIds: [],
     afterAssetIds: [],
     evidence: {},
@@ -219,6 +221,23 @@ describe('Live2D preparation V2 view', () => {
 
     expect(live2dPreparationPromptIsStale(view)).toBe(false)
     expect(live2dPreparationCta(view)).toBe('enter_layers')
+  })
+
+  it('reads accepted board reference assets and ignores malformed values', () => {
+    const view = readLive2DPreparationV2({
+      boardArtAssetId: 'asset_board',
+      boardReferenceAssets: [
+        { assetId: 'asset_expression', role: 'expression', label: '表情参考 · 闭眼', expressionKey: '闭眼' },
+        { assetId: 'asset_palette', role: 'palette', label: '配色参考' }
+      ]
+    })
+    expect(view.boardReferenceAssets).toEqual([
+      { assetId: 'asset_expression', role: 'expression', label: '表情参考 · 闭眼', expressionKey: '闭眼' },
+      { assetId: 'asset_palette', role: 'palette', label: '配色参考' }
+    ])
+    expect(readLive2DPreparationV2({ boardReferenceAssets: [{ role: 'bad' }] }).boardReferenceAssets).toEqual(
+      []
+    )
   })
 })
 

@@ -26,6 +26,7 @@ import {
 import {
   getLive2DDocument,
   getLive2DVersion,
+  listLayerAgentRuns,
   listLive2DDocuments,
   listLive2DOperations
 } from '../../api/queries'
@@ -33,14 +34,17 @@ import type { Live2DDocumentDto, Live2DEditOperationDto, Live2DEditRunDto } from
 import { readLayerDocumentStatus } from '../../layer-document-status'
 import { live2dHref } from '../../view-state'
 import {
+  candidateOperationsPreview,
   formatPixelCount,
   layerCandidateReview,
   layerSizeOf,
+  layerStateCandidateInfo,
   pngDimensions,
   psdViewModes,
   readLayerDocumentState,
   selectionDocumentBounds,
   selectionSummary,
+  type LayerStateCandidateInfo,
   type PsdViewMode
 } from './psd-view'
 import { usePsdCutPath } from './usePsdCutPath'
@@ -157,6 +161,8 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const [busy, setBusy] = React.useState<string | null>(null)
   const [viewMode, setViewMode] = React.useState<PsdViewMode>('current')
   const [activeCandidate, setActiveCandidate] = React.useState<Live2DEditRunDto | null>(null)
+  const [previewCandidate, setPreviewCandidate] = React.useState<Live2DEditRunDto | null>(null)
+  const [selectedStateId, setSelectedStateId] = React.useState<string | null>(null)
   const moveRef = React.useRef({ x: 0, y: 0 })
 
   const documentsQuery = useQuery({
@@ -172,6 +178,11 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const operationsQuery = useQuery({
     queryKey: live2dKeys.operations(documentId),
     queryFn: ({ signal }) => listLive2DOperations(documentId, signal),
+    enabled: documentId.length > 0
+  })
+  const layerCandidatesQuery = useQuery({
+    queryKey: live2dKeys.layerAgentRuns(documentId),
+    queryFn: ({ signal }) => listLayerAgentRuns(documentId, signal),
     enabled: documentId.length > 0
   })
   const document = documentQuery.data ?? null
@@ -239,17 +250,23 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     return () => window.removeEventListener('beforeunload', handler)
   }, [store.dirty])
 
+  const effectiveCandidate = previewCandidate ?? activeCandidate
+
   React.useEffect(() => {
-    if (activeCandidate === null) setViewMode('current')
-  }, [activeCandidate])
+    if (activeCandidate === null && previewCandidate === null) setViewMode('current')
+  }, [activeCandidate, previewCandidate])
 
   const handleActiveCandidateChange = React.useCallback((candidate: Live2DEditRunDto | null): void => {
     setActiveCandidate(candidate)
+    if (candidate !== null) setPreviewCandidate(null)
   }, [])
 
   const handlePreviewCandidate = React.useCallback((candidate: Live2DEditRunDto): void => {
     setActiveCandidate(candidate)
+    setPreviewCandidate(null)
     setViewMode('candidate')
+    const info = layerStateCandidateInfo(candidate)
+    if (info?.kind === 'add_layer_state') setSelectedStateId(info.resultId)
   }, [])
 
   const parsedState = layerDocument.status === 'ready' ? layerDocument.state : null
@@ -340,19 +357,37 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     })
   }
 
+  const candidateById = (candidateId: string): Live2DEditRunDto | null =>
+    layerCandidatesQuery.data?.find((candidate) => candidate.id === candidateId) ??
+    (activeCandidate?.id === candidateId ? activeCandidate : null) ??
+    (previewCandidate?.id === candidateId ? previewCandidate : null)
+
   const acceptCandidate = (candidateId: string): void => {
     if (document === null) return
+    const targetCandidate = candidateById(candidateId)
+    const acceptedInfo = targetCandidate === null ? null : layerStateCandidateInfo(targetCandidate)
     void runAction('accept', async () => {
       await acceptEditRun(document.id, candidateId, document.rowVersion)
       setViewMode('current')
+      setActiveCandidate(null)
+      setPreviewCandidate(null)
+      if (acceptedInfo?.kind === 'add_layer_state') setSelectedStateId(acceptedInfo.resultId)
       await Promise.all([invalidateDocument(), invalidateCandidates()])
     })
   }
 
   const rejectCandidate = (candidateId: string): void => {
     if (document === null) return
+    const targetCandidate = candidateById(candidateId)
+    const rejectedInfo = targetCandidate === null ? null : layerStateCandidateInfo(targetCandidate)
     void runAction('reject', async () => {
       await rejectEditRun(document.id, candidateId)
+      setActiveCandidate(null)
+      setPreviewCandidate(null)
+      setViewMode('current')
+      if (rejectedInfo?.kind === 'add_layer_state' && selectedStateId === rejectedInfo.resultId) {
+        setSelectedStateId(null)
+      }
       await invalidateCandidates()
     })
   }
@@ -519,19 +554,63 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const readyDocument = layerDocument.document
   const selectionSummaryValue = selectionSummary(selection)
   const selectionDocBounds = selectionDocumentBounds(selection, selectionSummaryValue.bounds, selectionLayer)
+  const candidateOperations =
+    effectiveCandidate === null ? null : candidateOperationsPreview(state, effectiveCandidate)
   const candidateState =
-    activeCandidate === null ? null : readLayerDocumentState(activeCandidate.candidateState)
+    effectiveCandidate === null
+      ? null
+      : candidateOperations !== null
+        ? candidateOperations.state
+        : readLayerDocumentState(effectiveCandidate.candidateState)
+  const candidateActiveLayerStateId = candidateOperations?.activeLayerStateId ?? null
   const candidateReview =
-    activeCandidate === null ? null : layerCandidateReview(activeCandidate, readyDocument)
+    effectiveCandidate === null ? null : layerCandidateReview(effectiveCandidate, readyDocument)
   const acceptDisabled =
     actionBusy ||
     store.dirty ||
     candidateReview === null ||
     candidateReview.blocked ||
     candidateReview.stale ||
-    activeCandidate?.status !== 'preview_ready'
-  const modeOptions = psdViewModes(activeCandidate !== null)
+    effectiveCandidate?.status !== 'preview_ready'
+  const modeOptions = psdViewModes(effectiveCandidate !== null)
   const pageState = store.dirty ? 'dirty' : 'clean'
+  const confirmedStates = state.layerStates ?? []
+  const candidateEntries = (layerCandidatesQuery.data ?? []).flatMap((candidate) => {
+    const info = layerStateCandidateInfo(candidate)
+    if (info === null) return []
+    if (info.status === 'accepted' || info.status === 'rejected') return []
+    return [{ candidate, info }]
+  })
+  const pendingStateEntries = candidateEntries.filter(
+    ({ info }) =>
+      info.kind === 'add_layer_state' &&
+      !confirmedStates.some((definition) => definition.id === info.resultId)
+  )
+  const pendingLayerEntries = candidateEntries.filter(({ info }) => info.kind === 'add_layer')
+  const selectStateOption = (
+    stateId: string | null,
+    pending?: { candidate: Live2DEditRunDto; info: LayerStateCandidateInfo }
+  ): void => {
+    if (pending !== undefined) {
+      if (pending.info.status !== 'preview_ready') return
+      setSelectedStateId(pending.info.resultId)
+      setPreviewCandidate(pending.candidate)
+      setActiveCandidate(null)
+      setViewMode('candidate')
+      return
+    }
+    setSelectedStateId(stateId)
+    setPreviewCandidate(null)
+    setActiveCandidate(null)
+    setViewMode('current')
+  }
+  const selectPendingLayer = (candidate: Live2DEditRunDto): void => {
+    setPreviewCandidate(candidate)
+    setActiveCandidate(null)
+    setViewMode('candidate')
+  }
+  const stateButtonActive = (stateId: string | null): boolean =>
+    viewMode === 'current' ? selectedStateId === stateId : selectedStateId === stateId
 
   return (
     <WorkbenchLayout
@@ -543,6 +622,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           state={state}
           selectedLayerIds={selectedLayerIds}
           activeLayerId={activeLayerId}
+          activeLayerStateId={selectedStateId}
           busy={actionBusy}
           onToggleSelect={toggleLayerSelection}
           onToggleVisibility={(layerId, visible) => layerAction(() => store.setVisibility(layerId, visible))}
@@ -572,7 +652,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
       }
       actionBar={
         <ActionBar busy={actionBusy} testId="psd-action-bar">
-          {activeCandidate === null ? (
+          {effectiveCandidate === null ? (
             <>
               <Button variant="secondary" disabled={!canUndo || actionBusy} onClick={undo}>
                 撤销一步
@@ -590,8 +670,8 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
               ) : (
                 <Button
                   variant="secondary"
-                  disabled={actionBusy}
-                  onClick={() => rejectCandidate(activeCandidate.id)}
+                  disabled={actionBusy || effectiveCandidate.status === 'failed'}
+                  onClick={() => rejectCandidate(effectiveCandidate.id)}
                 >
                   丢弃
                 </Button>
@@ -600,7 +680,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 variant="primary"
                 data-testid="psd-action-accept"
                 disabled={acceptDisabled}
-                onClick={() => acceptCandidate(activeCandidate.id)}
+                onClick={() => acceptCandidate(effectiveCandidate.id)}
               >
                 接受改动
               </Button>
@@ -634,10 +714,114 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
             onCancelMove={cancelSelectionMove}
             showStatus={false}
           />
+          <div className={styles.layerStateSwitch} data-testid="layer-state-switch" aria-label="图层状态">
+            <Button
+              size="sm"
+              variant="quiet"
+              className={styles.layerStateButton!}
+              aria-pressed={selectedStateId === null}
+              data-active={selectedStateId === null ? 'true' : 'false'}
+              onClick={() => selectStateOption(null)}
+            >
+              中性
+            </Button>
+            {confirmedStates.map((definition) => (
+              <Button
+                key={definition.id}
+                size="sm"
+                variant="quiet"
+                className={styles.layerStateButton!}
+                aria-pressed={selectedStateId === definition.id}
+                data-active={selectedStateId === definition.id ? 'true' : 'false'}
+                data-testid={`layer-state-option-${definition.id}`}
+                onClick={() => selectStateOption(definition.id)}
+              >
+                {definition.label}
+              </Button>
+            ))}
+            {pendingStateEntries.map(({ candidate, info }) => {
+              const failed = info.status !== 'preview_ready'
+              return (
+                <Button
+                  key={candidate.id}
+                  size="sm"
+                  variant="quiet"
+                  className={styles.layerStateButton!}
+                  aria-pressed={selectedStateId === info.resultId}
+                  data-active={selectedStateId === info.resultId ? 'true' : 'false'}
+                  data-pending="true"
+                  data-failed={failed ? 'true' : 'false'}
+                  data-testid={`layer-state-pending-${info.resultId}`}
+                  disabled={failed}
+                  title={info.failureReason ?? (info.status === 'stale' ? '该状态候选已过期' : undefined)}
+                  onClick={() => selectStateOption(info.resultId, { candidate, info })}
+                >
+                  <span className={styles.pendingStateDot} aria-hidden="true" />
+                  {info.label}
+                </Button>
+              )
+            })}
+          </div>
+          {pendingLayerEntries.length === 0 ? null : (
+            <div className={styles.pendingLayerBar} data-testid="pending-layer-candidates">
+              {pendingLayerEntries.map(({ candidate, info }) => {
+                const failed = info.status !== 'preview_ready'
+                const review = layerCandidateReview(candidate, readyDocument)
+                return (
+                  <div
+                    key={candidate.id}
+                    className={styles.pendingLayerItem}
+                    data-failed={failed ? 'true' : 'false'}
+                  >
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      className={styles.layerStateButton!}
+                      disabled={failed}
+                      title={info.failureReason ?? undefined}
+                      onClick={() => selectPendingLayer(candidate)}
+                    >
+                      <span className={styles.pendingStateDot} aria-hidden="true" />
+                      补层：{info.label}
+                    </Button>
+                    {failed ? (
+                      <span className={styles.muted}>{info.failureReason ?? '不可用'}</span>
+                    ) : (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={
+                            actionBusy ||
+                            store.dirty ||
+                            candidate.status !== 'preview_ready' ||
+                            review.blocked ||
+                            review.stale
+                          }
+                          onClick={() => acceptCandidate(candidate.id)}
+                        >
+                          接受
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="quiet"
+                          disabled={actionBusy}
+                          onClick={() => rejectCandidate(candidate.id)}
+                        >
+                          拒绝
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
           {viewMode === 'current' ? (
             <PsdCanvas
               state={state}
               activeLayerId={activeLayerId}
+              activeLayerStateId={selectedStateId}
               selectedLayerIds={selectedLayerIds}
               selection={selection}
               selectionPreview={selectionPreview}
@@ -655,10 +839,11 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
               onCommitSelectionMove={commitSelectionMove}
               onCancel={cancelSelectionMove}
             />
-          ) : viewMode === 'candidate' && activeCandidate !== null && candidateState !== null ? (
+          ) : viewMode === 'candidate' && effectiveCandidate !== null && candidateState !== null ? (
             <PsdCanvas
               state={candidateState}
               activeLayerId={null}
+              activeLayerStateId={candidateActiveLayerStateId}
               selection={null}
               selectionPreview={null}
               tool={tool}

@@ -1,6 +1,10 @@
 import { z } from 'zod'
 import { agentSessionSummaryOutputSchema } from '@agent2live/contracts'
-import type { ContextSection, SingleAgentDefinition } from '@agent2live/agent-runtime'
+import {
+  USER_FACING_CONCLUSION_GUIDELINES,
+  type ContextSection,
+  type SingleAgentDefinition
+} from '@agent2live/agent-runtime'
 
 /**
  * 核心定义：不绑定任何领域 scope，进程启动即注册。
@@ -22,7 +26,8 @@ const DEBUG_CHAT_SYSTEM_PROMPT = [
   'Answer only from the supplied debug context and Session history.',
   'When a missing fact makes the answer ambiguous, use agent.ask_user instead of guessing.',
   'Do not claim that a tool ran, a candidate was applied, or a project changed unless that event is present in the provided history.',
-  'Return exactly one JSON object with a non-empty message field and no markdown or surrounding text.'
+  'Return exactly one JSON object with a non-empty message field and no markdown or surrounding text.',
+  USER_FACING_CONCLUSION_GUIDELINES
 ].join('\n')
 
 export const agentDebugChatDefinition: SingleAgentDefinition = {

@@ -1,6 +1,8 @@
 import {
   SUITABILITY_CHECK_IDS,
+  boardReferenceAssetsSchema,
   targetRequirementsSchema,
+  type BoardReferenceAsset,
   type SuitabilityCheck,
   type SuitabilityCheckId,
   type SuitabilityCheckStatus,
@@ -75,6 +77,7 @@ export interface Live2DPreparationViewV2 {
   boardPrompt: string | null
   boardPromptHash: string | null
   boardArtAssetId: string | null
+  boardReferenceAssets: BoardReferenceAsset[]
   boardPromptHashAtGeneration: string | null
   boardGenerationCount: number
   ready: boolean
@@ -198,12 +201,14 @@ function preparationSourceOf(value: unknown): Live2DPreparationSourceView {
 /** 新准备文档只保留当前全文、当前角色板和生成溯源；旧立绘字段仅用于只读回退。 */
 export function readLive2DPreparationV2(state: Record<string, unknown>): Live2DPreparationViewV2 {
   const boardArtAssetId = stringOf(state.boardArtAssetId) ?? stringOf(state.layerReadyArtAssetId)
+  const references = boardReferenceAssetsSchema.safeParse(state.boardReferenceAssets)
   const generationCount = state.boardGenerationCount
   return {
     source: preparationSourceOf(state.source),
     boardPrompt: stringOf(state.boardPrompt),
     boardPromptHash: stringOf(state.boardPromptHash),
     boardArtAssetId,
+    boardReferenceAssets: references.success ? references.data : [],
     boardPromptHashAtGeneration: stringOf(state.boardPromptHashAtGeneration),
     boardGenerationCount:
       typeof generationCount === 'number' && Number.isSafeInteger(generationCount) && generationCount > 0

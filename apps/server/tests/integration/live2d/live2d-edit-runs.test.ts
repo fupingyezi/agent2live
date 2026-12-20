@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { hashCanonical, newId, type Live2DEditRunDto } from '@agent2live/contracts'
+import {
+  LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
+  hashCanonical,
+  live2dLayerDocumentStateSchema,
+  newId,
+  type LayerOperation,
+  type Live2DEditRunDto
+} from '@agent2live/contracts'
 import type { AppError } from '../../../src/platform/errors'
 import { hashLive2DDocumentState } from '../../../src/domains/live2d/state'
+import {
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+  LIVE2D_LAYERS_STATE_ID
+} from '../../../src/domains/live2d/layers/agent-definitions'
 import type { RequestIds } from '../../../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from '../../helpers/app'
 import { png } from '../../helpers/files'
@@ -1336,6 +1347,219 @@ describe('live2d edit run routes', () => {
         code: 'RESOURCE_NOT_FOUND',
         details: { resource: 'live2dEditRun' }
       })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('live2d layer state result candidates', () => {
+  function newLayerResult(id: string, kind: 'add_layer_state' | 'add_layer') {
+    return {
+      id,
+      kind,
+      label: id,
+      status: 'ready' as const,
+      ...(kind === 'add_layer_state' ? { hideLayerIds: ['l_eyes'] } : {}),
+      newLayers: [
+        {
+          role: 'eyes' as const,
+          name: id,
+          bbox: [0, 0, 64, 64] as [number, number, number, number],
+          pixelAssetId: `ast_${id}_pixel`,
+          previewAssetId: `ast_${id}_preview`,
+          ...(kind === 'add_layer' ? { afterLayerId: 'l_face' } : {})
+        }
+      ],
+      evidence: { summary: id }
+    }
+  }
+
+  function stateOperations(id: string, kind: 'add_layer_state' | 'add_layer'): LayerOperation[] {
+    const layerId = `layer_${id}`
+    const add: LayerOperation = {
+      type: 'add_layer',
+      layer: {
+        id: layerId,
+        name: id,
+        role: 'eyes',
+        bbox: [0, 0, 64, 64],
+        visible: kind === 'add_layer',
+        opacity: 1,
+        blendMode: 'normal',
+        previewAssetId: `ast_${id}_preview`,
+        pixelAssetId: `ast_${id}_pixel`,
+        locked: false,
+        source: { kind: kind === 'add_layer_state' ? 'layer_state' : 'missing_layer' }
+      },
+      ...(kind === 'add_layer' ? { afterLayerId: 'l_face' } : {})
+    }
+    if (kind === 'add_layer') return [add]
+    return [
+      add,
+      {
+        type: 'add_layer_state',
+        state: {
+          id,
+          label: id,
+          showLayerIds: [layerId],
+          hideLayerIds: ['l_eyes'],
+          source: 'auto'
+        }
+      }
+    ]
+  }
+
+  it('splits one run into independent candidates and accepts each without staling the other', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const layersInitial = ctx.services.live2dDocuments.get(seed.documentIds.layers)
+      const layerState = validLayerDocumentState({
+        previewSpace: 'layer',
+        items: ['body', 'face', 'eyes', 'mouth'].map((role) => ({
+          id: `l_${role}`,
+          name: role,
+          role,
+          bbox: [0, 0, 64, 64],
+          visible: true,
+          opacity: 1,
+          blendMode: 'normal',
+          previewAssetId: `preview_${role}`,
+          locked: false
+        }))
+      })
+      const layersDoc = ctx.services.live2dDocuments.patch(
+        layersInitial.id,
+        { state: layerState },
+        layersInitial.rowVersion,
+        IDS
+      )
+      const previewAssetId = await ingestImage(ctx, { r: 10, g: 20, b: 30 })
+      const eyesClosed = newLayerResult('eyes.closed', 'add_layer_state')
+      const mouthOpen = newLayerResult('mouth.open', 'add_layer_state')
+      const missingHair = newLayerResult('hair.back', 'add_layer')
+      const failedResult = {
+        id: 'smile',
+        kind: 'add_layer_state' as const,
+        label: '微笑',
+        status: 'failed' as const,
+        failureReason: '参考图不足',
+        evidence: { summary: '缺少参考图' }
+      }
+      const payload = {
+        schemaVersion: LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
+        results: [eyesClosed, mouthOpen, missingHair, failedResult]
+      }
+      const runId = insertAgentRun(ctx, {
+        documentId: layersDoc.id,
+        baseHash: layersDoc.contentHash,
+        definitionId: LIVE2D_LAYERS_STATE_ID,
+        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+        output: proposalOutput(payload, LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA)
+      })
+      const base = {
+        agentRunId: runId,
+        documentId: layersDoc.id,
+        definitionId: LIVE2D_LAYERS_STATE_ID,
+        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+        baseRowVersion: layersDoc.rowVersion,
+        baseContentHash: layersDoc.contentHash,
+        intent: '自动补层',
+        operationSource: 'ai' as const,
+        proposalSchema: LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
+        context: { source: 'auto', resultId: 'eyes.closed' },
+        beforeAssetIds: [previewAssetId],
+        afterAssetIds: []
+      }
+      const first = await ctx.services.live2dEditRuns.recordResultCandidate({
+        ...base,
+        resultId: 'eyes.closed',
+        proposalHash: hashCanonical(eyesClosed),
+        candidateOperations: stateOperations('eyes.closed', 'add_layer_state'),
+        evidence: { label: '闭眼' }
+      })
+      const second = await ctx.services.live2dEditRuns.recordResultCandidate({
+        ...base,
+        resultId: 'mouth.open',
+        context: { source: 'auto', resultId: 'mouth.open' },
+        proposalHash: hashCanonical(mouthOpen),
+        candidateOperations: stateOperations('mouth.open', 'add_layer_state'),
+        evidence: { label: '张嘴' }
+      })
+      const third = await ctx.services.live2dEditRuns.recordResultCandidate({
+        ...base,
+        resultId: 'hair.back',
+        context: { source: 'auto', resultId: 'hair.back' },
+        proposalHash: hashCanonical(missingHair),
+        candidateOperations: stateOperations('hair.back', 'add_layer'),
+        evidence: { label: '后发' }
+      })
+      const failed = await ctx.services.live2dEditRuns.recordFailedResult({
+        agentRunId: runId,
+        resultId: 'smile',
+        documentId: layersDoc.id,
+        definitionId: LIVE2D_LAYERS_STATE_ID,
+        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+        baseRowVersion: layersDoc.rowVersion,
+        baseContentHash: layersDoc.contentHash,
+        intent: '自动补层',
+        operationSource: 'ai',
+        proposalSchema: LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
+        proposalHash: hashCanonical(failedResult),
+        context: { source: 'auto', resultId: 'smile' },
+        evidence: { label: '微笑', failureReason: '参考图不足' }
+      })
+      expect(first).toMatchObject({
+        resultId: 'eyes.closed',
+        status: 'preview_ready',
+        candidateState: null
+      })
+      expect(first.candidateOperations).toEqual(stateOperations('eyes.closed', 'add_layer_state'))
+      expect(second.resultId).toBe('mouth.open')
+      expect(third.resultId).toBe('hair.back')
+      expect(failed).toMatchObject({ resultId: 'smile', status: 'failed', candidateOperations: null })
+
+      const listed = ctx.services.live2dEditRuns.listForDocument(layersDoc.id)
+      expect(listed).toHaveLength(4)
+      expect(listed.map((run) => [run.resultId, run.status])).toEqual(
+        expect.arrayContaining([
+          ['smile', 'failed'],
+          ['hair.back', 'preview_ready'],
+          ['mouth.open', 'preview_ready'],
+          ['eyes.closed', 'preview_ready']
+        ])
+      )
+
+      const acceptedEyes = ctx.services.live2dEditRuns.accept(
+        layersDoc.id,
+        first.id,
+        layersDoc.rowVersion,
+        IDS
+      )
+      expect(acceptedEyes.state.layerStates).toEqual([
+        expect.objectContaining({
+          id: 'eyes.closed',
+          label: 'eyes.closed',
+          showLayerIds: ['layer_eyes.closed'],
+          hideLayerIds: ['l_eyes'],
+          source: 'auto',
+          editRunId: first.id
+        })
+      ])
+      const listedAfterFirst = ctx.services.live2dEditRuns.listForDocument(layersDoc.id)
+      expect(listedAfterFirst.find((run) => run.resultId === 'mouth.open')?.status).toBe('preview_ready')
+      expect(listedAfterFirst.find((run) => run.resultId === 'hair.back')?.status).toBe('preview_ready')
+
+      const acceptedMouth = ctx.services.live2dEditRuns.accept(
+        layersDoc.id,
+        second.id,
+        acceptedEyes.rowVersion,
+        IDS
+      )
+      const acceptedMouthState = live2dLayerDocumentStateSchema.parse(acceptedMouth.state)
+      expect(acceptedMouthState.layerStates?.map((entry) => entry.id)).toEqual(['eyes.closed', 'mouth.open'])
+      expect(acceptedMouthState.items).toHaveLength(6)
+      expect(operationCount(ctx, layersDoc.id)).toBe(3)
     } finally {
       await ctx.close()
     }

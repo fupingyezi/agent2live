@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { focusFirst } from '../../../internal/focus'
 import { usePresence } from '../../../internal/presence'
 import { cx } from '../../../internal/polymorphic'
+import { renderPortal } from '../../../internal/portal'
 import styles from './Modal.module.scss'
 import { Icon } from '../../foundation/Icon'
 
@@ -71,7 +72,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   if (!presence.rendered) return null
 
-  return (
+  return renderPortal(
     <dialog
       ref={dialogRef}
       role="dialog"

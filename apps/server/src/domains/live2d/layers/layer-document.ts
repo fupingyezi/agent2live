@@ -114,6 +114,7 @@ export function createLayerDocumentCandidate(
     bindingReadyPsdAssetId: input.sourceAssetId,
     ...(layerSpacePreviews ? { previewSpace: 'layer' } : {}),
     items,
+    layerStates: [],
     validation: { passed: blockers.length === 0, blockers, warnings }
   }
 }

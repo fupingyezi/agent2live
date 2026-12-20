@@ -10,13 +10,15 @@ import {
   Icon,
   Menu,
   TabList,
+  Thumbnail,
   useNotification
 } from '@agent2live/ui-kit'
 import {
   LIVE2D_BOARD_GENERATION_SCHEMA,
   LIVE2D_BOARD_PROMPT_SCHEMA,
   isTerminalRunStatus,
-  type AgentRunStatus
+  type AgentRunStatus,
+  type BoardReferenceAsset
 } from '@agent2live/contracts'
 import {
   interruptAgentRun,
@@ -169,6 +171,55 @@ function formatArtworkTime(value: string): string {
   return `${date.getMonth() + 1}月${date.getDate()}日 ${time}`
 }
 
+interface BoardPreviewItemProps {
+  assetId: string
+  label: string
+  role: string
+  main?: boolean
+  selected: boolean
+  onSelect(assetId: string): void
+}
+
+const BoardPreviewItem: React.FC<BoardPreviewItemProps> = ({
+  assetId,
+  label,
+  role,
+  main = false,
+  selected,
+  onSelect
+}) => {
+  const { url } = useAssetUrl(assetId)
+  return (
+    <figure
+      className={styles.referenceItem}
+      data-testid={main ? 'board-main-item' : 'board-reference-item'}
+      data-role={role}
+      data-selected={selected ? 'true' : 'false'}
+    >
+      <Button
+        variant="quiet"
+        size="sm"
+        className={styles.referenceButton!}
+        disabled={url === null}
+        aria-label={main ? `查看${label}` : `查看参考图 ${label}`}
+        aria-pressed={selected}
+        onClick={() => onSelect(assetId)}
+      >
+        {url === null ? (
+          <span className={styles.referencePlaceholder} aria-hidden="true" />
+        ) : (
+          <Thumbnail
+            className={styles.referenceImage}
+            src={url}
+            alt={main ? `${label}缩略图` : `参考图 ${label}`}
+          />
+        )}
+      </Button>
+      <figcaption className={styles.referenceLabel}>{label}</figcaption>
+    </figure>
+  )
+}
+
 function proposalPrompt(run: Live2DEditRunDto | null): string | null {
   const value = run?.candidateState?.boardPrompt
   return typeof value === 'string' && value.length > 0 ? value : null
@@ -236,6 +287,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const [promptStartedAt, setPromptStartedAt] = React.useState<number | null>(null)
   const [promptElapsedSeconds, setPromptElapsedSeconds] = React.useState(0)
   const [assetMode, setAssetMode] = React.useState<AssetMode>('source')
+  const [selectedReferenceAssetId, setSelectedReferenceAssetId] = React.useState<string | null>(null)
   const [proposalRunId, setProposalRunId] = React.useState<string | null>(null)
   const [promptModalOpen, setPromptModalOpen] = React.useState(false)
   const [promptEditing, setPromptEditing] = React.useState(false)
@@ -312,8 +364,18 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const sourceMissing = sourceAssetId === null
   const interactionLocked = sourceMissing || busy !== null || promptRunning || boardGenerating
   const boardAssetId = boardCandidate?.afterAssetIds[0] ?? view.boardArtAssetId
-  const shownAssetId = assetMode === 'board' ? boardAssetId : sourceAssetId
+  const boardCandidateView =
+    boardCandidate?.candidateState === null || boardCandidate === null
+      ? null
+      : readLive2DPreparationV2(boardCandidate.candidateState)
+  const boardReferenceAssets =
+    assetMode === 'board' ? (boardCandidateView?.boardReferenceAssets ?? view.boardReferenceAssets) : []
+  const selectedReference =
+    boardReferenceAssets.find((reference) => reference.assetId === selectedReferenceAssetId) ?? null
+  const shownAssetId = assetMode === 'board' ? (selectedReference?.assetId ?? boardAssetId) : sourceAssetId
+  const shownAssetLabel = assetMode === 'board' ? (selectedReference?.label ?? '角色板') : '来源立绘'
   const shownAssetUrl = useAssetUrl(shownAssetId)
+  const referenceAssetKey = boardReferenceAssets.map((reference) => reference.assetId).join('|')
   const promptSections = boardPromptSections(view.boardPrompt)
   const promptStats = boardPromptStats(view.boardPrompt)
   const previewSections = promptSections.slice(0, 2)
@@ -355,6 +417,14 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     else if (view.boardPrompt !== null) setAssetMode('board')
     else setAssetMode('source')
   }, [view.boardArtAssetId, view.boardPrompt])
+
+  React.useEffect(() => {
+    setSelectedReferenceAssetId(null)
+  }, [assetMode, boardAssetId, referenceAssetKey])
+
+  const selectReference = (assetId: string): void => {
+    setSelectedReferenceAssetId((current) => (current === assetId ? null : assetId))
+  }
 
   React.useEffect(() => {
     if (!promptRunning || promptStartedAt === null) {
@@ -557,7 +627,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     if (shownAssetUrl.url === null) return
     const anchor = window.document.createElement('a')
     anchor.href = shownAssetUrl.url
-    anchor.download = assetMode === 'board' ? '角色板.png' : '来源立绘.png'
+    anchor.download = `${shownAssetLabel}.png`
     anchor.rel = 'noopener'
     window.document.body.appendChild(anchor)
     anchor.click()
@@ -1099,11 +1169,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 ]}
               />
             </header>
-            <div
-              className={styles.imageStage}
-              role="tabpanel"
-              aria-label={assetMode === 'board' ? '角色板' : '来源立绘'}
-            >
+            <div className={styles.imageStage} role="tabpanel" aria-label={shownAssetLabel}>
               {boardGenerating ? (
                 <GeneratingCard progress={boardProgress} />
               ) : assetMode === 'board' && boardAssetId === null ? (
@@ -1121,13 +1187,35 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                   <span>准备阶段接受已确认的来源立绘</span>
                 </div>
               ) : (
-                <AssetCanvas
-                  assetId={shownAssetId}
-                  label={assetMode === 'board' ? '角色板' : '来源立绘'}
-                  empty="图片不可用"
-                />
+                <AssetCanvas assetId={shownAssetId} label={shownAssetLabel} empty="图片不可用" />
               )}
             </div>
+            {assetMode === 'board' && boardAssetId !== null ? (
+              <section
+                className={styles.referenceStrip}
+                aria-label="角色板图片"
+                data-testid="board-reference-strip"
+              >
+                <BoardPreviewItem
+                  assetId={boardAssetId}
+                  label="主视图"
+                  role="main"
+                  main
+                  selected={selectedReference === null}
+                  onSelect={() => setSelectedReferenceAssetId(null)}
+                />
+                {boardReferenceAssets.map((reference, index) => (
+                  <BoardPreviewItem
+                    key={`${reference.role}:${reference.expressionKey ?? reference.label}:${String(index)}`}
+                    assetId={reference.assetId}
+                    label={reference.label}
+                    role={reference.role}
+                    selected={selectedReference?.assetId === reference.assetId}
+                    onSelect={selectReference}
+                  />
+                ))}
+              </section>
+            ) : null}
             <footer className={styles.imageMeta}>
               <span>{footer.text}</span>
               {footer.link !== null ? (

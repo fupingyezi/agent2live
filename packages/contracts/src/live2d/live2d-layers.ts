@@ -112,6 +112,46 @@ export const LIVE2D_LAYER_PREVIEW_SPACES = ['document', 'layer'] as const
 
 export type Live2DLayerPreviewSpace = (typeof LIVE2D_LAYER_PREVIEW_SPACES)[number]
 
+/** 图层来源类别：状态专用层默认隐藏，缺失层补层是正常中性层。 */
+export const LIVE2D_LAYER_ITEM_SOURCE_KINDS = ['layer_state', 'missing_layer'] as const
+
+export type Live2DLayerItemSourceKind = (typeof LIVE2D_LAYER_ITEM_SOURCE_KINDS)[number]
+
+export const live2dLayerItemSourceSchema = z
+  .object({
+    kind: z.enum(LIVE2D_LAYER_ITEM_SOURCE_KINDS),
+    referenceAssetIds: z.array(layerDocumentIdSchema).max(16).optional(),
+    editRunId: layerDocumentIdSchema.optional()
+  })
+  .strict()
+
+export type Live2DLayerItemSource = z.infer<typeof live2dLayerItemSourceSchema>
+
+export const LIVE2D_LAYER_STATE_SOURCES = ['auto', 'agent', 'manual'] as const
+
+export type Live2DLayerStateSource = (typeof LIVE2D_LAYER_STATE_SOURCES)[number]
+
+/** 图层状态输入的公共部分；文档持久化状态额外要求来源与编辑运行。 */
+export const live2dLayerStateInputSchema = z
+  .object({
+    id: layerDocumentIdSchema,
+    label: z.string().min(1).max(80),
+    showLayerIds: z.array(layerDocumentIdSchema).min(1).max(PSD_IMPORT_MAX_LAYERS),
+    hideLayerIds: z.array(layerDocumentIdSchema).max(PSD_IMPORT_MAX_LAYERS)
+  })
+  .strict()
+
+export type Live2DLayerStateInput = z.infer<typeof live2dLayerStateInputSchema>
+
+export const live2dLayerStateSchema = live2dLayerStateInputSchema
+  .extend({
+    source: z.enum(LIVE2D_LAYER_STATE_SOURCES),
+    editRunId: layerDocumentIdSchema
+  })
+  .strict()
+
+export type Live2DLayerStateDefinition = z.infer<typeof live2dLayerStateSchema>
+
 /** 单个图层条目来自解析结果；坐标保留 PSD 原点和负偏移，不做画布归一化。 */
 export const live2dLayerDocumentItemSchema = z
   .object({
@@ -126,7 +166,9 @@ export const live2dLayerDocumentItemSchema = z
     locked: z.boolean(),
     /** 像素替换与选区结果是可选编辑产物；旧文档没有这两个字段仍然有效。 */
     pixelAssetId: layerDocumentIdSchema.optional(),
-    selectionMaskAssetId: layerDocumentIdSchema.nullable().optional()
+    selectionMaskAssetId: layerDocumentIdSchema.nullable().optional(),
+    /** 补层或图层状态新增层的来源；旧文档不存在该字段。 */
+    source: live2dLayerItemSourceSchema.optional()
   })
   .strict()
 
@@ -165,12 +207,102 @@ export const live2dLayerDocumentStateSchema = z
     /** 旧文档没有该字段：它们的预览资产覆盖整篇文档，不能按图层原点裁切。 */
     previewSpace: z.enum(LIVE2D_LAYER_PREVIEW_SPACES).optional(),
     items: z.array(live2dLayerDocumentItemSchema).min(1).max(PSD_IMPORT_MAX_LAYERS),
+    /** 已接受的图层状态；旧文档缺省为空。 */
+    layerStates: z.array(live2dLayerStateSchema).max(64).optional(),
     validation: live2dLayerDocumentValidationSchema
   })
   .strict()
-  .superRefine((value, ctx) => refineUniqueLayerIds(value.items, ctx))
+  .superRefine((value, ctx) => {
+    refineUniqueLayerIds(value.items, ctx)
+    refineLayerStates(value, ctx)
+  })
 
 export type Live2DLayerDocumentState = z.infer<typeof live2dLayerDocumentStateSchema>
+
+function refineLayerStates(
+  value: {
+    items: readonly { id: string; source?: Live2DLayerItemSource | undefined }[]
+    layerStates?: readonly Live2DLayerStateDefinition[] | undefined
+  },
+  ctx: z.RefinementCtx
+): void {
+  const states = value.layerStates ?? []
+  if (states.length === 0) return
+  const layerIds = new Set(value.items.map((item) => item.id))
+  const stateOnlyLayerIds = new Set(
+    value.items.filter((item) => item.source?.kind === 'layer_state').map((item) => item.id)
+  )
+  const seen = new Set<string>()
+  for (const [index, state] of states.entries()) {
+    if (seen.has(state.id)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'duplicate layer state id',
+        path: ['layerStates', index, 'id']
+      })
+    }
+    seen.add(state.id)
+    const hidden = new Set(state.hideLayerIds)
+    for (const layerId of state.showLayerIds) {
+      if (!layerIds.has(layerId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `layer state show layer not found: ${layerId}`,
+          path: ['layerStates', index, 'showLayerIds']
+        })
+      }
+      if (hidden.has(layerId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `layer state shows and hides the same layer: ${layerId}`,
+          path: ['layerStates', index, 'showLayerIds']
+        })
+      }
+    }
+    for (const layerId of state.hideLayerIds) {
+      if (!layerIds.has(layerId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `layer state hide layer not found: ${layerId}`,
+          path: ['layerStates', index, 'hideLayerIds']
+        })
+      } else if (stateOnlyLayerIds.has(layerId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `layer state cannot hide a state-only layer: ${layerId}`,
+          path: ['layerStates', index, 'hideLayerIds']
+        })
+      }
+    }
+  }
+}
+
+/**
+ * 预览状态的有效可见图层：中性态只显示 item.visible 且非状态专用层；
+ * 选中状态时在中性态基础上按 hideLayerIds 隐藏、showLayerIds 显示。
+ */
+export function resolveLayerVisibility(
+  state: {
+    items: readonly Live2DLayerDocumentItem[]
+    layerStates?: readonly Live2DLayerStateDefinition[] | undefined
+  },
+  activeLayerStateId: string | null
+): ReadonlySet<string> {
+  const states = state.layerStates ?? []
+  const active =
+    activeLayerStateId === null ? undefined : states.find((candidate) => candidate.id === activeLayerStateId)
+  const visible = new Set<string>()
+  for (const item of state.items) {
+    if (!item.visible || item.source?.kind === 'layer_state') continue
+    visible.add(item.id)
+  }
+  if (active === undefined) return visible
+  for (const layerId of active.hideLayerIds) visible.delete(layerId)
+  for (const layerId of active.showLayerIds) {
+    if (state.items.some((item) => item.id === layerId)) visible.add(layerId)
+  }
+  return visible
+}
 
 export const LIVE2D_LAYER_DECOMPOSITION_SCHEMA = 'live2d-layer-decomposition/1' as const
 

@@ -1,11 +1,14 @@
 import type Database from 'better-sqlite3'
 import {
   LIVE2D_BOARD_GENERATION_SCHEMA,
+  boardReferenceAssetsSchema,
   hashCanonical,
   live2dBoardGenerationSchema,
   targetRequirementsSchema,
+  type BoardReferenceAsset,
   type Live2DBoardGeneration,
-  type Live2DDocumentDto
+  type Live2DDocumentDto,
+  type ProviderModelSelection
 } from '@agent2live/contracts'
 import { AgentRuntimeError, type AgentHarness, type AgentRunRecord } from '@agent2live/agent-runtime'
 import { ProviderError, type ImageProvider } from '@agent2live/providers'
@@ -22,6 +25,7 @@ import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import { requireImageSelection, portraitImageSize } from '../image-selection'
 import { live2dBoardPromptHash } from './board-prompt'
+import { parseBoardPromptSections, type BoardReferencePrompt } from './board-prompt-sections'
 import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 import { generateValidatedImages } from '../../../application/agent/image-provider'
 
@@ -67,7 +71,7 @@ export interface BoardGenerationServiceDeps {
   agent: Pick<AgentHarness, 'createRun' | 'getRun'>
 }
 
-/** 每个运行只产出一张角色板候选，图片接受后才替换当前主图。 */
+/** 每个运行产出一组角色板候选（主图与参考图），接受后才替换当前角色板。 */
 export class BoardGenerationService {
   constructor(private readonly deps: BoardGenerationServiceDeps) {}
 
@@ -203,6 +207,11 @@ export class BoardGenerationService {
       return
     }
     const currentArt = stringOf(document.state.boardArtAssetId)
+    const previousReferences = boardReferenceAssetsSchema.safeParse(document.state.boardReferenceAssets)
+    const previousReferenceIds = previousReferences.success
+      ? previousReferences.data.map((reference) => reference.assetId)
+      : []
+    const references = output.boardReferenceAssets ?? []
     await this.deps.editRuns.recordCandidate({
       agentRunId: run.id,
       documentId: document.id,
@@ -222,17 +231,27 @@ export class BoardGenerationService {
       candidateState: {
         ...document.state,
         boardArtAssetId: output.assetId,
+        ...(output.boardReferenceAssets === undefined
+          ? {}
+          : { boardReferenceAssets: output.boardReferenceAssets }),
         boardPromptHashAtGeneration: output.promptHash,
         boardGenerationCount: output.generationSeq,
         ready: true
       },
-      beforeAssetIds: currentArt === null ? [] : [currentArt],
-      afterAssetIds: [output.assetId],
+      beforeAssetIds: [
+        ...(currentArt === null ? [] : [currentArt]),
+        ...previousReferenceIds.filter((assetId) => assetId !== currentArt)
+      ],
+      afterAssetIds: [
+        output.assetId,
+        ...references.map((reference) => reference.assetId).filter((assetId) => assetId !== output.assetId)
+      ],
       evidence: {
         promptHash: output.promptHash,
         generationSeq: output.generationSeq,
         width: output.width,
         height: output.height,
+        referenceAssetCount: references.length,
         providerVersion: output.providerVersion
       },
       ids: expected.ids
@@ -294,8 +313,77 @@ export function boardGenerationPrompt(prompt: string, state: Record<string, unkn
   return [
     prompt,
     ...boardGenerationConstraints(state),
-    '输出单张单角色正面主视图，角色完整不出血，不裁切身体与服饰。'
+    '输出单张单角色正面主视图，角色完整不出画，不裁切身体与服饰。'
   ].join('\n')
+}
+
+function boardReferencePrompt(instruction: string): string {
+  return [
+    '根据参考立绘生成一张角色参考图，保持同一角色的身份、发型、服装、配色与画风一致。',
+    instruction,
+    '不要添加文字、水印、签名或无关场景。'
+  ].join('\n')
+}
+
+/**
+ * 分节提示词缺少参考图提示时按用途补齐：表情、配色、视角、局部细节与遮挡关系；
+ * 目标要求了具体表情时逐项生成，未要求时生成一张通用表情参考。
+ */
+export function defaultBoardReferencePrompts(state: Record<string, unknown>): BoardReferencePrompt[] {
+  const target = targetRequirementsSchema.safeParse(state.target)
+  const expressions = target.success
+    ? [...new Set(target.data.expressions.map((item) => item.trim()).filter((item) => item.length > 0))]
+    : []
+  const expressionPrompts: BoardReferencePrompt[] =
+    expressions.length > 0
+      ? expressions.map((expression) => ({
+          role: 'expression',
+          label: `表情参考 · ${expression}`,
+          expressionKey: expression,
+          prompt: boardReferencePrompt(
+            `本图是参考图：忽略角色设定中只保留单一基础表情的限制；保持正面构图、服装、发型、姿势与画风不变，只将该角色的表情调整为「${expression}」，清晰呈现该表情的面部变化。`
+          )
+        }))
+      : [
+          {
+            role: 'expression',
+            label: '表情参考',
+            prompt: boardReferencePrompt(
+              '本图是参考图：忽略角色设定中只保留单一基础表情的限制；保持正面构图、服装、发型与画风不变，展示该角色闭眼、张嘴、微笑等表情变化，便于 Live2D 表情分层参考。'
+            )
+          }
+        ]
+  return [
+    ...expressionPrompts,
+    {
+      role: 'palette',
+      label: '配色参考',
+      prompt: boardReferencePrompt(
+        '本图是参考图：绘制该角色的配色参考板，清楚展示头发、皮肤、眼睛、服装主色与辅色、配饰等色块与色板；保持角色设定中的配色，不创造新服装或新角色。'
+      )
+    },
+    {
+      role: 'view',
+      label: '视角参考',
+      prompt: boardReferencePrompt(
+        '本图是参考图：忽略角色设定中关于单张主视图或禁止多视角的限制；绘制该角色四分之三侧面视角的同一角色，保持身份、发型、服装、配色与比例一致，仅作为侧面结构参考。'
+      )
+    },
+    {
+      role: 'detail',
+      label: '局部细节参考',
+      prompt: boardReferencePrompt(
+        '本图是参考图：放大展示该角色面部五官、发丝、手部与标志性配饰的局部细节，保持身份、配色与画风一致。'
+      )
+    },
+    {
+      role: 'occlusion',
+      label: '遮挡参考',
+      prompt: boardReferencePrompt(
+        '本图是参考图：展示该角色后发、衣摆内侧、被手臂或衣物遮挡部分以及前后层关系，便于 Live2D 补层与分层参考。'
+      )
+    }
+  ]
 }
 
 export interface BoardGenerateCallbackDeps {
@@ -319,96 +407,180 @@ function boardToolError(error: unknown): unknown {
   return error
 }
 
+interface BoardImageGenerationContext {
+  provider: ImageProvider
+  assets: BoardGenerateCallbackDeps['assets']
+  image: NonNullable<ProviderModelSelection['capabilities']['image']>
+  source: ReturnType<AssetService['openContent']>
+  size: string
+  negativePrompt: string
+  runId: string
+  signal: AbortSignal
+}
+
+async function generateBoardImage(
+  context: BoardImageGenerationContext,
+  basePrompt: string
+): Promise<{ assetId: string; width: number; height: number; providerVersion: string }> {
+  if (context.signal.aborted) throw new Error('aborted')
+  const requestPrompt = context.image.supportsNegativePrompt
+    ? basePrompt
+    : `${basePrompt}\n避免出现：${context.negativePrompt}。`
+  const result = await generateValidatedImages({
+    provider: context.provider,
+    request: {
+      prompt: requestPrompt,
+      ...(context.image.supportsNegativePrompt ? { negativePrompt: context.negativePrompt } : {}),
+      referenceImages: [
+        {
+          mimeType: context.source.asset.mediaType,
+          data: context.source.bytes,
+          role: 'identity_reference'
+        }
+      ],
+      count: 1,
+      size: context.size
+    },
+    context: { requestId: context.runId, signal: context.signal }
+  })
+  const generated = result.images[0]
+  if (generated === undefined) {
+    throw new AppError('LIVE2D_AUDIT_INVALID_OUTPUT', {
+      reason: 'image provider returned no image'
+    })
+  }
+  const ingested = await context.assets.ingestGenerated({
+    bytes: generated.data,
+    mimeType: generated.mimeType,
+    sourceRef: boardGenerationSourceRef(context.runId),
+    modelRef: result.model
+  })
+  return {
+    assetId: ingested.asset.id,
+    width: ingested.asset.width ?? generated.width,
+    height: ingested.asset.height ?? generated.height,
+    providerVersion: result.model
+  }
+}
+
+/** 分节提示词决定每张参考图的独立提示词；缺少的参考角色回退到默认提示词。 */
+function boardPromptParts(
+  prompt: string,
+  state: Record<string, unknown>
+): { mainPrompt: string; references: BoardReferencePrompt[] } {
+  const sections = parseBoardPromptSections(prompt)
+  const suppliedRoles = new Set(sections.references.map((reference) => reference.role))
+  return {
+    mainPrompt: sections.mainPrompt ?? prompt,
+    references: [
+      ...sections.references,
+      ...defaultBoardReferencePrompts(state).filter((reference) => !suppliedRoles.has(reference.role))
+    ]
+  }
+}
+
 /** 生图回调是唯一接触图片 Provider 的位置，正文只从当前准备文档读取。 */
+interface BoardGenerateValue {
+  projectVersionId: string
+  boardPromptHash: string
+  generationSeq: number
+  providerConnectionId?: string | undefined
+  modelId?: string | undefined
+  imageSize?: string | undefined
+}
+
+async function prepareBoardGeneration(
+  input: BoardGenerateCallbackDeps,
+  value: BoardGenerateValue,
+  context: { runId: string; signal: AbortSignal }
+): Promise<{
+  prompt: string
+  promptHash: string
+  state: Record<string, unknown>
+  imageContext: BoardImageGenerationContext
+}> {
+  const document = input.documents
+    .listVersionDocuments(value.projectVersionId)
+    .find((candidate) => candidate.kind === 'preparation')
+  if (document === undefined) {
+    throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dPreparationDocument' })
+  }
+  const prompt = stringOf(document.state.boardPrompt)
+  const promptHash = stringOf(document.state.boardPromptHash)
+  if (
+    prompt === null ||
+    promptHash !== value.boardPromptHash ||
+    live2dBoardPromptHash(prompt) !== promptHash
+  ) {
+    throw new AppError('REQUEST_INVALID', { reason: 'boardPromptHash is stale' })
+  }
+  const selection =
+    value.providerConnectionId !== undefined && value.modelId !== undefined
+      ? input.connections.resolveModel(value.providerConnectionId, 'image', value.modelId)
+      : requireImageSelection(input.connections)
+  const image = selection.capabilities.image
+  if (!image) throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'image' })
+  const target = targetRequirementsSchema.safeParse(document.state.target)
+  const bodyRange = target.success && target.data.bodyRange === 'full_body' ? 'full_body' : 'other'
+  const size = value.imageSize ?? portraitImageSize(selection, bodyRange)
+  if (!image.sizes.includes(size)) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: `image size ${size} is not supported by the selected model`
+    })
+  }
+  const provider: ImageProvider = await input.registry.image(selection.providerConnectionId, selection)
+  const source = input.assets.openContent(
+    boardSourceAssetId(document.state, input.sourceArtworkAssetId(value.projectVersionId))
+  )
+  return {
+    prompt,
+    promptHash,
+    state: document.state,
+    imageContext: {
+      provider,
+      assets: input.assets,
+      image,
+      source,
+      size,
+      negativePrompt: BOARD_NEGATIVE_TERMS.join('、'),
+      runId: context.runId,
+      signal: context.signal
+    }
+  }
+}
+
 export function createBoardGenerateCallback(input: BoardGenerateCallbackDeps) {
   return async (
-    value: {
-      projectVersionId: string
-      boardPromptHash: string
-      generationSeq: number
-      providerConnectionId?: string | undefined
-      modelId?: string | undefined
-      imageSize?: string | undefined
-    },
+    value: BoardGenerateValue,
     context: { runId: string; signal: AbortSignal }
   ): Promise<Live2DBoardGeneration> => {
     try {
       if (context.signal.aborted) throw new Error('aborted')
-      const document = input.documents
-        .listVersionDocuments(value.projectVersionId)
-        .find((candidate) => candidate.kind === 'preparation')
-      if (document === undefined) {
-        throw new AppError('RESOURCE_NOT_FOUND', { resource: 'live2dPreparationDocument' })
-      }
-      const prompt = stringOf(document.state.boardPrompt)
-      const promptHash = stringOf(document.state.boardPromptHash)
-      if (
-        prompt === null ||
-        promptHash !== value.boardPromptHash ||
-        live2dBoardPromptHash(prompt) !== promptHash
-      ) {
-        throw new AppError('REQUEST_INVALID', { reason: 'boardPromptHash is stale' })
-      }
-      const selection =
-        value.providerConnectionId !== undefined && value.modelId !== undefined
-          ? input.connections.resolveModel(value.providerConnectionId, 'image', value.modelId)
-          : requireImageSelection(input.connections)
-      const image = selection.capabilities.image
-      if (!image) throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'image' })
-      const target = targetRequirementsSchema.safeParse(document.state.target)
-      const bodyRange = target.success && target.data.bodyRange === 'full_body' ? 'full_body' : 'other'
-      const size = value.imageSize ?? portraitImageSize(selection, bodyRange)
-      if (!image.sizes.includes(size)) {
-        throw new AppError('REQUEST_INVALID', {
-          reason: `image size ${size} is not supported by the selected model`
-        })
-      }
-      const provider: ImageProvider = await input.registry.image(selection.providerConnectionId, selection)
-      const source = input.assets.openContent(
-        boardSourceAssetId(document.state, input.sourceArtworkAssetId(value.projectVersionId))
+      const prepared = await prepareBoardGeneration(input, value, context)
+      const parts = boardPromptParts(prepared.prompt, prepared.state)
+      const main = await generateBoardImage(
+        prepared.imageContext,
+        boardGenerationPrompt(parts.mainPrompt, prepared.state)
       )
-      const basePrompt = boardGenerationPrompt(prompt, document.state)
-      const negativePrompt = BOARD_NEGATIVE_TERMS.join('、')
-      const requestPrompt = image.supportsNegativePrompt
-        ? basePrompt
-        : `${basePrompt}\n避免出现：${negativePrompt}。`
-      const result = await generateValidatedImages({
-        provider,
-        request: {
-          prompt: requestPrompt,
-          ...(image.supportsNegativePrompt ? { negativePrompt } : {}),
-          referenceImages: [
-            {
-              mimeType: source.asset.mediaType,
-              data: source.bytes,
-              role: 'identity_reference'
-            }
-          ],
-          count: 1,
-          size
-        },
-        context: { requestId: context.runId, signal: context.signal }
-      })
-      const generated = result.images[0]
-      if (generated === undefined) {
-        throw new AppError('LIVE2D_AUDIT_INVALID_OUTPUT', {
-          reason: 'image provider returned no image'
+      const boardReferenceAssets: BoardReferenceAsset[] = []
+      for (const reference of parts.references) {
+        const generated = await generateBoardImage(prepared.imageContext, reference.prompt)
+        boardReferenceAssets.push({
+          assetId: generated.assetId,
+          role: reference.role,
+          label: reference.label,
+          ...(reference.expressionKey === undefined ? {} : { expressionKey: reference.expressionKey })
         })
       }
-      const ingested = await input.assets.ingestGenerated({
-        bytes: generated.data,
-        mimeType: generated.mimeType,
-        sourceRef: boardGenerationSourceRef(context.runId),
-        modelRef: result.model
-      })
       return {
         schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
-        assetId: ingested.asset.id,
-        width: ingested.asset.width ?? generated.width,
-        height: ingested.asset.height ?? generated.height,
-        promptHash,
+        assetId: main.assetId,
+        width: main.width,
+        height: main.height,
+        boardReferenceAssets,
+        promptHash: prepared.promptHash,
         generationSeq: value.generationSeq,
-        providerVersion: result.model
+        providerVersion: main.providerVersion
       }
     } catch (error) {
       throw boardToolError(error)

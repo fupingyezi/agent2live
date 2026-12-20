@@ -172,6 +172,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
   return {
     id: 'edit_run_1',
     agentRunId: 'agent_run_1',
+    resultId: 'default',
     documentId: 'doc_rig',
     intent: '调整头部参数范围',
     operationSource: 'ai',
@@ -182,6 +183,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     baseContentHash: LAYER_HASH,
     context: {},
     candidateState: rigState() as unknown as Record<string, unknown>,
+    candidateOperations: null,
     beforeAssetIds: [],
     afterAssetIds: [],
     evidence: { summary: '收紧角度参数并新增头部部件' },

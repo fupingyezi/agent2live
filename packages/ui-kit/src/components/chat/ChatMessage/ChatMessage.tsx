@@ -8,6 +8,8 @@ export interface ChatMessageProps {
   author?: string
   avatar?: React.ReactNode
   leading?: React.ReactNode
+  /** 气泡之后、操作栏之前的附加内容（如结果卡片）。 */
+  after?: React.ReactNode
   actions?: React.ReactNode
   children: React.ReactNode
   className?: string
@@ -19,6 +21,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
   author,
   avatar,
   leading,
+  after,
   actions,
   children,
   className
@@ -32,6 +35,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
     )}
     {leading}
     <p className={styles.bubble}>{children}</p>
+    {after === undefined ? null : after}
     {actions === undefined ? null : <div className={styles.actions}>{actions}</div>}
   </article>
 )

@@ -50,6 +50,8 @@ describe('live2d rig optimize definition', () => {
     expect(live2dRigOptimizeDefinition.systemPrompt).toContain('rootCause')
     expect(live2dRigOptimizeDefinition.systemPrompt).not.toContain('live2d-rig-edit/1')
     expect(live2dRigOptimizeDefinition.systemPrompt).not.toContain('verification/1')
+    expect(live2dRigOptimizeDefinition.systemPrompt).toContain('User-facing fields')
+    expect(live2dRigOptimizeDefinition.systemPrompt).toContain('Never expose internal implementation details')
   })
 
   it('projects the frozen rig snapshot and target parts', () => {

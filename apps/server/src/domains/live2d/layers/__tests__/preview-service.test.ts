@@ -154,3 +154,46 @@ describe('LayerPreviewService changed-layer previews', () => {
     expect(await centerPixel(fake.state.captured[3]!)).toEqual({ r: 20, g: 220, b: 20 })
   })
 })
+
+describe('LayerPreviewService layer states', () => {
+  it('composites neutral before and the active state after without changing the document', async () => {
+    const contents = new Map<string, Buffer>([
+      ['ast_base', await solidPng({ r: 220, g: 20, b: 20 })],
+      ['ast_open', await solidPng({ r: 20, g: 20, b: 220 })],
+      ['ast_closed', await solidPng({ r: 20, g: 220, b: 20 })]
+    ])
+    const fake = fakeAssets(contents)
+    const service = new LayerPreviewService({ assets: fake.assets })
+    const base = layer('base', 'face', 'ast_base')
+    const openEyes = layer('eyes_open', 'eyes', 'ast_open')
+    const closedEyes: Live2DLayerDocumentItem = {
+      ...layer('eyes_closed', 'eyes', 'ast_closed'),
+      visible: false,
+      source: { kind: 'layer_state' }
+    }
+    const document: Live2DLayerDocumentState = {
+      ...stateOf([base, openEyes, closedEyes]),
+      layerStates: [
+        {
+          id: 'eyes.closed',
+          label: '闭眼',
+          showLayerIds: ['eyes_closed'],
+          hideLayerIds: ['eyes_open'],
+          source: 'auto',
+          editRunId: 'l2drun_1'
+        }
+      ]
+    }
+    await service.render({
+      documentId: 'l2ddoc_state_preview',
+      state: document,
+      operations: null,
+      activeLayerStateId: 'eyes.closed'
+    })
+    expect(fake.state.captured).toHaveLength(2)
+    expect(await centerPixel(fake.state.captured[0]!)).toEqual({ r: 20, g: 20, b: 220 })
+    expect(await centerPixel(fake.state.captured[1]!)).toEqual({ r: 20, g: 220, b: 20 })
+    expect(document.items.find((entry) => entry.id === 'eyes_closed')?.visible).toBe(false)
+    expect(document.items.find((entry) => entry.id === 'eyes_open')?.visible).toBe(true)
+  })
+})

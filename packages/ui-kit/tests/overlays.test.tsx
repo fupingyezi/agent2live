@@ -31,6 +31,18 @@ describe('overlays', () => {
     expect(trigger).toHaveFocus()
   })
 
+  it('portals the modal outside pointer-events containers', () => {
+    render(
+      <div style={{ pointerEvents: 'none', opacity: 0 }}>
+        <Modal open onOpenChange={() => undefined} title="编辑后重发">
+          内容
+        </Modal>
+      </div>
+    )
+    const dialog = screen.getByRole('dialog', { name: '编辑后重发' })
+    expect(dialog.parentElement).toBe(document.body)
+  })
+
   it('keeps a modal mounted through exit', async () => {
     const onChange = vi.fn()
     render(

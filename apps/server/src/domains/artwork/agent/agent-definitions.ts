@@ -18,6 +18,8 @@ import type {
 } from '@agent2live/agent-runtime'
 import type { PreparedGeneration } from '../generation-request'
 import {
+  PROMPT_SUGGESTION_SYSTEM_PROMPT,
+  PROMPT_SYNC_SYSTEM_PROMPT,
   REVERSE_SYSTEM_PROMPT,
   applyPromptSyncOutput,
   buildPromptSyncMessages,
@@ -238,7 +240,7 @@ const suggestionDefinition: SingleAgentDefinition = {
   id: ARTWORK_PROMPT_SUGGESTION_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
   kind: 'single',
-  systemPrompt: 'Edit structured prompt data and return strict JSON through the supplied output contract.',
+  systemPrompt: PROMPT_SUGGESTION_SYSTEM_PROMPT,
   allowedTools: [],
   outputSchema: promptSuggestionOutputSchema,
   outputGuard: suggestionGuard,
@@ -266,8 +268,7 @@ const syncDefinition: SingleAgentDefinition = {
   id: ARTWORK_PROMPT_SYNC_ID,
   version: ARTWORK_AGENT_DEFINITION_VERSION,
   kind: 'single',
-  systemPrompt:
-    'Synchronize structured prompt representations and return strict JSON through the supplied output contract.',
+  systemPrompt: PROMPT_SYNC_SYSTEM_PROMPT,
   allowedTools: [],
   outputSchema: promptSyncOutputSchema,
   outputGuard: syncGuard,

@@ -20,6 +20,7 @@ import {
   LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
   LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   LIVE2D_LAYERS_IMPORT_PSD_ID,
+  LIVE2D_LAYERS_STATE_ID,
   live2dLayerDecomposeDefinition
 } from './agent-definitions'
 import { AppError } from '../../../platform/errors'
@@ -67,7 +68,11 @@ const LAYER_CANDIDATE_PROPOSAL_SCHEMAS = [LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEM
 const LAYER_CANDIDATE_DEFINITION_IDS = [LIVE2D_LAYERS_DECOMPOSE_ID]
 
 /** 运行发现同时覆盖导入与分解：两者都可能在进行中或被刷新后的页面恢复。 */
-const LAYER_RUN_DEFINITION_IDS = [LIVE2D_LAYERS_IMPORT_PSD_ID, LIVE2D_LAYERS_DECOMPOSE_ID]
+const LAYER_RUN_DEFINITION_IDS = [
+  LIVE2D_LAYERS_IMPORT_PSD_ID,
+  LIVE2D_LAYERS_DECOMPOSE_ID,
+  LIVE2D_LAYERS_STATE_ID
+]
 
 const CONSENT_HASH_PATTERN = /^[a-f0-9]{64}$/
 
@@ -206,7 +211,7 @@ export class SeeThroughService {
       .prepare(
         `select id from agent_runs
          where scope_kind = 'live2dDocument' and scope_id = ?
-           and definition_id in (?, ?)
+           and definition_id in (${LAYER_RUN_DEFINITION_IDS.map(() => '?').join(', ')})
          order by created_at desc, id desc
          limit ?`
       )

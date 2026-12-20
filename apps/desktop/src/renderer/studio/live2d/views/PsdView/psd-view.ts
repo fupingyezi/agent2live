@@ -1,6 +1,9 @@
 import {
+  LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
   REQUIRED_LAYER_ROLES,
+  applyLayerOperations,
   live2dLayerDocumentStateSchema,
+  resolveLayerVisibility,
   type LayerCutPathPoint,
   type Live2DLayerCutPath,
   type Live2DLayerDocumentItem,
@@ -112,11 +115,13 @@ export interface LayerPaintSurface {
 export function paintDocumentLayers(
   surface: LayerPaintSurface,
   state: Live2DLayerDocumentState,
-  imageOf: (assetId: string) => CanvasImageSource | undefined
+  imageOf: (assetId: string) => CanvasImageSource | undefined,
+  activeLayerStateId: string | null = null
 ): void {
   surface.imageSmoothingQuality = 'high'
+  const visible = resolveLayerVisibility(state, activeLayerStateId)
   for (const item of state.items) {
-    if (!item.visible || item.opacity <= 0) continue
+    if (!visible.has(item.id) || item.opacity <= 0) continue
     const image = imageOf(item.pixelAssetId ?? item.previewAssetId)
     if (image === undefined) continue
     const origin = layerDrawOrigin(state, item)
@@ -247,6 +252,16 @@ export function layerCandidateAcceptBlockReason(
   if (candidate.status !== 'preview_ready') return '改动尚未就绪。'
   if (document === null) return '图层尚未加载。'
   if (candidate.documentId !== document.id) return '改动不属于当前图层。'
+  if (candidate.candidateOperations !== null) {
+    if (candidate.candidateOperations.length === 0) return '改动内容无法读取。'
+    const currentState = readLayerDocumentState(document.state)
+    if (currentState === null) return '图层内容无法读取。'
+    if (candidateOperationsPreview(currentState, candidate) === null) {
+      return '候选操作无法应用到当前图层。'
+    }
+    if (candidate.afterAssetIds.length === 0) return '改动预览尚未生成。'
+    return null
+  }
   if (candidate.baseContentHash !== document.contentHash) {
     return '改动基于旧的图层内容，请重新运行图层助手。'
   }
@@ -256,6 +271,80 @@ export function layerCandidateAcceptBlockReason(
   if (readLayerDocumentState(candidate.candidateState) === null) return '改动内容无法读取。'
   if (candidate.afterAssetIds.length === 0) return '改动预览尚未生成。'
   return null
+}
+
+export interface CandidateOperationsPreview {
+  state: Live2DLayerDocumentState
+  activeLayerStateId: string | null
+  kind: 'add_layer_state' | 'add_layer'
+}
+
+/** 补层候选把增量操作套到当前文档上；状态候选激活新增状态，缺失层候选走中性合成。 */
+export function candidateOperationsPreview(
+  baseState: Live2DLayerDocumentState,
+  candidate: Live2DEditRunDto
+): CandidateOperationsPreview | null {
+  if (candidate.candidateOperations === null || candidate.candidateOperations.length === 0) return null
+  try {
+    const state = applyLayerOperations(baseState, candidate.candidateOperations, { actor: 'ai' })
+    const stateOperation = candidate.candidateOperations.find(
+      (operation) => operation.type === 'add_layer_state'
+    )
+    return {
+      state,
+      activeLayerStateId: stateOperation === undefined ? null : stateOperation.state.id,
+      kind: stateOperation === undefined ? 'add_layer' : 'add_layer_state'
+    }
+  } catch {
+    return null
+  }
+}
+
+export function isLayerStateCandidate(candidate: Live2DEditRunDto): boolean {
+  return candidate.proposalSchema === LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA
+}
+
+export interface LayerStateCandidateInfo {
+  candidateId: string
+  resultId: string
+  label: string
+  kind: 'add_layer_state' | 'add_layer'
+  status: Live2DEditRunDto['status']
+  failureReason: string | null
+}
+
+/** 状态切换需要的最小候选信息；失败结果没有操作时仍从上下文保留文案与失败原因。 */
+export function layerStateCandidateInfo(candidate: Live2DEditRunDto): LayerStateCandidateInfo | null {
+  if (!isLayerStateCandidate(candidate)) return null
+  const stateOperation = candidate.candidateOperations?.find(
+    (operation) => operation.type === 'add_layer_state'
+  )
+  const contextResultId =
+    typeof candidate.context['resultId'] === 'string' ? candidate.context['resultId'] : null
+  const resultId = stateOperation?.state.id ?? contextResultId
+  if (resultId === null) return null
+  const contextKind = candidate.context['kind']
+  const kind: 'add_layer_state' | 'add_layer' =
+    stateOperation !== undefined
+      ? 'add_layer_state'
+      : contextKind === 'add_layer'
+        ? 'add_layer'
+        : 'add_layer_state'
+  const contextLabel = typeof candidate.context['label'] === 'string' ? candidate.context['label'] : null
+  const evidenceLabel = typeof candidate.evidence['label'] === 'string' ? candidate.evidence['label'] : null
+  const label = stateOperation?.state.label ?? contextLabel ?? evidenceLabel ?? resultId
+  const failureReason =
+    typeof candidate.evidence['failureReason'] === 'string' && candidate.evidence['failureReason'].length > 0
+      ? candidate.evidence['failureReason']
+      : null
+  return {
+    candidateId: candidate.id,
+    resultId,
+    label,
+    kind,
+    status: candidate.status,
+    failureReason
+  }
 }
 
 /** 画布视图：当前文档或 AI 候选。 */

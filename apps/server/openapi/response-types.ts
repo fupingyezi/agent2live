@@ -388,6 +388,7 @@ export type Live2DEditRunStatus = 'preview_ready' | 'accepted' | 'rejected' | 's
 export interface Live2DEditRunDto {
   id: string
   agentRunId: string
+  resultId: string
   documentId: string
   intent: string
   operationSource: 'manual' | 'ai'
@@ -398,6 +399,7 @@ export interface Live2DEditRunDto {
   baseContentHash: string
   context: Record<string, unknown>
   candidateState: Record<string, unknown> | null
+  candidateOperations: unknown[] | null
   beforeAssetIds: string[]
   afterAssetIds: string[]
   evidence: Record<string, unknown>

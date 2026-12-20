@@ -16,6 +16,8 @@ import {
   LAYER_SPLIT_BY_COLOR_TOOL_ID,
   LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
   LAYER_SPLIT_BY_PATH_TOOL_ID,
+  BOARD_LIST_TOOL_ID,
+  BOARD_VIEW_TOOL_ID,
   createLayerAgentToolHandles,
   type LayerAgentToolDeps
 } from '../../../src/domains/live2d/layers/agent-tools'
@@ -27,6 +29,7 @@ import {
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_IMPORT_PSD_ID,
   LIVE2D_LAYERS_OPTIMIZE_ID,
+  LIVE2D_LAYERS_STATE_ID,
   live2dLayerAgentDefinitions,
   live2dLayerOptimizeDefinition
 } from '../../../src/domains/live2d/layers/agent-definitions'
@@ -111,7 +114,12 @@ function fakeToolDeps(): LayerAgentToolDeps {
 describe('live2d layer agent definitions', () => {
   it('validates the deterministic workflows and the single-agent optimizer', () => {
     const ids = live2dLayerAgentDefinitions.map((definition) => definition.id)
-    expect(ids).toEqual([LIVE2D_LAYERS_IMPORT_PSD_ID, LIVE2D_LAYERS_DECOMPOSE_ID, LIVE2D_LAYERS_OPTIMIZE_ID])
+    expect(ids).toEqual([
+      LIVE2D_LAYERS_IMPORT_PSD_ID,
+      LIVE2D_LAYERS_DECOMPOSE_ID,
+      LIVE2D_LAYERS_OPTIMIZE_ID,
+      LIVE2D_LAYERS_STATE_ID
+    ])
     expect(new Set(ids).size).toBe(ids.length)
     for (const definition of live2dLayerAgentDefinitions) {
       expect(definition.version).toBe(LIVE2D_LAYERS_AGENT_DEFINITION_VERSION)
@@ -189,7 +197,9 @@ describe('live2d layer agent tools', () => {
       LAYER_SPLIT_BY_COLOR_TOOL_ID,
       LAYER_SPLIT_BY_PATH_TOOL_ID,
       LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
-      LAYER_VALIDATE_TOOL_ID
+      LAYER_VALIDATE_TOOL_ID,
+      BOARD_LIST_TOOL_ID,
+      BOARD_VIEW_TOOL_ID
     ])
     const specs = handles.map((handle) => toolSpecOfHandle(handle))
     expect(specs[0]).toMatchObject({
@@ -238,6 +248,20 @@ describe('live2d layer agent tools', () => {
     expect(specs[11]).toMatchObject({
       id: LAYER_VALIDATE_TOOL_ID,
       sideEffect: 'read',
+      approval: 'never',
+      concurrency: 'safe',
+      scope: { kinds: ['live2dDocument'], requiresBase: true }
+    })
+    expect(specs[12]).toMatchObject({
+      id: BOARD_LIST_TOOL_ID,
+      sideEffect: 'read',
+      approval: 'never',
+      concurrency: 'safe',
+      scope: { kinds: ['live2dDocument'], requiresBase: true }
+    })
+    expect(specs[13]).toMatchObject({
+      id: BOARD_VIEW_TOOL_ID,
+      sideEffect: 'proposal',
       approval: 'never',
       concurrency: 'safe',
       scope: { kinds: ['live2dDocument'], requiresBase: true }

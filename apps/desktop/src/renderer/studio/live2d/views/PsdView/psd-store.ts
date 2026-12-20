@@ -128,9 +128,9 @@ function itemsEqual(
 }
 
 function operationKey(operation: LayerOperation): string {
-  return operation.type === 'add_layer'
-    ? `add_layer:${operation.layer.id}`
-    : `${operation.type}:${operation.layerId}`
+  if (operation.type === 'add_layer') return `add_layer:${operation.layer.id}`
+  if (operation.type === 'add_layer_state') return `add_layer_state:${operation.state.id}`
+  return `${operation.type}:${operation.layerId}`
 }
 
 /**

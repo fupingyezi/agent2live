@@ -204,6 +204,7 @@ describe('live2d DTO shapes', () => {
     const run = {
       id: 'l2drun_01H',
       agentRunId: 'arun_01H',
+      resultId: 'default',
       documentId: 'l2ddoc_01H',
       intent: '整理图层',
       operationSource: 'ai',
@@ -214,6 +215,7 @@ describe('live2d DTO shapes', () => {
       baseContentHash: 'b'.repeat(64),
       context: {},
       candidateState: null,
+      candidateOperations: null,
       beforeAssetIds: [],
       afterAssetIds: [],
       evidence: {},

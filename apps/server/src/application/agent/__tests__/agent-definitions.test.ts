@@ -28,6 +28,8 @@ describe('agentDebugChatDefinition', () => {
       ambiguityHandling: 'ask'
     })
     expect(validateAgentDefinition(agentDebugChatDefinition)).toEqual([])
+    expect(agentDebugChatDefinition.systemPrompt).toContain('User-facing fields')
+    expect(agentDebugChatDefinition.systemPrompt).toContain('Lead with the outcome')
   })
 
   it('projects the current message and optional debug instructions', () => {

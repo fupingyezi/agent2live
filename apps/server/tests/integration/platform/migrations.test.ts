@@ -52,7 +52,8 @@ const EXPECTED_MIGRATIONS = [
   '0036_provider_invocation_cache',
   '0037_pet_model_update',
   '0038_rename_agent_session_entrypoint',
-  '0039_rename_skill_approval_trigger'
+  '0039_rename_skill_approval_trigger',
+  '0040_live2d_edit_run_results'
 ] as const
 
 let db: Database.Database | null = null
@@ -1393,9 +1394,104 @@ describe('Pet model binding migration', () => {
       expect(migrate(database, migrations).applied).toEqual([
         '0037_pet_model_update',
         '0038_rename_agent_session_entrypoint',
-        '0039_rename_skill_approval_trigger'
+        '0039_rename_skill_approval_trigger',
+        '0040_live2d_edit_run_results'
       ])
       assertMigratedPetModels(database)
+    } finally {
+      database.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('live2d edit run results migration', () => {
+  it('preserves edit runs and operations that reference them while relaxing uniqueness', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'agent2live-migration-0040-'))
+    const oldMigrations = join(dir, 'migrations')
+    mkdirSync(oldMigrations)
+    for (const name of readdirSync(migrations).filter(
+      (entry) => /^\d{4}_.+\.sql$/.test(entry) && entry <= '0039_rename_skill_approval_trigger.sql'
+    )) {
+      copyFileSync(join(migrations, name), join(oldMigrations, name))
+    }
+    const database = openDatabase(join(dir, 'old.sqlite'))
+    try {
+      migrate(database, oldMigrations)
+      seedLegacyModelRows(database)
+      database.exec(`
+        insert into live2d_documents
+          (id, live2d_project_version_id, kind, state_json, content_hash, created_at, updated_at, row_version)
+          values ('l2ddoc_old', 'l2dpv_old', 'layers', '{}', '${hex64('9')}', 1, 1, 1);
+        insert into agent_sessions (id, created_at) values ('ases_old', 1);
+        insert into agent_runs
+          (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+           status, input_hash, context_json, provider_connection_id, provider_model_id,
+           idempotency_key, output_json, error_code, created_at, finished_at)
+          values ('arun_old', 'ases_old', null, 'live2d.layers.optimize', '7.0.0',
+                  'live2dDocument', 'l2ddoc_old', 'completed', '${hex64('a')}', '{}',
+                  null, null, 'legacy-edit-run', null, null, 1, 2);
+        insert into live2d_edit_runs
+          (id, agent_run_id, document_id, base_row_version, base_content_hash, intent,
+           operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json,
+           before_asset_ids_json, after_asset_ids_json, evidence_json, status, created_at, finished_at)
+          values ('l2drun_old', 'arun_old', 'l2ddoc_old', 1, '${hex64('b')}', '旧候选',
+                  'ai', 'live2d-layer-agent-proposal/2', '${hex64('c')}', '{}', '{}',
+                  '[]', '[]', '{}', 'preview_ready', 1, 1);
+        insert into live2d_edit_operations
+          (id, document_id, sequence, before_state_json, after_state_json, before_hash, after_hash,
+           source, edit_run_id, status, result_row_version, created_at, undone_at)
+          values ('l2dop_old', 'l2ddoc_old', 1, '{}', '{}', '${hex64('d')}', '${hex64('e')}',
+                  'ai', 'l2drun_old', 'applied', 2, 1, null);
+      `)
+
+      expect(migrate(database, migrations).applied).toEqual(['0040_live2d_edit_run_results'])
+      expect(database.pragma('foreign_key_check')).toEqual([])
+      expect(
+        database
+          .prepare(
+            'select result_id, candidate_operations_json, candidate_state_json from live2d_edit_runs where id = ?'
+          )
+          .get('l2drun_old')
+      ).toEqual({ result_id: 'default', candidate_operations_json: null, candidate_state_json: '{}' })
+      expect(
+        database
+          .prepare('select edit_run_id, document_id from live2d_edit_operations where id = ?')
+          .get('l2dop_old')
+      ).toEqual({ edit_run_id: 'l2drun_old', document_id: 'l2ddoc_old' })
+      expect(
+        database
+          .prepare(
+            `select name from sqlite_master
+             where type = 'trigger' and tbl_name in ('live2d_edit_runs', 'live2d_edit_operations')
+             order by name`
+          )
+          .all()
+      ).toEqual([
+        { name: 'trg_live2d_edit_operations_document_immutable' },
+        { name: 'trg_live2d_edit_operations_run_document_insert' },
+        { name: 'trg_live2d_edit_operations_run_document_update' },
+        { name: 'trg_live2d_edit_operations_sequence_positive' },
+        { name: 'trg_live2d_edit_runs_agent_run_insert' },
+        { name: 'trg_live2d_edit_runs_identity_immutable' }
+      ])
+      database
+        .prepare(
+          `insert into live2d_edit_runs
+           (id, agent_run_id, document_id, base_row_version, base_content_hash, intent,
+            operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json,
+            candidate_operations_json, result_id, before_asset_ids_json, after_asset_ids_json,
+            evidence_json, status, created_at, finished_at)
+           values ('l2drun_second', 'arun_old', 'l2ddoc_old', 1, '${hex64('b')}', '第二结果',
+                   'ai', 'live2d-layer-state/1', '${hex64('f')}', '{}', null, '[]', 'eyes.closed',
+                   '[]', '[]', '{}', 'preview_ready', 2, 2)`
+        )
+        .run()
+      expect(
+        database
+          .prepare('select count(*) as count from live2d_edit_runs where agent_run_id = ?')
+          .get('arun_old')
+      ).toEqual({ count: 2 })
     } finally {
       database.close()
       rmSync(dir, { recursive: true, force: true })

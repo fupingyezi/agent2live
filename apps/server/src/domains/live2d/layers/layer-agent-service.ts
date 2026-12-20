@@ -1,18 +1,24 @@
 import type Database from 'better-sqlite3'
 import {
+  boardReferenceAssetsSchema,
   LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
+  LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
   live2dLayerDocumentStateSchema,
   prepareCutPath,
+  targetRequirementsSchema,
+  type BoardReferenceAsset,
   type Live2DEditRunDto,
   type Live2DLayerCutPath,
   type Live2DLayerDocumentState,
-  type StartLive2DLayerAgentRunInput
+  type StartLive2DLayerAgentRunInput,
+  type StartLive2DLayerStateRunInput,
+  type TargetRequirements
 } from '@agent2live/contracts'
 import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
 import {
   LIVE2D_LAYERS_OPTIMIZE_ID,
-  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-  live2dLayerOptimizeDefinition
+  LIVE2D_LAYERS_STATE_ID,
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION
 } from './agent-definitions'
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
@@ -24,6 +30,7 @@ import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import type { LayerAgentAdapter } from './layer-agent-adapter'
+import type { LayerStateAdapter } from './layer-state-adapter'
 import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
 const RECONCILE_LIMIT = 100
@@ -119,6 +126,29 @@ export interface LayerAgentServiceDeps {
   connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
   agent: Pick<AgentHarness, 'createRun' | 'getRun' | 'createSession'>
   adapter: LayerAgentAdapter
+  stateAdapter: LayerStateAdapter
+}
+
+interface LayerStatePreparationContext {
+  boardReferenceAssets: BoardReferenceAsset[]
+  target: TargetRequirements | null
+}
+
+function layerStatePreparationContext(
+  documents: Live2DDocumentService,
+  versionId: string
+): LayerStatePreparationContext {
+  const preparation = documents
+    .listVersionDocuments(versionId)
+    .find((document) => document.kind === 'preparation')
+  if (preparation === undefined) return { boardReferenceAssets: [], target: null }
+  const state = isRecord(preparation.state) ? preparation.state : {}
+  const references = boardReferenceAssetsSchema.safeParse(state.boardReferenceAssets)
+  const target = targetRequirementsSchema.safeParse(state.target)
+  return {
+    boardReferenceAssets: references.success ? references.data : [],
+    target: target.success ? target.data : null
+  }
 }
 
 /**
@@ -242,20 +272,68 @@ export class LayerAgentService {
     }
   }
 
+  async startState(
+    documentId: string,
+    input: StartLive2DLayerStateRunInput,
+    idempotencyKey: string
+  ): Promise<{
+    agentRunId: string
+    sessionId: string
+    model: { connectionId: string; modelId: string }
+  }> {
+    const intent = input.intent.trim()
+    if (intent.length === 0) {
+      throw new AppError('REQUEST_INVALID', { reason: 'intent must not be blank' })
+    }
+    const document = this.requireLayersDocument(documentId, 'layer state runs require a layers document')
+    const version = this.deps.projects.getVersion(document.live2dProjectVersionId)
+    if (document.rowVersion !== input.expectedDocumentRowVersion) {
+      throw new AppError('ROW_VERSION_CONFLICT', {
+        expected: input.expectedDocumentRowVersion,
+        actual: document.rowVersion
+      })
+    }
+    if (!live2dLayerDocumentStateSchema.safeParse(document.state).success) {
+      throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
+    }
+    const selection =
+      input.model === undefined
+        ? resolveChatSelection(this.deps.connections)
+        : this.deps.connections.resolveModel(input.model.connectionId, 'chat', input.model.modelId)
+    if (selection === null) {
+      throw new AppError('PROVIDER_NOT_CONFIGURED', {})
+    }
+    const run = await this.launchStateRun({
+      document,
+      versionId: version.id,
+      intent,
+      source: 'agent',
+      selection,
+      idempotencyKey: `live2d.layers.state:${idempotencyKey}`,
+      sessionId: input.sessionId,
+      ...(input.causedByRunId === undefined ? {} : { causedByRunId: input.causedByRunId })
+    })
+    return {
+      agentRunId: run.id,
+      sessionId: run.sessionId,
+      model: { connectionId: selection.providerConnectionId, modelId: selection.modelId }
+    }
+  }
+
   listCandidates(documentId: string): Live2DEditRunDto[] {
     const document = this.deps.documents.get(documentId)
     if (document.kind !== 'layers') {
       throw new AppError('REQUEST_INVALID', { reason: 'layer candidates require a layers document' })
     }
     return this.deps.editRuns.listForDocument(document.id, {
-      proposalSchemas: [LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA],
-      definitionIds: [LIVE2D_LAYERS_OPTIMIZE_ID]
+      proposalSchemas: [LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA, LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA],
+      definitionIds: [LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_STATE_ID]
     })
   }
 
   /** 启动扫描补齐崩溃窗口：已完成但没有候选的运行按同一收尾逻辑补记一次。 */
   async reconcile(): Promise<void> {
-    const rows = this.deps.db
+    const optimizeRows = this.deps.db
       .prepare(
         `select id from agent_runs
          where definition_id = ? and definition_version = ?
@@ -267,13 +345,37 @@ export class LayerAgentService {
       .all(LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, RECONCILE_LIMIT) as Array<{
       id: string
     }>
-    for (const row of rows) {
+    for (const row of optimizeRows) {
       try {
         const run = await this.deps.agent.getRun(row.id)
         if (run === null) continue
         await this.deps.adapter.finalizeCompletedRun(run)
       } catch (error) {
         console.error('live2d layer agent reconcile failed', {
+          runId: row.id,
+          code: failureCode(error)
+        })
+      }
+    }
+    // 图层状态运行有多个结果行，逐结果去重后补齐缺失部分；已收尾的运行会快速跳过。
+    const stateRows = this.deps.db
+      .prepare(
+        `select id from agent_runs
+         where definition_id = ? and definition_version = ?
+           and status = 'completed' and scope_kind = 'live2dDocument'
+         order by created_at desc
+         limit ?`
+      )
+      .all(LIVE2D_LAYERS_STATE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, RECONCILE_LIMIT) as Array<{
+      id: string
+    }>
+    for (const row of stateRows) {
+      try {
+        const run = await this.deps.agent.getRun(row.id)
+        if (run === null) continue
+        await this.deps.stateAdapter.finalizeCompletedRun(run)
+      } catch (error) {
+        console.error('live2d layer state agent reconcile failed', {
           runId: row.id,
           code: failureCode(error)
         })
@@ -301,6 +403,86 @@ export class LayerAgentService {
         summary: typeof run.evidence['summary'] === 'string' ? run.evidence['summary'].slice(0, 500) : null
       }
     })
+  }
+
+  private requireLayersDocument(documentId: string, reason: string) {
+    const document = this.deps.documents.get(documentId)
+    if (document.kind !== 'layers') throw new AppError('REQUEST_INVALID', { reason })
+    return document
+  }
+
+  private async launchStateRun(input: {
+    document: ReturnType<LayerAgentService['requireLayersDocument']>
+    versionId: string
+    intent: string
+    source: 'auto' | 'agent'
+    selection: NonNullable<ReturnType<typeof resolveChatSelection>>
+    idempotencyKey: string
+    sessionId?: string | undefined
+    causedByRunId?: string | undefined
+  }) {
+    const preparation = layerStatePreparationContext(this.deps.documents, input.versionId)
+    const context: Record<string, unknown> = {
+      projectVersionId: input.versionId,
+      documentId: input.document.id,
+      documentKind: 'layers',
+      intent: input.intent,
+      source: input.source,
+      boardReferenceAssets: preparation.boardReferenceAssets,
+      layerStateReferenceAssetIds: preparation.boardReferenceAssets.map((reference) => reference.assetId),
+      ...(preparation.target === null ? {} : { target: preparation.target }),
+      baseRowVersion: input.document.rowVersion,
+      baseContentHash: input.document.contentHash
+    }
+    const session =
+      input.sessionId === undefined
+        ? await this.deps.agent.createSession(
+            {
+              entrypoint: 'live2d.psd',
+              scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: input.document.id },
+              title: input.intent.slice(0, 80)
+            },
+            `live2d.psd.session:${input.idempotencyKey}`
+          )
+        : null
+    let run: AgentRunRecord
+    try {
+      run = await this.deps.agent.createRun({
+        definitionId: LIVE2D_LAYERS_STATE_ID,
+        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+        scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: input.document.id },
+        context,
+        provider: { connectionId: input.selection.providerConnectionId, modelId: input.selection.modelId },
+        ...(session === null
+          ? input.sessionId === undefined
+            ? {}
+            : { sessionId: input.sessionId }
+          : { sessionId: session.session.id }),
+        ...(input.causedByRunId === undefined ? {} : { causedByRunId: input.causedByRunId }),
+        idempotencyKey: input.idempotencyKey
+      })
+    } catch (error) {
+      if (isRecord(error) && error.code === 'IDEMPOTENCY_KEY_REUSED') {
+        throw new AppError('IDEMPOTENCY_KEY_REUSED', { scope: 'live2dLayerStateAgent' })
+      }
+      throw error
+    }
+    void this.finalizeStateRun(run.id).catch((error: unknown) => {
+      console.error('live2d layer state agent finalize failed', {
+        runId: run.id,
+        code: failureCode(error)
+      })
+    })
+    return run
+  }
+
+  private async finalizeStateRun(runId: string): Promise<void> {
+    const waited = await watchAgentRunUntilTerminal({
+      runId,
+      getRun: (id) => this.deps.agent.getRun(id)
+    })
+    if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return
+    await this.deps.stateAdapter.finalizeCompletedRun(waited.run)
   }
 
   private async finalizeRun(runId: string): Promise<void> {

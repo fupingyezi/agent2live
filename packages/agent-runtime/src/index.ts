@@ -11,6 +11,9 @@ export * from './context/assembler'
 /** 模型结构化输出契约：由定义 schema 生成稳定的 JSON Schema 文本与 hash。 */
 export * from './output/contract'
 
+/** 面向用户结论字段的共享写作规范。 */
+export { USER_FACING_CONCLUSION_GUIDELINES } from './output/conclusion-guidelines'
+
 /** 结构化事件发射：durable 持久化并链式校验，ephemeral 仅实时推送。 */
 export * from './events/emitter'
 

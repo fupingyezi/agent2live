@@ -2,7 +2,9 @@
 import sharp from 'sharp'
 import { z } from 'zod'
 import {
+  BOARD_REFERENCE_ASSET_ROLES,
   LAYER_VALIDATE_TOOL_ID,
+  boardReferenceAssetsSchema,
   layerIntersectMaskInputSchema,
   layerMaskIntersectionSchema,
   layerOperationsSchema,
@@ -23,6 +25,7 @@ import {
   type LayerReferenceInput,
   type LayerReferenceResult,
   type LayerSplitByPathInput,
+  type BoardReferenceAsset,
   type LayerSplitResult,
   type Live2DLayerCutPath,
   type Live2DLayerDocumentItem,
@@ -79,6 +82,10 @@ export const LAYER_SPLIT_BY_OCCLUSION_TOOL_ID = 'layer.split_by_occlusion'
 
 export const LAYER_SPLIT_BY_PATH_TOOL_ID = 'layer.split_by_path'
 
+export const BOARD_LIST_TOOL_ID = 'board.list'
+
+export const BOARD_VIEW_TOOL_ID = 'board.view'
+
 const entityIdSchema = z.string().min(1).max(64)
 
 const readTimeoutMs = 10_000
@@ -103,6 +110,8 @@ const GENERATE_MAX_EDGE = 2048
 /** 原画参考裁剪与图层裁剪/定位叠加图同档位：1024 足够分辨轮廓，单张仍在可控体积。 */
 const REFERENCE_MAX_EDGE = 1024
 
+const BOARD_VIEW_MAX_EDGE = 1024
+
 /** 选区 mask 是选区图层的本地像素；4096² 已覆盖常见立绘尺寸，更大的资产不进入逐像素扫描。 */
 const MAX_MASK_PIXELS = 16_777_216
 
@@ -124,7 +133,11 @@ export const layerSelectionInspectInputSchema = z
 export type LayerSelectionInspectInput = z.infer<typeof layerSelectionInspectInputSchema>
 
 export const layerPreviewInputSchema = z
-  .object({ documentId: entityIdSchema, operations: layerOperationsSchema.optional() })
+  .object({
+    documentId: entityIdSchema,
+    operations: layerOperationsSchema.optional(),
+    activeLayerStateId: entityIdSchema.nullable().optional()
+  })
   .strict()
 
 export type LayerPreviewInput = z.infer<typeof layerPreviewInputSchema>
@@ -152,6 +165,11 @@ export interface LayerDocumentSummaryItem {
   locked: boolean
   hasPixelAsset: boolean
   pixelAssetId?: string
+  sourceKind?: Live2DLayerDocumentItem['source'] extends infer S
+    ? S extends { kind: infer K }
+      ? K
+      : never
+    : never
 }
 
 /** 摘要只暴露索引与目标层缩略图，不携带完整状态或原始 PSD 引用。 */
@@ -174,11 +192,27 @@ export const layerDocumentSummarySchema = z
             opacity: z.number().min(0).max(1),
             locked: z.boolean(),
             hasPixelAsset: z.boolean(),
-            pixelAssetId: entityIdSchema.optional()
+            pixelAssetId: entityIdSchema.optional(),
+            sourceKind: z.enum(['layer_state', 'missing_layer']).optional()
           })
           .strict()
       )
       .max(256),
+    layerStates: z
+      .array(
+        z
+          .object({
+            id: entityIdSchema,
+            label: z.string().min(1).max(80),
+            showLayerIds: z.array(entityIdSchema).max(256),
+            hideLayerIds: z.array(entityIdSchema).max(256),
+            source: z.enum(['auto', 'agent', 'manual']),
+            editRunId: entityIdSchema
+          })
+          .strict()
+      )
+      .max(64)
+      .optional(),
     samples: z
       .array(
         z
@@ -250,6 +284,80 @@ export const layerGeneratedAssetSchema = z
   .strict()
 
 export type LayerGeneratedAsset = z.infer<typeof layerGeneratedAssetSchema>
+
+export const boardListInputSchema = z
+  .object({
+    documentId: entityIdSchema,
+    role: z.enum(BOARD_REFERENCE_ASSET_ROLES).optional()
+  })
+  .strict()
+
+export type BoardListInput = z.infer<typeof boardListInputSchema>
+
+export const boardListItemSchema = z
+  .object({
+    assetId: entityIdSchema,
+    role: z.enum(BOARD_REFERENCE_ASSET_ROLES),
+    label: z.string().min(1).max(100),
+    expressionKey: z.string().min(1).max(64).optional(),
+    width: z.number().int().positive().nullable(),
+    height: z.number().int().positive().nullable()
+  })
+  .strict()
+
+export const boardListResultSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-board-list/1'),
+    documentId: entityIdSchema,
+    items: z.array(boardListItemSchema).max(64)
+  })
+  .strict()
+
+export type BoardListResult = z.infer<typeof boardListResultSchema>
+
+const boardRegionSchema = z.tuple([
+  z.number().int().nonnegative(),
+  z.number().int().nonnegative(),
+  z.number().int().nonnegative(),
+  z.number().int().nonnegative()
+])
+
+export const boardViewInputSchema = z
+  .object({
+    documentId: entityIdSchema,
+    assetId: entityIdSchema,
+    region: boardRegionSchema.optional(),
+    width: z.number().int().positive().max(2048).optional(),
+    height: z.number().int().positive().max(2048).optional()
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if ((value.width === undefined) !== (value.height === undefined)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'width and height must be provided together',
+        path: ['width']
+      })
+    }
+  })
+
+export type BoardViewInput = z.infer<typeof boardViewInputSchema>
+
+export const boardViewResultSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-board-view/1'),
+    documentId: entityIdSchema,
+    sourceAssetId: entityIdSchema,
+    viewAssetId: entityIdSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    sourceWidth: z.number().int().positive(),
+    sourceHeight: z.number().int().positive(),
+    region: boardRegionSchema
+  })
+  .strict()
+
+export type BoardViewResult = z.infer<typeof boardViewResultSchema>
 
 export const layerCropInputSchema = z
   .object({
@@ -512,7 +620,9 @@ function requireKnownLayerIds(
 }
 
 function existingTargetLayerIds(operations: readonly LayerOperation[]): string[] {
-  return operations.flatMap((operation) => (operation.type === 'add_layer' ? [] : [operation.layerId]))
+  return operations.flatMap((operation) =>
+    operation.type === 'add_layer' || operation.type === 'add_layer_state' ? [] : [operation.layerId]
+  )
 }
 
 function invalidLayerOperation(detail: string): never {
@@ -625,6 +735,7 @@ export function validatePreviewOperations(
       known.add(operation.layer.id)
       continue
     }
+    if (operation.type === 'add_layer_state') continue
     if (!known.has(operation.layerId)) {
       invalidLayerOperation(`${LAYER_PREVIEW_TOOL_ID} layer id is not in the document: ${operation.layerId}`)
     }
@@ -660,6 +771,135 @@ function validateGenerateInput(
   }
 }
 
+/** 角色板参考资产只从运行冻结快照读取；缺失或损坏时按空列表处理，避免工具猜测当前文档。 */
+function boardReferencesFromSnapshot(snapshot: unknown): BoardReferenceAsset[] {
+  const record = recordValue(snapshot)
+  if (record === null) return []
+  const parsed = boardReferenceAssetsSchema.safeParse(record['boardReferenceAssets'])
+  return parsed.success ? parsed.data : []
+}
+
+/** 图层状态运行的参考资产白名单；未声明的运行不受限，保持旧图层助手行为。 */
+function referenceAllowlistFromSnapshot(snapshot: unknown): string[] | null {
+  const record = recordValue(snapshot)
+  if (record === null) return null
+  const value = record['layerStateReferenceAssetIds']
+  if (!Array.isArray(value)) return null
+  if (value.some((entry) => typeof entry !== 'string' || entry.length === 0)) return null
+  return value as string[]
+}
+
+function enforceGenerateReferenceAllowlist(
+  snapshot: unknown,
+  referenceAssetIds: readonly string[] | undefined
+): void {
+  const allowlist = referenceAllowlistFromSnapshot(snapshot)
+  if (allowlist === null || referenceAssetIds === undefined) return
+  const allowed = new Set(allowlist)
+  const rejected = referenceAssetIds.filter((assetId) => !allowed.has(assetId))
+  if (rejected.length > 0) {
+    invalidLayerAsset(
+      `asset.generate reference asset is not in the frozen board references: ${rejected.join(', ')}`
+    )
+  }
+}
+
+export function listBoardReferences(
+  assets: Pick<AssetService, 'getAsset'>,
+  input: BoardListInput,
+  snapshot: unknown
+): BoardListResult {
+  const references = boardReferencesFromSnapshot(snapshot)
+  const items = references
+    .filter((reference) => input.role === undefined || reference.role === input.role)
+    .map((reference) => {
+      let width: number | null = null
+      let height: number | null = null
+      try {
+        const asset = assets.getAsset(reference.assetId)
+        width = asset.width ?? null
+        height = asset.height ?? null
+      } catch {
+        width = null
+        height = null
+      }
+      return {
+        assetId: reference.assetId,
+        role: reference.role,
+        label: reference.label,
+        ...(reference.expressionKey === undefined ? {} : { expressionKey: reference.expressionKey }),
+        width,
+        height
+      }
+    })
+  return { schemaVersion: 'live2d-board-list/1', documentId: input.documentId, items }
+}
+
+/**
+ * 参考图裁剪只登记本次运行可复用的位图资产：输出宽高可显式指定，
+ * 使其能直接匹配目标新层的包围盒尺寸；来源仍绑定本次运行。
+ */
+export async function viewBoardReference(
+  deps: Pick<LayerAgentToolDeps, 'assets'>,
+  input: BoardViewInput,
+  snapshot: unknown,
+  context: { runId: string }
+): Promise<BoardViewResult> {
+  const reference = boardReferencesFromSnapshot(snapshot).find(
+    (candidate) => candidate.assetId === input.assetId
+  )
+  if (reference === undefined) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: `board reference is not in the frozen board references: ${input.assetId}`.slice(0, 200)
+    })
+  }
+  const source = deps.assets.openContent(input.assetId)
+  const metadata = await sharp(source.bytes, { failOn: 'error' }).metadata()
+  const sourceWidth = metadata.width ?? 0
+  const sourceHeight = metadata.height ?? 0
+  if (sourceWidth <= 0 || sourceHeight <= 0) {
+    throw new AppError('REQUEST_INVALID', { reason: 'board reference has no dimensions' })
+  }
+  const region = input.region ?? [0, 0, sourceWidth, sourceHeight]
+  if (
+    region[0] >= region[2] ||
+    region[1] >= region[3] ||
+    region[2] > sourceWidth ||
+    region[3] > sourceHeight
+  ) {
+    throw new AppError('REQUEST_INVALID', { reason: 'board view region is outside the reference image' })
+  }
+  const cropWidth = region[2] - region[0]
+  const cropHeight = region[3] - region[1]
+  const fit = Math.min(1, BOARD_VIEW_MAX_EDGE / Math.max(cropWidth, cropHeight))
+  const naturalWidth = Math.max(1, Math.round(cropWidth * fit))
+  const naturalHeight = Math.max(1, Math.round(cropHeight * fit))
+  const width = input.width ?? naturalWidth
+  const height = input.height ?? naturalHeight
+  const bytes = await sharp(source.bytes, { failOn: 'error' })
+    .extract({ left: region[0], top: region[1], width: cropWidth, height: cropHeight })
+    .resize(width, height, { fit: 'fill' })
+    .png()
+    .toBuffer()
+  const ingested = await deps.assets.ingestGenerated({
+    bytes,
+    mimeType: 'image/png',
+    sourceRef: `live2d-layer-asset:${context.runId}`,
+    modelRef: `live2d-board-view@${width}x${height}`
+  })
+  return {
+    schemaVersion: 'live2d-board-view/1',
+    documentId: input.documentId,
+    sourceAssetId: input.assetId,
+    viewAssetId: ingested.asset.id,
+    width,
+    height,
+    sourceWidth,
+    sourceHeight,
+    region
+  }
+}
+
 /** 摘要覆盖全部图层的索引事实，缩略图样本单独列出，调用方无需读取完整状态。 */
 export function readLayerDocumentSummary(
   documents: Pick<Live2DDocumentService, 'get'>,
@@ -680,7 +920,8 @@ export function readLayerDocumentSummary(
     opacity: item.opacity,
     locked: item.locked,
     hasPixelAsset: item.pixelAssetId !== undefined,
-    ...(item.pixelAssetId === undefined ? {} : { pixelAssetId: item.pixelAssetId })
+    ...(item.pixelAssetId === undefined ? {} : { pixelAssetId: item.pixelAssetId }),
+    ...(item.source === undefined ? {} : { sourceKind: item.source.kind })
   }))
   return {
     schemaVersion: 'live2d-layer-summary/1',
@@ -689,6 +930,7 @@ export function readLayerDocumentSummary(
     height: state.height,
     layerCount: state.items.length,
     items,
+    layerStates: state.layerStates ?? [],
     samples: state.items.slice(0, 16).map((item) => ({
       layerId: item.id,
       previewAssetId: item.previewAssetId
@@ -1138,7 +1380,8 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       const rendered = await input.previews.render({
         documentId: document.id,
         state,
-        operations: value.operations ?? null
+        operations: value.operations ?? null,
+        activeLayerStateId: value.activeLayerStateId ?? null
       })
       return {
         schemaVersion: 'live2d-layer-preview/1' as const,
@@ -1181,7 +1424,51 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
         }
       }
     },
-    async (value, context) => input.generateAsset(value, { runId: context.runId, signal: context.signal })
+    async (value, context) => {
+      enforceGenerateReferenceAllowlist(context.snapshot, value.referenceAssetIds)
+      return input.generateAsset(value, { runId: context.runId, signal: context.signal })
+    }
+  )
+
+  const boardList = defineTool(
+    {
+      id: BOARD_LIST_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description: '列出本次运行冻结的角色板只读参考资产，可按 role 过滤；返回资产 id、文案与尺寸。',
+      inputSchema: boardListInputSchema,
+      outputSchema: boardListResultSchema,
+      sideEffect: 'read',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, BOARD_LIST_TOOL_ID),
+      timeoutMs: readTimeoutMs,
+      maxOutputBytes: READ_MAX_OUTPUT_BYTES,
+      concurrency: 'safe'
+    },
+    async (value, context: ToolContext) => listBoardReferences(input.assets, value, context.snapshot)
+  )
+
+  const boardView = defineTool(
+    {
+      id: BOARD_VIEW_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description:
+        '裁剪查看本次运行冻结的角色板参考资产并登记为本次运行可用的位图资产；可指定输出宽高以匹配新层包围盒。',
+      inputSchema: boardViewInputSchema,
+      outputSchema: boardViewResultSchema,
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, BOARD_VIEW_TOOL_ID),
+      timeoutMs: previewTimeoutMs,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = boardViewResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        return [{ assetId: parsed.data.viewAssetId, mimeType: 'image/png' as const, label: '角色板参考' }]
+      }
+    },
+    async (value, context: ToolContext) =>
+      viewBoardReference(input, value, context.snapshot, { runId: context.runId })
   )
 
   return [
@@ -1193,7 +1480,9 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     createCropLayerTool(input),
     createReferenceLayerTool(input),
     ...createLayerOperatorToolHandles(input),
-    createLayerValidateTool(input)
+    createLayerValidateTool(input),
+    boardList,
+    boardView
   ]
 }
 
@@ -1201,12 +1490,35 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
  * asset.generate 的宿主实现：在共享运行的工具执行内解析图像 Provider，
  * 把参考资产作为只读输入送出，生成结果只有入库成资产后才会交给模型。
  */
+/** 小尺寸图层贴片不能直接作为生图尺寸：选最接近形态的 Provider 支持尺寸，生成后再缩放到目标尺寸。 */
+function supportedImageSizeFor(width: number, height: number, sizes: readonly string[]): string {
+  const exact = `${width}x${height}`
+  if (sizes.includes(exact)) return exact
+  const candidates = sizes.flatMap((size) => {
+    const match = /^(\d{2,5})x(\d{2,5})$/.exec(size)
+    if (match === null) return []
+    return [{ size, width: Number(match[1]), height: Number(match[2]) }]
+  })
+  if (candidates.length === 0) {
+    return sizes.find((size) => /^\d+(?:\.\d+)?K$/i.test(size)) ?? sizes[0] ?? exact
+  }
+  const aspect = width / height
+  return [...candidates].sort((left, right) => {
+    const leftDiff = Math.abs(left.width / left.height - aspect)
+    const rightDiff = Math.abs(right.width / right.height - aspect)
+    if (leftDiff !== rightDiff) return leftDiff - rightDiff
+    return left.width * left.height - right.width * right.height
+  })[0]!.size
+}
+
 export function createLayerAssetGenerateCallback(
   input: LayerAssetGenerateCallbackDeps
 ): LayerAssetGenerateCallback {
   return async (value, context) => {
     if (context.signal.aborted) throw new Error('aborted')
     const selection = requireImageSelection(input.connections)
+    const image = selection.capabilities.image
+    if (!image) throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'image' })
     const provider = await input.registry.image(selection.providerConnectionId, selection)
     const referenceImages = (value.referenceAssetIds ?? []).map((assetId) => {
       const reference = input.assets.openContent(assetId)
@@ -1218,25 +1530,29 @@ export function createLayerAssetGenerateCallback(
         prompt: value.prompt,
         referenceImages,
         count: 1,
-        size: `${value.width}x${value.height}`
+        size: supportedImageSizeFor(value.width, value.height, image.sizes)
       },
       context: { requestId: context.runId, signal: context.signal }
     })
-    const image = result.images[0]
-    if (!image) {
+    const generated = result.images[0]
+    if (!generated) {
       throw new AppError('PROVIDER_INVALID_RESPONSE', { reason: 'image provider returned no image' })
     }
+    const bytes = await sharp(generated.data, { failOn: 'error' })
+      .resize(value.width, value.height, { fit: 'fill' })
+      .png()
+      .toBuffer()
     const ingested = await input.assets.ingestGenerated({
-      bytes: image.data,
-      mimeType: image.mimeType,
+      bytes,
+      mimeType: 'image/png',
       sourceRef: `live2d-layer-asset:${context.runId}`,
       modelRef: result.model
     })
     return {
       schemaVersion: 'live2d-layer-generated-asset/1',
       assetId: ingested.asset.id,
-      width: ingested.asset.width ?? image.width,
-      height: ingested.asset.height ?? image.height,
+      width: ingested.asset.width ?? value.width,
+      height: ingested.asset.height ?? value.height,
       providerVersion: result.model
     }
   }

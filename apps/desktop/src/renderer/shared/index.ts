@@ -47,6 +47,7 @@ export {
   sanitizeAgentContent,
   sessionDraft,
   streamingAgentMessageText,
+  placeRunCandidates,
   streamAgentRun,
   useAgentRun,
   useAgentSessions,
@@ -72,6 +73,7 @@ export type {
   ItemsResponse,
   MessageActionsProps,
   ProviderConnectionDto as AgentProviderConnectionDto,
+  RunCandidatePlacement,
   StreamAgentRunOptions,
   UseAgentRunResult
 } from './agent-chat'

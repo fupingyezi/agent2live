@@ -4,6 +4,7 @@ import {
   type PromptReverseOutput,
   type PromptSpecV2
 } from '@agent2live/contracts'
+import { USER_FACING_CONCLUSION_GUIDELINES } from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
 import { specContentHash } from './compile'
 import { normalizeLegacyFullPrompt } from './full-prompt'
@@ -122,7 +123,10 @@ export const REVERSE_SYSTEM_PROMPT = [
   'materialRefs MUST contain only exact assetId values from the Materials list; never use image numbers, roles, URLs, or notes there.',
   'Set every generated block locked=false, even when a material is marked locked=true. The server derives material locks after parsing; copying true invalidates the entire response.',
   'Positive blocks must cite every must requirement. Negative blocks must use category "negative" and cite every avoid requirement. Prefer requirements are optional.',
-  'The character brief and its projected locked blocks are authoritative. Do not contradict them, do not emit brief.* block ids, and never invent visual facts that are absent from both the brief and the reference images.'
+  'The character brief and its projected locked blocks are authoritative. Do not contradict them, do not emit brief.* block ids, and never invent visual facts that are absent from both the brief and the reference images.',
+  'warnings are short Simplified Chinese (zh-CN) notes shown directly to the user; explain any limitation or next step without internal ids, field names or error codes.',
+  '',
+  USER_FACING_CONCLUSION_GUIDELINES
 ].join('\n')
 
 /**

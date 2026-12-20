@@ -75,6 +75,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
   return {
     id: 'edit_run_1',
     agentRunId: 'agent_run_1',
+    resultId: 'default',
     documentId: 'doc_layers',
     intent: '导入 PSD 生成图层候选',
     operationSource: 'manual',
@@ -85,6 +86,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     baseContentHash: 'hash_layers_1',
     context: { sourceKind: 'psd_import' },
     candidateState: layerState(),
+    candidateOperations: null,
     beforeAssetIds: [],
     afterAssetIds: ['ast_layer_body', 'ast_layer_face', 'ast_layer_eyes', 'ast_layer_mouth', 'ast_composite'],
     evidence: {},

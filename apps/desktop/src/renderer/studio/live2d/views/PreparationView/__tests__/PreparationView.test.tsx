@@ -50,8 +50,8 @@ vi.mock('@studio/api', async (importOriginal) => ({
 }))
 
 vi.mock('@studio/hooks', () => ({
-  useAssetUrl: () => ({
-    url: 'blob:preparation',
+  useAssetUrl: (assetId: string | null) => ({
+    url: assetId === null ? null : `blob:${assetId}`,
     mediaType: 'image/png',
     isLoading: false,
     error: null
@@ -180,6 +180,7 @@ function editRun(overrides: Partial<Live2DEditRunDto>): Live2DEditRunDto {
   return {
     id: 'edit_1',
     agentRunId: 'run_1',
+    resultId: 'default',
     documentId: 'doc_prep',
     intent: '调整提示词',
     operationSource: 'ai',
@@ -190,6 +191,7 @@ function editRun(overrides: Partial<Live2DEditRunDto>): Live2DEditRunDto {
     baseContentHash: 'hash_1',
     context: {},
     candidateState: null,
+    candidateOperations: null,
     beforeAssetIds: [],
     afterAssetIds: [],
     evidence: {},
@@ -409,6 +411,50 @@ describe('Live2D preparation page', () => {
     expect(await screen.findByRole('textbox', { name: '描述角色板' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '取消生成' })).toBeInTheDocument()
     expect(screen.queryByText(/已冻结/)).not.toBeInTheDocument()
+  })
+
+  it('shows the generated board reference images beside the main board and switches the preview on click', async () => {
+    state = {
+      boardPrompt: '完整角色板提示词',
+      boardPromptHash: 'a'.repeat(64),
+      boardArtAssetId: 'asset_board',
+      boardPromptHashAtGeneration: 'a'.repeat(64),
+      boardGenerationCount: 1,
+      boardReferenceAssets: [
+        { assetId: 'asset_expression', role: 'expression', label: '表情参考 · 闭眼', expressionKey: '闭眼' },
+        { assetId: 'asset_palette', role: 'palette', label: '配色参考' }
+      ],
+      ready: true
+    }
+    const user = userEvent.setup()
+    renderPage()
+
+    const strip = await screen.findByTestId('board-reference-strip')
+    expect(within(strip).getByTestId('board-main-item')).toBeInTheDocument()
+    expect(within(strip).getAllByTestId('board-reference-item')).toHaveLength(2)
+    expect(within(strip).getByText('主视图')).toBeInTheDocument()
+    expect(within(strip).getByText('表情参考 · 闭眼')).toBeInTheDocument()
+    expect(within(strip).getByText('配色参考')).toBeInTheDocument()
+    const main = within(strip).getByRole('button', { name: '查看主视图' })
+    const palette = within(strip).getByRole('button', { name: '查看参考图 配色参考' })
+    expect(main).toHaveAttribute('aria-pressed', 'true')
+    expect(palette).toBeEnabled()
+    expect(palette).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('tabpanel', { name: '角色板' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '角色板' })).toHaveAttribute('src', 'blob:asset_board')
+
+    await user.click(palette)
+
+    expect(main).toHaveAttribute('aria-pressed', 'false')
+    expect(palette).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('tabpanel', { name: '配色参考' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: '配色参考' })).toHaveAttribute('src', 'blob:asset_palette')
+
+    await user.click(main)
+
+    expect(main).toHaveAttribute('aria-pressed', 'true')
+    expect(palette).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('img', { name: '角色板' })).toHaveAttribute('src', 'blob:asset_board')
   })
 
   it('allows an old-prompt board to enter layering', async () => {

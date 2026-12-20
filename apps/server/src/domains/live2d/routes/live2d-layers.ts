@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import {
   startLive2DLayerAgentRunInputSchema,
+  startLive2DLayerStateRunInputSchema,
   startLive2DSeeThroughRunInputSchema
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
@@ -13,7 +14,7 @@ import { mapMultipartError, readMultipart } from '../../../platform/routes/multi
 
 export interface Live2DLayerRouteDeps {
   live2dLayerImports: Pick<Live2DLayerImportService, 'startPsdImport'>
-  live2dLayerAgent: Pick<LayerAgentService, 'start' | 'listCandidates'>
+  live2dLayerAgent: Pick<LayerAgentService, 'start' | 'startState' | 'listCandidates'>
   live2dSeeThrough: Pick<SeeThroughService, 'start' | 'listCandidates' | 'listRuns' | 'availableModes'>
 }
 
@@ -99,6 +100,16 @@ export function registerLive2DLayerRoutes(app: FastifyInstance, deps: Live2DLaye
     const key = requireIdempotencyKey(request)
     const input = startLive2DLayerAgentRunInputSchema.parse(request.body ?? {})
     const body = await deps.live2dLayerAgent.start(id, input, key)
+    reply.status(202)
+    return body
+  })
+
+  // 图层状态与补层请求复用同一候选集合：一次运行可拆分出多个独立结果。
+  app.post('/api/v1/live2d-documents/:id/layer-state-runs', async (request, reply) => {
+    const { id } = request.params as { id: string }
+    const key = requireIdempotencyKey(request)
+    const input = startLive2DLayerStateRunInputSchema.parse(request.body ?? {})
+    const body = await deps.live2dLayerAgent.startState(id, input, key)
     reply.status(202)
     return body
   })

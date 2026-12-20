@@ -340,6 +340,11 @@ Renderer 只根据 operation kind 和 content block 选择组件：
 - 同一 step 的 operations 在 Step 节点下渲染；operations 顺序由 step 内位置确定。
 - 只有一个无正文 operation 时直接显示 operation；否则显示 Step 父行。
 
+图层状态/补层候选（`proposalSchema='live2d-layer-state/1'` 或 `candidateOperations` 非空）在候选卡
+中使用整张 PSD 的合成预览：`beforeAssetIds[0]` 为当前中性合成，`afterAssetIds[0]` 为应用候选操作并
+激活目标状态后的整图合成；不按 `candidateState` 做逐层对比。现有像素拆分层助手候选仍按
+`candidateState` 做逐层对比与差异描边。
+
 ## 12. 旧数据兼容
 
 增加一次性 legacy adapter：

@@ -17,6 +17,7 @@ import {
   startModelBuildInputSchema,
   startLive2DAuditInputSchema,
   startLive2DLayerAgentRunInputSchema,
+  startLive2DLayerStateRunInputSchema,
   startLive2DRigAgentRunInputSchema,
   startLive2DSeeThroughRunInputSchema
 } from '@agent2live/contracts'
@@ -456,12 +457,27 @@ export const live2dOperations: OperationSpec[] = [
   },
   {
     group: 'live2d',
+    method: 'POST',
+    path: '/api/v1/live2d-documents/:id/layer-state-runs',
+    operationId: 'live2d.layers.state.start',
+    tag: 'Live2D',
+    summary: '启动图层状态与补层运行',
+    description:
+      '根据用户意图或自动补层触发一次单 Agent 运行，在运行内产出多个状态/补层结果；候选在收尾阶段拆成独立编辑运行，接受前不改写图层文档。',
+    params: params({ id: id('l2ddoc') }),
+    request: { kind: 'json', schema: startLive2DLayerStateRunInputSchema },
+    headers: ['idempotency-key'],
+    responses: { 202: json('Live2DLayerAgentRunStartResult') }
+  },
+  {
+    group: 'live2d',
     method: 'GET',
     path: '/api/v1/live2d-documents/:id/layer-agent-runs',
     operationId: 'live2d.layers.agent.candidates.list',
     tag: 'Live2D',
-    summary: '列出图层助手候选',
-    description: '只返回图层助手优化运行产生的候选，按创建时间倒序；导入与分解候选由版本端点提供。',
+    summary: '列出图层助手与状态补层候选',
+    description:
+      '返回图层优化与图层状态补层运行产生的候选，按创建时间倒序；补层候选使用 candidateOperations 表达增量操作，导入与分解候选由版本端点提供。',
     params: params({ id: id('l2ddoc') }),
     responses: { 200: json('Live2DEditRunListResponse') }
   },

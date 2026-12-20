@@ -72,6 +72,9 @@ Agent 运行循环。
 - 准备提示词规格和制作目标。
 - 当前分层用立绘资产。
 - 当前角色设定板资产。
+- 当前角色板参考图 `boardReferenceAssets`：已接受主视图之外的只读参考资产列表，每项包含
+  `assetId`、`role`（`expression/palette/detail/occlusion/view`）、`label` 与可选 `expressionKey`。
+  主视图仍由 `boardArtAssetId` 承载，参考图只供状态/补层 Agent 只读查看与裁剪，不进入自动分层输入。
 - 适用性检测、用户风险决策和本页验收。
 - AI 候选及操作历史引用。
 
@@ -87,6 +90,13 @@ Agent 运行循环。
   标记，旧文档缺省表示预览覆盖整篇文档。
 - 本页验收、缺失层和改动区域。
 - AI 候选及操作历史引用。
+- 已确认的 `layerStates` 列表：每个状态记录 `id`、`label`、展示层 `showLayerIds`、隐藏的基础层
+  `hideLayerIds`、来源 `source`（`auto/agent/manual`）与产生它的 `editRunId`。中性态不写入列表，
+  由工作台固定提供；旧文档没有 `layerStates` 时按空列表处理，无需迁移。
+- 图层条目可带 `source`：`layer_state` 表示表情/口型状态专用层（默认隐藏，只能通过状态定义显示）；
+  `missing_layer` 表示补齐的缺失或被遮挡基础层（正常可见，按锚点插回图层栈）。状态切换只解析有效
+  可见性用于预览，不修改条目 `visible`。所有图层（基础层、补层、表情层）都保留在文档、PSD 合成与
+  构建快照中。
 
 ### 3.3 `Live2DRigDocument`
 
@@ -127,35 +137,51 @@ undo/redo 不再作用于已淘汰范围。
 
 ## 5. `live2d_edit_runs`
 
-| 字段                    | 类型         | 必填 | 约束                | 说明                                           |
-| ----------------------- | ------------ | ---- | ------------------- | ---------------------------------------------- |
-| `id`                    | TEXT         | 是   | PK                  | AI 修改运行                                    |
-| `agent_run_id`          | TEXT         | 是   | FK agent_runs       | 共享 AgentHarness 的源运行                     |
-| `document_id`           | TEXT         | 是   | FK live2d_documents | 作用文档                                       |
-| `base_row_version`      | INTEGER      | 是   | ≥1                  | 请求时文档 revision                            |
-| `base_content_hash`     | TEXT         | 是   | 64 hex              | 防止过期候选被应用                             |
-| `intent`                | TEXT         | 是   | 1..4000             | 用户目标                                       |
-| `proposal_schema`       | TEXT         | 是   |                     | 领域 proposal schema                           |
-| `proposal_hash`         | TEXT         | 是   | 64 hex              | proposal canonical hash                        |
-| `context_json`          | TEXT         | 是   | JSON                | 选区、相关层、约束和证据                       |
-| `candidate_state_json`  | TEXT NULL    | 否   | JSON                | 候选完成后应写入的文档状态                     |
-| `before_asset_ids_json` | TEXT         | 是   | JSON                | 前后对比资产                                   |
-| `after_asset_ids_json`  | TEXT         | 是   | JSON                | 前后对比资产                                   |
-| `evidence_json`         | TEXT         | 是   | JSON                | 校验、差异和错误摘要                           |
-| `status`                | TEXT         | 是   | enum                | `preview_ready/accepted/rejected/stale/failed` |
-| `created_at`            | INTEGER      | 是   |                     |                                                |
-| `finished_at`           | INTEGER NULL | 否   |                     | 结束时间                                       |
+| 字段                        | 类型         | 必填 | 约束                | 说明                                           |
+| --------------------------- | ------------ | ---- | ------------------- | ---------------------------------------------- |
+| `id`                        | TEXT         | 是   | PK                  | AI 修改运行                                    |
+| `agent_run_id`              | TEXT         | 是   | FK agent_runs       | 共享 AgentHarness 的源运行                     |
+| `result_id`                 | TEXT         | 是   | 默认 `default`      | 同一运行内子任务结果 ID；传统候选为 `default`  |
+| `document_id`               | TEXT         | 是   | FK live2d_documents | 作用文档                                       |
+| `base_row_version`          | INTEGER      | 是   | ≥1                  | 请求时文档 revision                            |
+| `base_content_hash`         | TEXT         | 是   | 64 hex              | 防止过期候选被应用                             |
+| `intent`                    | TEXT         | 是   | 1..4000             | 用户目标                                       |
+| `proposal_schema`           | TEXT         | 是   |                     | 领域 proposal schema                           |
+| `proposal_hash`             | TEXT         | 是   | 64 hex              | proposal canonical hash                        |
+| `context_json`              | TEXT         | 是   | JSON                | 选区、相关层、约束和证据                       |
+| `candidate_state_json`      | TEXT NULL    | 否   | JSON                | 整份文档候选应写入的状态                       |
+| `candidate_operations_json` | TEXT NULL    | 否   | JSON                | 补层候选的增量 `LayerOperation[]`              |
+| `before_asset_ids_json`     | TEXT         | 是   | JSON                | 前后对比资产                                   |
+| `after_asset_ids_json`      | TEXT         | 是   | JSON                | 前后对比资产                                   |
+| `evidence_json`             | TEXT         | 是   | JSON                | 校验、差异和错误摘要                           |
+| `status`                    | TEXT         | 是   | enum                | `preview_ready/accepted/rejected/stale/failed` |
+| `created_at`                | INTEGER      | 是   |                     |                                                |
+| `finished_at`               | INTEGER NULL | 否   |                     | 结束时间                                       |
 
-`UNIQUE(agent_run_id)`：一次 AgentHarness run 最多产生一个可审批的领域候选。
+`UNIQUE(agent_run_id, result_id)`：传统定义（分解、PSD 导入、图层优化、绑定优化等）一个运行产生
+一条 `result_id='default'` 候选；`live2d.layers.state` 一次运行可把 `results[]` 拆成多条独立候选
+（不同 `result_id`），失败的子任务记录为 `status='failed'`、`candidate_state_json` 与
+`candidate_operations_json` 均为 `null`，`evidence_json` 保留 `label` 与 `failureReason`。
+
+候选有两种形态：
+
+- 整份文档候选：使用 `candidate_state_json`，接受时要求 `base_row_version` 与 `base_content_hash`
+  仍匹配当前文档（现有分解、图层优化等行为）。
+- 增量操作候选：补层候选使用 `candidate_operations_json` 保存 `add_layer` / `add_layer_state` 等
+  操作，不固化整份文档。接受时先校验当前文档可应用这些操作，再原子合并写入并记录 `source='ai'`
+  编辑操作；若操作引用的图层/状态或锚点冲突则转 `stale`。同一运行产出的闭眼、张嘴、后发等候选
+  相互独立，接受一个不会使其他候选过期。
 
 PSD 导入是确定性的本地转换：导入运行在工具执行时直接写入一条 `source='manual'` 的图层文档编辑，
-不产生 `live2d_edit_runs` 行。`edit_run` 只承载需要人工审查的 AI 产出（See-through、图层助手）。
+不产生 `live2d_edit_runs` 行。`edit_run` 只承载需要人工审查的 AI 产出（See-through、图层助手、
+图层状态补层）。
 
 接受 AI 候选时必须验证：
 
 - 文档属于当前 `Live2DProjectVersion`。
-- `base_row_version` 与 `base_content_hash` 仍匹配当前文档。
 - 候选没有被拒绝或标记为 stale。
+- 整份文档候选的 `base_row_version` 与 `base_content_hash` 仍匹配当前文档；增量操作候选在当前文档上
+  可应用。
 - 用户已明确选择该候选。
 
 AI 不会直接修改 `live2d_documents`。接受后由宿主生成一个 `source='ai'` 编辑操作，立即支持

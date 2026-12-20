@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { layerOperationsSchema } from './live2d-layer-operations'
+import { layerOperationsSchema, type LayerOperation } from './live2d-layer-operations'
 
 /** 每个 Live2D 版本固定三个可编辑文档，语义由 kind 区分而不是各自建版本。 */
 export const LIVE2D_DOCUMENT_KINDS = ['preparation', 'layers', 'rig'] as const
@@ -145,6 +145,8 @@ export interface Live2DEditOperationDto {
 export interface Live2DEditRunDto {
   id: string
   agentRunId: string
+  /** 同一 run 内子任务结果 id；传统一对一候选为 'default'。 */
+  resultId: string
   documentId: string
   intent: string
   operationSource: 'manual' | 'ai'
@@ -155,6 +157,8 @@ export interface Live2DEditRunDto {
   baseContentHash: string
   context: Record<string, unknown>
   candidateState: Record<string, unknown> | null
+  /** 补层候选的增量操作；传统整份文档候选为 null。 */
+  candidateOperations: LayerOperation[] | null
   beforeAssetIds: string[]
   afterAssetIds: string[]
   evidence: Record<string, unknown>

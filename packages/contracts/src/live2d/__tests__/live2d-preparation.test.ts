@@ -408,8 +408,30 @@ describe('Live2D character board contracts', () => {
     ).toThrow()
   })
 
-  it('accepts exactly one generated board image with frozen prompt provenance', () => {
+  it('accepts a generated board main image with reference assets and frozen prompt provenance', () => {
     expect(LIVE2D_BOARD_GENERATION_SCHEMA).toBe('live2d-board-generation/1')
+    expect(
+      live2dBoardGenerationSchema.parse({
+        schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
+        assetId: 'ast_board',
+        width: 2048,
+        height: 3072,
+        boardReferenceAssets: [
+          { assetId: 'ast_expression', role: 'expression', label: '表情参考 · 闭眼', expressionKey: '闭眼' },
+          { assetId: 'ast_palette', role: 'palette', label: '配色参考' }
+        ],
+        promptHash: 'a'.repeat(64),
+        generationSeq: 3,
+        providerVersion: 'image-model-1'
+      })
+    ).toMatchObject({
+      assetId: 'ast_board',
+      generationSeq: 3,
+      boardReferenceAssets: [
+        { assetId: 'ast_expression', role: 'expression', expressionKey: '闭眼' },
+        { assetId: 'ast_palette', role: 'palette' }
+      ]
+    })
     expect(
       live2dBoardGenerationSchema.parse({
         schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,

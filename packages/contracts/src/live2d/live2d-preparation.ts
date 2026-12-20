@@ -65,6 +65,24 @@ export const targetRequirementsSchema = z
 
 export type TargetRequirements = z.infer<typeof targetRequirementsSchema>
 
+export const BOARD_REFERENCE_ASSET_ROLES = ['expression', 'palette', 'detail', 'occlusion', 'view'] as const
+
+export type BoardReferenceAssetRole = (typeof BOARD_REFERENCE_ASSET_ROLES)[number]
+
+/** 角色板参考资产是只读视觉参考；主分层图与它们分开存放。 */
+export const boardReferenceAssetSchema = z
+  .object({
+    assetId: entityIdSchema,
+    role: z.enum(BOARD_REFERENCE_ASSET_ROLES),
+    label: z.string().min(1).max(100),
+    expressionKey: z.string().min(1).max(64).optional()
+  })
+  .strict()
+
+export type BoardReferenceAsset = z.infer<typeof boardReferenceAssetSchema>
+
+export const boardReferenceAssetsSchema = z.array(boardReferenceAssetSchema).max(64)
+
 export const suitabilityCheckSchema = z
   .object({
     id: z.enum(SUITABILITY_CHECK_IDS),
@@ -280,13 +298,15 @@ export const live2dBoardPromptSchema = z
 
 export type Live2DBoardPrompt = z.infer<typeof live2dBoardPromptSchema>
 
-/** 单个生成运行只产出一张主视图，并冻结生成时的提示词 hash。 */
+/** 单个生成运行产出主视图及若干只读参考图，并冻结生成时的提示词 hash。 */
 export const live2dBoardGenerationSchema = z
   .object({
     schemaVersion: z.literal(LIVE2D_BOARD_GENERATION_SCHEMA),
     assetId: entityIdSchema,
     width: z.number().int().positive(),
     height: z.number().int().positive(),
+    /** 主视图之外的角色板参考图；旧运行没有该字段时按空列表处理。 */
+    boardReferenceAssets: boardReferenceAssetsSchema.optional(),
     promptHash: hashSchema,
     generationSeq: z.number().int().positive(),
     providerVersion: z.string().min(1).max(100)

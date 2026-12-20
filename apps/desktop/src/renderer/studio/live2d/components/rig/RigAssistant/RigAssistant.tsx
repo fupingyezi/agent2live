@@ -23,6 +23,7 @@ import {
   AgentChat,
   AgentModelSelect,
   MessageActions,
+  placeRunCandidates,
   projectAgentMessages,
   useAgentSessions
 } from '@renderer/shared'
@@ -68,6 +69,86 @@ function rootCauseText(cause: RigLayerRootCause, layerItems: readonly Live2DLaye
   if (cause.region !== null) location.push(`区域 ${cause.region}`)
   const summary = cause.summary ?? '图层内容缺失或归属错误，绑定层无法补齐像素。'
   return location.length === 0 ? summary : `${summary}（${location.join(' · ')}）`
+}
+
+function candidateRunId(candidate: Live2DEditRunDto): string {
+  return candidate.agentRunId
+}
+
+interface RigCandidateCardProps {
+  candidate: Live2DEditRunDto
+  document: Live2DDocumentDto
+  layerItems: readonly Live2DLayerDocumentItem[]
+  disabled: boolean
+  layersHref: string
+  onAccept(candidate: Live2DEditRunDto): void
+  onReject(candidate: Live2DEditRunDto): void
+}
+
+const RigCandidateCard: React.FC<RigCandidateCardProps> = ({
+  candidate,
+  document,
+  layerItems,
+  disabled,
+  layersHref,
+  onAccept,
+  onReject
+}) => {
+  const summary = rigCandidateSummary(candidate)
+  const blockReason = rigCandidateAcceptBlockReason(candidate, document)
+  const rootCause = rigLayerRootCause(candidate.evidence)
+  return (
+    <article
+      className={styles.candidateCard}
+      data-testid={`rig-candidate-${candidate.id}`}
+      data-status={candidate.status}
+    >
+      <header className={styles.cardHeader} data-testid="edit-run-card">
+        <h4 className={styles.subTitle}>绑定改动</h4>
+        <StatusPill
+          label={EDIT_RUN_STATUS_LABELS[candidate.status]}
+          tone={EDIT_RUN_STATUS_TONES[candidate.status]}
+        />
+      </header>
+      <p className={styles.candidateSummary}>{summary?.summary ?? candidate.intent}</p>
+      {candidate.beforeAssetIds.length > 0 || candidate.afterAssetIds.length > 0 ? (
+        <div className={styles.previewCompare} data-testid={`rig-candidate-preview-${candidate.id}`}>
+          <AssetCanvas assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" empty="无修改前预览" />
+          <AssetCanvas assetId={candidate.afterAssetIds[0] ?? null} label="修改后" empty="无修改后预览" />
+        </div>
+      ) : null}
+      {summary !== null ? (
+        <p className={styles.muted}>
+          {`${String(summary.parameterCount)} 参数 · ${String(summary.partCount)} 部件`}
+        </p>
+      ) : null}
+      {rootCause !== null ? (
+        <div className={styles.rootCauseCard} data-testid={`rig-root-cause-${candidate.id}`}>
+          <p className={styles.rootCauseTitle}>根因不在绑定</p>
+          <p className={styles.muted}>{rootCauseText(rootCause, layerItems)}</p>
+          <Button asChild size="sm" variant="secondary">
+            <Link to={layersHref}>带着定位回图层工作台</Link>
+          </Button>
+        </div>
+      ) : null}
+      {blockReason !== null && candidate.status === 'preview_ready' ? (
+        <InlineNotice tone="warning">{blockReason}</InlineNotice>
+      ) : null}
+      <div className={styles.row}>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={disabled || blockReason !== null}
+          onClick={() => onAccept(candidate)}
+        >
+          接受改动
+        </Button>
+        <Button size="sm" variant="quiet" disabled={disabled} onClick={() => onReject(candidate)}>
+          拒绝改动
+        </Button>
+      </div>
+    </article>
+  )
 }
 
 /**
@@ -253,6 +334,25 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   }
 
   const controlsDisabled = busy || busyAction !== null || modelUpdating
+  const renderCandidateCards = (items: readonly Live2DEditRunDto[] | undefined): React.ReactNode => {
+    if (items === undefined || items.length === 0) return undefined
+    return (
+      <>
+        {items.map((candidate) => (
+          <RigCandidateCard
+            key={candidate.id}
+            candidate={candidate}
+            document={document}
+            layerItems={layerItems}
+            disabled={controlsDisabled}
+            layersHref={layersHref}
+            onAccept={acceptCandidate}
+            onReject={rejectCandidate}
+          />
+        ))}
+      </>
+    )
+  }
   const startDisabled = controlsDisabled || chat.draft.trim().length === 0
   const synced = !state.needsRebind && state.sourceLayerContentHash !== null
   const latestCandidate = candidates[0] ?? null
@@ -295,6 +395,10 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           : { onRetry: () => startAssistant(answerRetryTarget.text) })}
       />
     )
+  const placement = React.useMemo(
+    () => placeRunCandidates(chat.messages, displays, candidates, runId, candidateRunId),
+    [chat.messages, displays, candidates, runId]
+  )
   const chips = (
     <>
       <AssistantChip icon={<Box size={12} aria-hidden="true" />}>
@@ -362,6 +466,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
               key={message.id}
               align={message.role === 'user' ? 'end' : 'start'}
               {...(message.role === 'assistant' ? { author: '绑定助手' } : {})}
+              after={renderCandidateCards(placement.byMessageId.get(message.id))}
               actions={
                 message.role === 'user' ? (
                   <MessageActions role="user" text={message.text} onResend={(text) => startAssistant(text)} />
@@ -394,81 +499,12 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             title="绑定助手运行"
             name="绑定助手"
             answer={runAnswer}
+            answerContent={renderCandidateCards(placement.currentRun)}
             {...(answerActions === undefined ? {} : { answerActions })}
             onRunStatusChange={handleRunStatusChange}
           />
         ) : null}
-        {candidates.map((candidate) => {
-          const summary = rigCandidateSummary(candidate)
-          const blockReason = rigCandidateAcceptBlockReason(candidate, document)
-          const rootCause = rigLayerRootCause(candidate.evidence)
-          return (
-            <article
-              key={candidate.id}
-              className={styles.candidateCard}
-              data-testid={`rig-candidate-${candidate.id}`}
-              data-status={candidate.status}
-            >
-              <header className={styles.cardHeader} data-testid="edit-run-card">
-                <h4 className={styles.subTitle}>绑定改动</h4>
-                <StatusPill
-                  label={EDIT_RUN_STATUS_LABELS[candidate.status]}
-                  tone={EDIT_RUN_STATUS_TONES[candidate.status]}
-                />
-              </header>
-              <p className={styles.candidateSummary}>{summary?.summary ?? candidate.intent}</p>
-              {candidate.beforeAssetIds.length > 0 || candidate.afterAssetIds.length > 0 ? (
-                <div className={styles.previewCompare} data-testid={`rig-candidate-preview-${candidate.id}`}>
-                  <AssetCanvas
-                    assetId={candidate.beforeAssetIds[0] ?? null}
-                    label="修改前"
-                    empty="无修改前预览"
-                  />
-                  <AssetCanvas
-                    assetId={candidate.afterAssetIds[0] ?? null}
-                    label="修改后"
-                    empty="无修改后预览"
-                  />
-                </div>
-              ) : null}
-              {summary !== null ? (
-                <p className={styles.muted}>
-                  {`${String(summary.parameterCount)} 参数 · ${String(summary.partCount)} 部件`}
-                </p>
-              ) : null}
-              {rootCause !== null ? (
-                <div className={styles.rootCauseCard} data-testid={`rig-root-cause-${candidate.id}`}>
-                  <p className={styles.rootCauseTitle}>根因不在绑定</p>
-                  <p className={styles.muted}>{rootCauseText(rootCause, layerItems)}</p>
-                  <Button asChild size="sm" variant="secondary">
-                    <Link to={layersHref}>带着定位回图层工作台</Link>
-                  </Button>
-                </div>
-              ) : null}
-              {blockReason !== null && candidate.status === 'preview_ready' ? (
-                <InlineNotice tone="warning">{blockReason}</InlineNotice>
-              ) : null}
-              <div className={styles.row}>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={controlsDisabled || blockReason !== null}
-                  onClick={() => acceptCandidate(candidate)}
-                >
-                  接受改动
-                </Button>
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  disabled={controlsDisabled}
-                  onClick={() => rejectCandidate(candidate)}
-                >
-                  拒绝改动
-                </Button>
-              </div>
-            </article>
-          )
-        })}
+        {renderCandidateCards(placement.unplaced)}
       </AgentChat>
     </div>
   )

@@ -9,9 +9,17 @@ import {
   type PromptSyncOutput,
   type PromptSyncResultDto
 } from '@agent2live/contracts'
+import { USER_FACING_CONCLUSION_GUIDELINES } from '@agent2live/agent-runtime'
 import type { ChatMessage } from '@agent2live/providers'
 import { AppError, zodErrorDetails } from '../../../platform/errors'
 import { applyPromptOperations } from './apply-operations'
+
+export const PROMPT_SYNC_SYSTEM_PROMPT = [
+  'You are a deterministic prompt-structure synchronizer. Output strict JSON only.',
+  'warnings are short Simplified Chinese (zh-CN) notes shown directly to the user; explain any limitation or next step without internal ids, field names or error codes.',
+  '',
+  USER_FACING_CONCLUSION_GUIDELINES
+].join('\n')
 
 function parseJsonCandidate(text: string): unknown {
   const trimmed = text.trim()
@@ -151,7 +159,7 @@ export function buildPromptSyncMessages(
     messages: [
       {
         role: 'system',
-        content: 'You are a deterministic prompt-structure synchronizer. Output strict JSON only.'
+        content: PROMPT_SYNC_SYSTEM_PROMPT
       },
       { role: 'user', content: text }
     ]

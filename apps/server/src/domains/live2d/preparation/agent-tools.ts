@@ -399,7 +399,7 @@ export function createPreparationBoardToolHandles(input: {
     {
       id: LIVE2D_BOARD_GENERATE_TOOL_ID,
       version: LIVE2D_PREPARATION_AGENT_TOOL_VERSION,
-      description: '按冻结的角色板提示词生成一张单角色主视图。',
+      description: '按冻结的角色板提示词生成单角色主视图与角色板参考图。',
       inputSchema: live2dBoardGenerateInputSchema,
       outputSchema: live2dBoardGenerationSchema,
       sideEffect: 'external',

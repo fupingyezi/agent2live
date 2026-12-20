@@ -74,6 +74,8 @@ const PRODUCTION_TOOL_IDS = [
   'layer.split_by_occlusion',
   'layer.split_by_path',
   'layer.validate',
+  'board.list',
+  'board.view',
   'asset.generate',
   'rig.preview_proposals',
   'rig.read_state',

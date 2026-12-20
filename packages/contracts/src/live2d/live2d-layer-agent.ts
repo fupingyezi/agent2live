@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { LAYER_ROLES } from './live2d-layers'
 import { layerOperationsSchema } from './live2d-layer-operations'
 import { live2dLayerCutPathSchema } from './live2d-layer-cut-path'
 
@@ -12,7 +13,8 @@ export const startLive2DLayerAgentRunInputSchema = z
     selectionLayerId: z.string().min(1).max(64).nullable(),
     /** 用户手画的权威切分线；缺省表示沿用既有遮挡/色差拆分路径。 */
     cutPath: live2dLayerCutPathSchema.nullable().optional(),
-    targetLayerIds: z.array(z.string().min(1).max(64)).min(1).max(256),
+    /** 空数组表示整篇图层文档；非空时限定本次运行的目标图层。 */
+    targetLayerIds: z.array(z.string().min(1).max(64)).max(256),
     expectedDocumentRowVersion: z.number().int().positive(),
     sessionId: z.string().min(1).max(64).optional(),
     causedByRunId: z.string().min(1).max(64).optional(),
@@ -48,6 +50,113 @@ export const live2dLayerAgentProposalSchema = z
   .strict()
 
 export type Live2DLayerAgentProposal = z.infer<typeof live2dLayerAgentProposalSchema>
+
+/** 图层状态与补层运行输入：不要求选区或目标层，使用文档当前版本发起。 */
+export const startLive2DLayerStateRunInputSchema = z
+  .object({
+    intent: z.string().trim().min(1).max(4000),
+    expectedDocumentRowVersion: z.number().int().positive(),
+    sessionId: z.string().min(1).max(64).optional(),
+    causedByRunId: z.string().min(1).max(64).optional(),
+    model: z
+      .object({ connectionId: z.string().min(1).max(64), modelId: z.string().min(1).max(128) })
+      .strict()
+      .optional()
+  })
+  .strict()
+
+export type StartLive2DLayerStateRunInput = z.infer<typeof startLive2DLayerStateRunInputSchema>
+
+export const LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA = 'live2d-layer-state/1'
+
+const layerStateResultIdSchema = z.string().min(1).max(64)
+
+const layerStateNewLayerSchema = z
+  .object({
+    role: z.enum(LAYER_ROLES),
+    name: z.string().min(1).max(255),
+    bbox: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]),
+    pixelAssetId: proposalAssetIdSchema,
+    previewAssetId: proposalAssetIdSchema,
+    afterLayerId: z.string().min(1).max(64).nullable().optional()
+  })
+  .strict()
+
+export type Live2DLayerStateNewLayer = z.infer<typeof layerStateNewLayerSchema>
+
+const layerStateResultBaseSchema = z
+  .object({
+    id: layerStateResultIdSchema,
+    kind: z.enum(['add_layer_state', 'add_layer']),
+    label: z.string().min(1).max(80),
+    status: z.enum(['ready', 'failed']),
+    failureReason: z.string().min(1).max(500).optional(),
+    hideLayerIds: z.array(z.string().min(1).max(64)).max(256).optional(),
+    newLayers: z.array(layerStateNewLayerSchema).max(64).optional(),
+    evidence: z.record(z.string(), z.unknown()).default({})
+  })
+  .strict()
+
+/** 每个结果独立表达一个状态或补层；failed 必须带原因，ready 必须带可落地的新层。 */
+export const live2dLayerStateResultSchema = layerStateResultBaseSchema.superRefine((value, ctx) => {
+  if (value.status === 'failed') {
+    if (value.failureReason === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'failed result must include failureReason',
+        path: ['failureReason']
+      })
+    }
+    return
+  }
+  if (value.newLayers === undefined || value.newLayers.length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: 'ready result must include newLayers',
+      path: ['newLayers']
+    })
+    return
+  }
+  if (value.kind === 'add_layer_state') {
+    if (value.hideLayerIds === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'add_layer_state result must include hideLayerIds',
+        path: ['hideLayerIds']
+      })
+    }
+    for (const [index, layer] of value.newLayers.entries()) {
+      if (layer.afterLayerId !== undefined && layer.afterLayerId !== null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'add_layer_state layers cannot set afterLayerId',
+          path: ['newLayers', index, 'afterLayerId']
+        })
+      }
+    }
+    return
+  }
+  for (const [index, layer] of value.newLayers.entries()) {
+    if (typeof layer.afterLayerId !== 'string' || layer.afterLayerId.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'add_layer result requires afterLayerId insertion anchor',
+        path: ['newLayers', index, 'afterLayerId']
+      })
+    }
+  }
+})
+
+export type Live2DLayerStateResult = z.infer<typeof live2dLayerStateResultSchema>
+
+export const live2dLayerStateOutputSchema = z
+  .object({
+    schemaVersion: z.literal(LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA),
+    results: z.array(live2dLayerStateResultSchema).max(32)
+  })
+  .strict()
+
+export type Live2DLayerStateOutput = z.infer<typeof live2dLayerStateOutputSchema>
 
 export const LAYER_SPLIT_STRATEGIES = ['ciede2000', 'luma'] as const
 

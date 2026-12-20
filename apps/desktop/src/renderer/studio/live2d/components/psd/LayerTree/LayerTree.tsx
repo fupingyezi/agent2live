@@ -1,13 +1,20 @@
 import React from 'react'
-import { Button, Icon, Thumbnail, Toggle } from '@agent2live/ui-kit'
+import { Button, Disclosure, Icon, Thumbnail, Toggle } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
-import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
+import {
+  resolveLayerVisibility,
+  type Live2DLayerDocumentItem,
+  type Live2DLayerDocumentState,
+  type Live2DLayerStateDefinition
+} from '@agent2live/contracts'
 import styles from '../../../views/PsdView/PsdView.module.scss'
 
 export interface LayerTreeProps {
   state: Live2DLayerDocumentState
   selectedLayerIds: readonly string[]
   activeLayerId: string | null
+  /** 当前预览状态；仅用于分组展开、弱化被隐藏的基础层，不修改文档显隐。 */
+  activeLayerStateId?: string | null
   busy: boolean
   onToggleSelect(layerId: string): void
   onToggleVisibility(layerId: string, visible: boolean): void
@@ -44,6 +51,8 @@ interface LayerRowProps {
   layerCount: number
   active: boolean
   busy: boolean
+  stateHidden?: boolean
+  showVisibilityToggle?: boolean
   drag: LayerRowDragProps
   onSelect(layerId: string): void
   onToggleVisibility(layerId: string, visible: boolean): void
@@ -220,6 +229,8 @@ const LayerRow: React.FC<LayerRowProps> = ({
   layerCount,
   active,
   busy,
+  stateHidden = false,
+  showVisibilityToggle = true,
   drag,
   onSelect,
   onToggleVisibility,
@@ -253,6 +264,8 @@ const LayerRow: React.FC<LayerRowProps> = ({
       data-testid={`layer-row-${item.id}`}
       data-active={active ? 'true' : 'false'}
       data-locked={item.locked ? 'true' : 'false'}
+      data-state-hidden={stateHidden ? 'true' : 'false'}
+      data-source-kind={item.source?.kind ?? 'base'}
       data-dragging={drag.dragging ? 'true' : 'false'}
       data-drop={drag.dropPosition ?? undefined}
       draggable={!editsDisabled}
@@ -274,8 +287,11 @@ const LayerRow: React.FC<LayerRowProps> = ({
           ) : null}
         </span>
         <span className={styles.layerName}>{item.name}</span>
+        {item.source?.kind === 'missing_layer' ? <span className={styles.layerBadge}>补层</span> : null}
       </Toggle>
-      <LayerVisibilityToggle item={item} disabled={editsDisabled} onToggle={onToggleVisibility} />
+      {showVisibilityToggle ? (
+        <LayerVisibilityToggle item={item} disabled={editsDisabled} onToggle={onToggleVisibility} />
+      ) : null}
       <LayerLockToggle item={item} disabled={busy} onToggle={onToggleLock} />
     </li>
   )
@@ -348,10 +364,72 @@ const LayerTreeFooter: React.FC<LayerTreeFooterProps> = ({
  * 列表按画面叠放顺序自上而下展示，索引仍指向文档中自下而上的原始位置；
  * 行内只保留缩略图、名称、可见/锁定开关与拖拽排序。
  */
+interface LayerStateGroupProps {
+  definition: Live2DLayerStateDefinition
+  items: readonly OrderedLayer[]
+  layerCount: number
+  selectedLayerIds: readonly string[]
+  activeLayerStateId: string | null
+  busy: boolean
+  activeLayerId: string | null
+  dragPropsOf(layerId: string): LayerRowDragProps
+  onToggleSelect(layerId: string): void
+  onToggleLock(layerId: string, locked: boolean): void
+  onReorder(layerId: string, toIndex: number): void
+}
+
+const LayerStateGroup: React.FC<LayerStateGroupProps> = ({
+  definition,
+  items,
+  layerCount,
+  selectedLayerIds,
+  activeLayerStateId,
+  busy,
+  activeLayerId,
+  dragPropsOf,
+  onToggleSelect,
+  onToggleLock,
+  onReorder
+}) => {
+  if (items.length === 0) return null
+  const highlighted =
+    activeLayerStateId === definition.id || items.some(({ item }) => selectedLayerIds.includes(item.id))
+  return (
+    <li className={styles.layerStateGroup}>
+      <Disclosure
+        key={`${definition.id}:${highlighted ? 'active' : 'idle'}`}
+        summary={`图层状态：${definition.label}`}
+        defaultOpen={highlighted}
+        className={styles.layerStateDisclosure!}
+      >
+        <ul className={styles.layerStateList} aria-label={`图层状态 ${definition.label}`}>
+          {items.map(({ item, index }) => (
+            <LayerRow
+              key={item.id}
+              item={item}
+              index={index}
+              layerCount={layerCount}
+              active={selectedLayerIds.includes(item.id)}
+              busy={busy}
+              showVisibilityToggle={false}
+              drag={dragPropsOf(item.id)}
+              onSelect={onToggleSelect}
+              onToggleVisibility={() => undefined}
+              onToggleLock={onToggleLock}
+              onReorder={onReorder}
+            />
+          ))}
+        </ul>
+      </Disclosure>
+    </li>
+  )
+}
+
 export const LayerTree: React.FC<LayerTreeProps> = ({
   state,
   selectedLayerIds,
   activeLayerId,
+  activeLayerStateId = null,
   busy,
   onToggleSelect,
   onToggleVisibility,
@@ -363,6 +441,31 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
   const activeLayer = state.items.find((item) => item.id === activeLayerId) ?? null
   const ordered = state.items.map((item, index) => ({ item, index })).reverse()
   const { dragPropsOf, clearDrop } = useLayerDrag(ordered, onReorder)
+  const layerStates = state.layerStates ?? []
+  const stateLayerIds = new Set(layerStates.flatMap((definition) => definition.showLayerIds))
+  for (const item of state.items) {
+    if (item.source?.kind === 'layer_state') stateLayerIds.add(item.id)
+  }
+  const baseOrdered = ordered.filter(({ item }) => !stateLayerIds.has(item.id))
+  const stateGroups = layerStates.map((definition) => ({
+    definition,
+    items: ordered.filter(({ item }) => definition.showLayerIds.includes(item.id))
+  }))
+  const ungroupedStateLayers = ordered.filter(
+    ({ item }) =>
+      stateLayerIds.has(item.id) &&
+      !layerStates.some((definition) => definition.showLayerIds.includes(item.id))
+  )
+  const activeState = layerStates.find((definition) => definition.id === activeLayerStateId) ?? null
+  const hiddenByState = new Set(activeState?.hideLayerIds ?? [])
+  const visible = resolveLayerVisibility(state, activeLayerStateId)
+  const baseCount = state.items.filter(
+    (item) => !stateLayerIds.has(item.id) && item.source?.kind !== 'missing_layer'
+  ).length
+  const missingCount = state.items.filter(
+    (item) => !stateLayerIds.has(item.id) && item.source?.kind === 'missing_layer'
+  ).length
+  const stateLayerCount = state.items.length - baseCount - missingCount
 
   const clearDropOutsideList = (event: React.DragEvent<HTMLUListElement>): void => {
     const next = event.relatedTarget
@@ -374,14 +477,16 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
     <section className={`${styles.card} ${styles.layerPanel}`} aria-label="图层">
       <header className={styles.layerHeader}>
         <h2 className={styles.layerTitle}>图层</h2>
-        <span className={styles.layerCountLabel}>{state.items.length} 层</span>
+        <span className={styles.layerCountLabel} data-testid="layer-count-summary">
+          {state.items.length} 层 · 基础 {baseCount} / 补层 {missingCount} / 表情 {stateLayerCount}
+        </span>
         <span className={styles.layerHeaderSpacer} aria-hidden="true" />
       </header>
       {ordered.length === 0 ? (
         <p className={styles.muted}>没有匹配的图层。</p>
       ) : (
         <ul className={styles.layerList} aria-label="图层列表" onDragLeave={clearDropOutsideList}>
-          {ordered.map(({ item, index }) => (
+          {baseOrdered.map(({ item, index }) => (
             <LayerRow
               key={item.id}
               item={item}
@@ -389,6 +494,9 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
               layerCount={state.items.length}
               active={selectedLayerIds.includes(item.id)}
               busy={busy}
+              stateHidden={
+                hiddenByState.has(item.id) || (activeState !== null && item.visible && !visible.has(item.id))
+              }
               drag={dragPropsOf(item.id)}
               onSelect={onToggleSelect}
               onToggleVisibility={onToggleVisibility}
@@ -396,6 +504,44 @@ export const LayerTree: React.FC<LayerTreeProps> = ({
               onReorder={onReorder}
             />
           ))}
+          {stateGroups.map(({ definition, items }) => (
+            <LayerStateGroup
+              key={definition.id}
+              definition={definition}
+              items={items}
+              layerCount={state.items.length}
+              selectedLayerIds={selectedLayerIds}
+              activeLayerStateId={activeLayerStateId}
+              busy={busy}
+              activeLayerId={activeLayerId}
+              dragPropsOf={dragPropsOf}
+              onToggleSelect={onToggleSelect}
+              onToggleLock={onToggleLock}
+              onReorder={onReorder}
+            />
+          ))}
+          {ungroupedStateLayers.length === 0 ? null : (
+            <LayerStateGroup
+              definition={{
+                id: 'ungrouped',
+                label: '未分组',
+                showLayerIds: [],
+                hideLayerIds: [],
+                source: 'manual',
+                editRunId: ''
+              }}
+              items={ungroupedStateLayers}
+              layerCount={state.items.length}
+              selectedLayerIds={selectedLayerIds}
+              activeLayerStateId={activeLayerStateId}
+              busy={busy}
+              activeLayerId={activeLayerId}
+              dragPropsOf={dragPropsOf}
+              onToggleSelect={onToggleSelect}
+              onToggleLock={onToggleLock}
+              onReorder={onReorder}
+            />
+          )}
         </ul>
       )}
       <LayerTreeFooter

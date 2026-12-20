@@ -4,11 +4,19 @@ import {
   type PromptSpecV2,
   type PromptSuggestionOutput
 } from '@agent2live/contracts'
+import { USER_FACING_CONCLUSION_GUIDELINES } from '@agent2live/agent-runtime'
 import type { ChatContentPart, ChatMessage } from '@agent2live/providers'
 import { AppError } from '../../../platform/errors'
 import { applyPromptOperations } from './apply-operations'
 import { briefToContextText } from './brief-projection'
 import { normalizeText } from './normalize'
+
+export const PROMPT_SUGGESTION_SYSTEM_PROMPT = [
+  'You edit structured prompt data. Return strict JSON only, never markdown.',
+  'warnings are short Simplified Chinese (zh-CN) notes shown directly to the user: when no operation is needed or a constraint limits the edit, explain the outcome and a concrete next step without internal ids, field names or error codes.',
+  '',
+  USER_FACING_CONCLUSION_GUIDELINES
+].join('\n')
 
 const BRIEF_BLOCK_PREFIX = 'brief.'
 
@@ -121,7 +129,7 @@ export function buildSuggestionPrompt(
     messages: [
       {
         role: 'system',
-        content: 'You edit structured prompt data. Return strict JSON only, never markdown.'
+        content: PROMPT_SUGGESTION_SYSTEM_PROMPT
       },
       { role: 'user', content }
     ]

@@ -112,3 +112,64 @@ describe('composeLayerDocumentPsd', () => {
     })
   })
 })
+
+describe('composeLayerDocumentPsd layer states', () => {
+  it('keeps state-only and missing layers in the composed PSD', async () => {
+    const contents = new Map<string, Buffer>([
+      ['ast_bottom', await solidPng(3, 3, [200, 20, 20, 255])],
+      ['ast_state', await solidPng(2, 2, [20, 200, 20, 255])],
+      ['ast_missing', await solidPng(2, 2, [20, 20, 200, 255])]
+    ])
+    const assets = {
+      openContent(assetId: string) {
+        const bytes = contents.get(assetId)
+        if (bytes === undefined) throw new Error(`missing ${assetId}`)
+        return { asset: { id: assetId, mediaType: 'image/png' }, bytes }
+      }
+    } as unknown as Pick<AssetService, 'openContent'>
+    const document = live2dLayerDocumentStateSchema.parse({
+      schema: 'live2d-layer-document/1',
+      sourceKind: 'psd_import',
+      width: 8,
+      height: 8,
+      bindingReadyPsdAssetId: 'psd_source',
+      previewSpace: 'layer',
+      items: [
+        item({ id: 'body', name: 'body', role: 'body', bbox: [0, 0, 3, 3], pixelAssetId: 'ast_bottom' }),
+        item({
+          id: 'hair_back',
+          name: 'hair back',
+          role: 'hair_back',
+          bbox: [1, 1, 3, 3],
+          pixelAssetId: 'ast_missing',
+          source: { kind: 'missing_layer' }
+        }),
+        item({
+          id: 'eyes_closed',
+          name: 'eyes closed',
+          role: 'eyes',
+          bbox: [2, 2, 4, 4],
+          pixelAssetId: 'ast_state',
+          visible: false,
+          source: { kind: 'layer_state' }
+        })
+      ],
+      layerStates: [
+        {
+          id: 'eyes.closed',
+          label: '闭眼',
+          showLayerIds: ['eyes_closed'],
+          hideLayerIds: [],
+          source: 'auto',
+          editRunId: 'l2drun_1'
+        }
+      ],
+      validation: { passed: true, blockers: [], warnings: [] }
+    })
+    const composed = await composeLayerDocumentPsd({ assets }, document)
+    expect(composed).not.toBeNull()
+    const parsed = parsePsdBytes({ bytes: composed! })
+    expect(parsed.layers.map((layer) => layer.name)).toEqual(['body', 'hair back', 'eyes closed'])
+    expect(parsed.layers.map((layer) => layer.visible)).toEqual([true, true, false])
+  })
+})

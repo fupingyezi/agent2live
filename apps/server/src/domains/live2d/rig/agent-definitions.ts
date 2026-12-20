@@ -7,11 +7,12 @@ import {
   rigOperationsSchema,
   type RigOperation
 } from '@agent2live/contracts'
-import type {
-  AgentDefinition,
-  ContextProjection,
-  ContextSection,
-  SingleAgentDefinition
+import {
+  USER_FACING_CONCLUSION_GUIDELINES,
+  type AgentDefinition,
+  type ContextProjection,
+  type ContextSection,
+  type SingleAgentDefinition
 } from '@agent2live/agent-runtime'
 import { RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_READ_STATE_TOOL_ID } from './agent-tools'
 
@@ -187,8 +188,11 @@ const RIG_OPTIMIZE_SYSTEM_PROMPT = [
   'Call rig.validate with the exact operations to inspect structured issues. Fix every block issue; handle warnings if they matter, or explain deliberate warnings in the summary.',
   'Call rig.preview_proposals with the exact operations before answering; the isolated preview must render. Treat preview or validation tool errors as feedback and adjust the operations or return an evidence-based empty result.',
   'If the real cause is layer pixels, layer ownership or missing layers, do not fake a rig fix: return operations=[] and set evidence.rootCause to {"stage":"layers","layerIds":[...],"summary":"...","region":"..."} describing the layer problem.',
+  'intent and evidence.summary are user-facing zh-CN conclusions. evidence.rootCause.summary is also user-facing: describe the layer problem in plain zh-CN without ids; keep layerIds, region and stage in their own fields. When provided, region is a short zh-CN location description such as 刘海与左眼之间, not coordinates or ids.',
   'Do not write the rig document directly, accept candidates or return markdown. Return ONLY one JSON object matching the proposal contract: {"intent":"...","operations":[...],"evidence":{"summary":"...","previewAssetIds":["..."],"rootCause":...}}.',
-  'Return operations=[] with an evidence-based summary only when no safe applicable change can be produced.'
+  'Return operations=[] with an evidence-based summary only when no safe applicable change can be produced; evidence.summary must then say what could not be done, why in user terms, and what to try next.',
+  '',
+  USER_FACING_CONCLUSION_GUIDELINES
 ].join('\n')
 
 const RIG_OPTIMIZE_MAX_OUTPUT_TOKENS = 32_768

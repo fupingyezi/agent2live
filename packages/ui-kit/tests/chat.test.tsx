@@ -159,6 +159,24 @@ describe('ChatMessage', () => {
     expect(messageCss).toMatch(/\.message:focus-within \.actions/s)
   })
 
+  it('renders after-content outside the bubble and before the action toolbar', () => {
+    render(
+      <ChatMessage
+        align="start"
+        author="图层助手"
+        after={<div data-testid="message-result">结果卡片</div>}
+        actions={<ChatMessageActions align="start" actions={[{ label: '复制' }]} />}
+      >
+        已生成图层改动，请在下方审查。
+      </ChatMessage>
+    )
+
+    const card = screen.getByTestId('message-result')
+    const toolbar = screen.getByRole('toolbar', { name: '消息操作' })
+    expect(card.closest('p')).toBeNull()
+    expect(card.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('reuses the assistant star mark across AI surfaces', () => {
     render(<ChatAssistantMark />)
 

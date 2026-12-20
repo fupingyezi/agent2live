@@ -769,7 +769,8 @@ interface ToolSpecification<Input, Output> {
   `prompt-sync-proposal/1`、`artwork-generation-result/1`
 - 立绘准备：`live2d-preparation-audit/1`、`live2d-preparation-plan/1`、
   `live2d-preparation-ready-art/1`、`live2d-board-prompt/1`、`live2d-board-generation/1`
-- 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-validation/1`（`layer.validate` 工具结果），
+- 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-state/1`、`live2d-layer-validation/1`
+  （`layer.validate` 工具结果）、`live2d-board-list/1` / `live2d-board-view/1`（角色板参考工具结果），
   以及导入与分解使用的图层文档 / 分解 schema
 - 绑定：`live2d-rig-agent-proposal/1`、`live2d-rig-validation/1`（`rig.validate` 工具结果）
 - 通用：调试对话 `agent-debug-chat/1` 与会话摘要 `agent-session-summary/1`
@@ -905,10 +906,36 @@ adapter：安全应用校验 + 基底 hash + 证据校验 + 预览渲染 → Liv
 - adapter 收尾保留基底 hash/文档结构、证据资产、操作批次（含锁定层与切分线约束）与预览渲染；
   不再检查 verify 子 run、目标范围或 `validation.passed`。`edit_runs.accept` 只校验
   `preview_ready`、基底 row version/hash、candidateState schema 与状态 CAS。
+- `targetLayerIds` 可为空数组，表示整篇图层文档范围；非空时目标层只能是冻结文档中的已有图层，
+  scope warning 只针对目标层以外的既有图层操作。
 - 候选 UI 只展示摘要、预览与接受/拒绝/微调；内部校验列表与非必需警告不进入候选卡。
   `layerCandidateDiff` 按公共图层相对排名比较，插入/删除不误报既有图层，真实重排仍被识别。
 
-### 9.2 绑定优化单 Agent 工具循环
+### 9.2 图层状态与补层单 Agent 工具循环
+
+`live2d.layers.state` 是 `kind: 'single'` 单 Agent 定义（与图层区共用定义版本 `7.0.0`），由 PSD 内
+「一键生成脸部表情」按钮手动发起，用于生成表情状态与补层。冻结上下文包含当前图层文档、准备文档的角色板参考资产
+`boardReferenceAssets`、目标要求与允许参考资产白名单；不要求目标层或选区。工具与流程：
+
+```text
+document.read（含 layerStates 与 source.kind）/ board.list / board.view（冻结参考裁剪，输出绑定本次运行）
+asset.generate（每次 ask 审批，referenceAssetIds 只能来自冻结参考资产白名单）
+layer.preview（可指定 activeLayerStateId）/ layer.validate（校验 add_layer/add_layer_state）
+  ↓
+最终 proposal（live2d-layer-state/1：schemaVersion + results[]）
+  ↓
+adapter 逐条校验资产与操作 → 每条 ready 结果生成独立 Live2DEditRun（candidate_operations_json）
+并预渲染整张 PSD 合成（before 中性 / after 激活新增状态或中性）；failed 结果记录 failed 行
+```
+
+- 输出只有 `results[]`，每个元素是一个子任务结果（`id/kind/label/status/hideLayerIds/newLayers/evidence`），
+  不是同一任务的多个备选；`failed` 必须带 `failureReason`。
+- 仅追加 `add_layer` 与 `add_layer_state`：状态层默认 `visible=false`、`source.kind='layer_state'`；
+  缺失层 `visible=true`、`source.kind='missing_layer'` 并带 `afterLayerId` 插入锚点；不覆盖基础层。
+- 入口只保留 PSD AI 图层助手输入框上方的「一键生成脸部表情」按钮；运行输出经 `LayerStateAdapter`
+  收尾，多个结果可分别接受/拒绝。
+
+### 9.3 绑定优化单 Agent 工具循环
 
 `live2d.rig.optimize` 是 `kind: 'single'` 单 Agent 定义（定义版本 `3.0.0`）：
 
@@ -943,6 +970,17 @@ adapter：安全应用校验 + 基底 hash + 预览渲染 → Live2DEditRun → 
   不阻断候选落库、展示和用户接受；阶段验收条与准备阶段风险决策保持显式用户/产品语义。
 - 冻结任务键（如 projectVersionId/documentId/intent/baseContentHash 等）仍在运行上下文与快照中
   冻结；工具只操作运行绑定文档。
+
+### 9.4 面向用户的结论字段
+
+所有会产生用户可见文本的 Agent 定义共用 `@agent2live/agent-runtime` 的
+`USER_FACING_CONCLUSION_GUIDELINES`，覆盖候选 `intent`、`evidence.summary`、状态 `label` /
+`failureReason`、绑定 `evidence.rootCause.summary`、准备阶段审计 `message` / `summary`、规划
+`summary`、提示词建议/同步/反推的 `warnings` 与调试对话 `message`。规则参照成熟编码 Agent
+Harness 的结论写法：先结果后细节，用完整自然的简体中文句子，只保留用户决策所需的信息，失败时
+说明未完成事项、用户可理解的原因和下一步建议；工具名、字段名、错误码、标识符、坐标、像素数与
+英文状态词只留在结构化字段，用户明确要求诊断时例外。`live2d.layers.optimize` 的绑定 Skill
+要求模型按同一规范填写 `intent` 与 `evidence.summary`。
 
 ## 10. 运行中的人机交互
 

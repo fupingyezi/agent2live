@@ -106,6 +106,7 @@ import {
   layerCandidatePsdFromAsset,
   LayerAgentAdapter,
   LayerAgentService,
+  LayerStateAdapter,
   LayerPreviewService,
   Live2DBuildJobService,
   Live2DBuildService,
@@ -483,7 +484,7 @@ export function createServices(deps: ServiceDeps): Services {
     if (document.kind !== 'layers') {
       throw new Error('layers.import_psd requires a layers document')
     }
-    live2dDocuments.applyEdit(
+    const updated = live2dDocuments.applyEdit(
       document.id,
       { state, source: 'manual', editRunId: null },
       document.rowVersion,
@@ -809,6 +810,14 @@ export function createServices(deps: ServiceDeps): Services {
     assets,
     audit
   })
+  const live2dLayerStateAdapter = new LayerStateAdapter({
+    db,
+    documents: live2dDocuments,
+    editRuns: live2dEditRuns,
+    previews: live2dLayerPreviews,
+    assets,
+    audit
+  })
   const live2dLayerAgent = new LayerAgentService({
     db,
     documents: live2dDocuments,
@@ -817,7 +826,8 @@ export function createServices(deps: ServiceDeps): Services {
     assets,
     connections: providerConnections,
     agent: agent.harness,
-    adapter: live2dLayerAgentAdapter
+    adapter: live2dLayerAgentAdapter,
+    stateAdapter: live2dLayerStateAdapter
   })
   // 已完成但候选未落库的助手运行在启动后补齐；失败只记录，不阻断服务启动。
   void live2dLayerAgent.reconcile().catch((error: unknown) => {

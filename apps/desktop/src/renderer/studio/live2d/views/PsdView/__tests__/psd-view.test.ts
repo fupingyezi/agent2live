@@ -9,8 +9,10 @@ import {
   simplifyCutPathPoints,
   documentPointFromClient,
   documentPointToLayer,
+  candidateOperationsPreview,
   formatPixelCount,
   layerCandidateAcceptBlockReason,
+  layerStateCandidateInfo,
   layerCandidateComparison,
   layerCandidateDiff,
   layerCandidateDiffCounts,
@@ -95,6 +97,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
   return {
     id: 'run-candidate',
     agentRunId: 'agent-run-1',
+    resultId: 'default',
     documentId: 'doc-layers',
     intent: 'soften the face',
     operationSource: 'ai',
@@ -105,6 +108,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     baseContentHash: 'hash-1',
     context: {},
     candidateState: state(),
+    candidateOperations: null,
     beforeAssetIds: [],
     afterAssetIds: ['asset-after'],
     evidence: {},
@@ -613,5 +617,162 @@ describe('cut path draft helpers', () => {
       '切分线中间不能碰到图层边缘'
     )
     expect(cutPathFailureMessage('something else')).toBe('切分线无效，请重新绘制')
+  })
+})
+
+describe('layer states in psd view helpers', () => {
+  function stateLayerDocument(): Live2DLayerDocumentState {
+    const base = state()
+    return {
+      ...base,
+      items: [
+        ...base.items,
+        {
+          id: 'eyes_closed',
+          name: '闭眼',
+          role: 'eyes',
+          bbox: [0, 0, 32, 32],
+          visible: false,
+          opacity: 1,
+          blendMode: 'normal',
+          previewAssetId: 'preview-eyes-closed',
+          locked: false,
+          source: { kind: 'layer_state' }
+        }
+      ],
+      layerStates: [
+        {
+          id: 'eyes.closed',
+          label: '闭眼',
+          showLayerIds: ['eyes_closed'],
+          hideLayerIds: ['eyes'],
+          source: 'auto',
+          editRunId: 'edit-run-1'
+        }
+      ]
+    }
+  }
+
+  it('paints neutral and active state visibility from layerStates', () => {
+    const drawn: string[] = []
+    const surface: LayerPaintSurface = {
+      globalAlpha: 1,
+      drawImage(image) {
+        drawn.push((image as unknown as { id: string }).id)
+      }
+    }
+    const document = stateLayerDocument()
+    const images = new Map<string, { id: string }>([
+      ['preview-body', { id: 'body' }],
+      ['preview-face', { id: 'face' }],
+      ['preview-eyes', { id: 'eyes' }],
+      ['preview-mouth', { id: 'mouth' }],
+      ['preview-eyes-closed', { id: 'eyes_closed' }]
+    ])
+    paintDocumentLayers(surface, document, (assetId) => images.get(assetId) as unknown as CanvasImageSource)
+    expect(drawn).toEqual(['body', 'face', 'eyes', 'mouth'])
+    drawn.length = 0
+    paintDocumentLayers(
+      surface,
+      document,
+      (assetId) => images.get(assetId) as unknown as CanvasImageSource,
+      'eyes.closed'
+    )
+    expect(drawn).toEqual(['body', 'face', 'mouth', 'eyes_closed'])
+  })
+
+  it('applies candidate operations to the current state and identifies state candidates', () => {
+    const base = state()
+    const stateCandidate = candidate({
+      candidateState: null,
+      proposalSchema: 'live2d-layer-state/1',
+      context: { resultId: 'eyes.closed', kind: 'add_layer_state', label: '闭眼', source: 'auto' },
+      candidateOperations: [
+        {
+          type: 'add_layer',
+          layer: {
+            id: 'layer_closed',
+            name: '闭眼',
+            role: 'eyes',
+            bbox: [0, 0, 32, 32],
+            visible: false,
+            opacity: 1,
+            blendMode: 'normal',
+            previewAssetId: 'asset-preview-closed',
+            pixelAssetId: 'asset-pixel-closed',
+            locked: false,
+            source: { kind: 'layer_state' }
+          }
+        },
+        {
+          type: 'add_layer_state',
+          state: {
+            id: 'eyes.closed',
+            label: '闭眼',
+            showLayerIds: ['layer_closed'],
+            hideLayerIds: ['eyes'],
+            source: 'auto'
+          }
+        }
+      ],
+      beforeAssetIds: ['asset-before'],
+      afterAssetIds: ['asset-after']
+    })
+    const preview = candidateOperationsPreview(base, stateCandidate)
+    expect(preview?.activeLayerStateId).toBe('eyes.closed')
+    expect(preview?.state.items.some((item) => item.id === 'layer_closed')).toBe(true)
+    expect(preview?.state.layerStates?.[0]).toMatchObject({ id: 'eyes.closed', label: '闭眼' })
+    expect(layerStateCandidateInfo(stateCandidate)).toMatchObject({
+      resultId: 'eyes.closed',
+      label: '闭眼',
+      kind: 'add_layer_state'
+    })
+  })
+
+  it('does not block operation candidates whose frozen base row moved while operations still apply', () => {
+    const base = state()
+    const operationsCandidate = candidate({
+      candidateState: null,
+      proposalSchema: 'live2d-layer-state/1',
+      baseRowVersion: 1,
+      baseContentHash: 'old-hash',
+      candidateOperations: [
+        {
+          type: 'add_layer',
+          layer: {
+            id: 'layer_missing',
+            name: '后发',
+            role: 'hair_back',
+            bbox: [0, 0, 32, 32],
+            visible: true,
+            opacity: 1,
+            blendMode: 'normal',
+            previewAssetId: 'asset-preview',
+            locked: false,
+            source: { kind: 'missing_layer' }
+          },
+          afterLayerId: 'face'
+        }
+      ],
+      beforeAssetIds: ['asset-before'],
+      afterAssetIds: ['asset-after']
+    })
+    expect(layerCandidateAcceptBlockReason(operationsCandidate, documentOf(base))).toBeNull()
+    const broken = candidate({
+      ...operationsCandidate,
+      candidateOperations: [
+        {
+          type: 'add_layer_state',
+          state: {
+            id: 'broken',
+            label: '坏',
+            showLayerIds: ['missing_layer'],
+            hideLayerIds: [],
+            source: 'auto'
+          }
+        }
+      ]
+    })
+    expect(layerCandidateAcceptBlockReason(broken, documentOf(base))).toContain('无法应用')
   })
 })

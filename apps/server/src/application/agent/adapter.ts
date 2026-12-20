@@ -32,6 +32,7 @@ import {
   type ToolHook,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
+import { ProviderError } from '@agent2live/providers'
 import type { AgentDomainRegistration, AgentInvocationTracker } from '../../platform/agent/contracts'
 import { AppError } from '../../platform/errors'
 import type { AssetService } from '../../platform/services/assets'
@@ -135,9 +136,19 @@ function createHostToolHooks(logger: DebugLogger | undefined): ToolHook[] {
   ]
 }
 
-/** 宿主业务错误在这里归一化为运行时错误，保留稳定错误码与结构化 details。 */
-const normalizeAgentToolError: ToolErrorNormalizer = (error) =>
-  error instanceof AppError ? new AgentRuntimeError(error.code, error.details) : null
+/** 宿主业务错误与 Provider 错误在这里归一化为运行时错误，保留稳定错误码与结构化 details。 */
+export const normalizeAgentToolError: ToolErrorNormalizer = (error) => {
+  if (error instanceof AppError) return new AgentRuntimeError(error.code, error.details)
+  if (error instanceof ProviderError) {
+    return new AgentRuntimeError(error.code, {
+      detail: error.message,
+      ...(error.providerStatus === null ? {} : { providerStatus: error.providerStatus }),
+      ...(error.providerCode === null ? {} : { providerCode: error.providerCode }),
+      ...(error.providerMessage === null ? {} : { providerMessage: error.providerMessage })
+    })
+  }
+  return null
+}
 
 /** 资产内容按 id 解析为模型可消费的图片分片，hash 与存储层的 sha256 一致以便重放校验。 */
 export function createServerMediaResolver(input: { assets: AssetService }): MediaResolver {

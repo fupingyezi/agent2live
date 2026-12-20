@@ -176,3 +176,49 @@ export function projectAgentMessages(
     answer: answerEntry?.text ?? null
   }
 }
+
+export interface RunCandidatePlacement<TCandidate> {
+  /** 按助手消息 id 归组的候选，供消息内渲染。 */
+  byMessageId: Map<string, TCandidate[]>
+  /** 当前运行面板承接的候选。 */
+  currentRun: TCandidate[]
+  /** 找不到归属消息或运行面板的兜底候选。 */
+  unplaced: TCandidate[]
+}
+
+/**
+ * 将当前会话的候选按所属运行的助手消息分组：历史运行归对应消息，
+ * 当前运行交给运行面板，无法归属的候选保留为兜底，避免卡片与消息分离。
+ */
+export function placeRunCandidates<TCandidate>(
+  messages: readonly AgentSessionMessage[],
+  displays: readonly AgentMessageDisplay[],
+  candidates: readonly TCandidate[],
+  runId: string | null,
+  runIdOf: (candidate: TCandidate) => string
+): RunCandidatePlacement<TCandidate> {
+  const runIdByMessageId = new Map(messages.map((message) => [message.id, message.runId]))
+  const grouped = new Map<string, TCandidate[]>()
+  for (const candidate of candidates) {
+    const candidateRunId = runIdOf(candidate)
+    const current = grouped.get(candidateRunId)
+    if (current === undefined) grouped.set(candidateRunId, [candidate])
+    else current.push(candidate)
+  }
+  const byMessageId = new Map<string, TCandidate[]>()
+  const attached = new Set<string>()
+  for (const display of displays) {
+    if (display.role !== 'assistant') continue
+    const messageRunId = runIdByMessageId.get(display.id)
+    if (messageRunId === undefined) continue
+    const items = grouped.get(messageRunId)
+    if (items !== undefined && items.length > 0) byMessageId.set(display.id, items)
+    attached.add(messageRunId)
+  }
+  if (runId !== null) attached.add(runId)
+  return {
+    byMessageId,
+    currentRun: runId === null ? [] : (grouped.get(runId) ?? []),
+    unplaced: candidates.filter((candidate) => !attached.has(runIdOf(candidate)))
+  }
+}

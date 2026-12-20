@@ -6,6 +6,7 @@ import type {
   Live2DBoardPromptReplaceInput,
   Live2DBoardSourceUploadResult,
   StartLive2DLayerAgentRunInput,
+  StartLive2DLayerStateRunInput,
   StartLive2DRigAgentRunInput,
   StartLive2DSeeThroughRunInput,
   StartModelBuildInput
@@ -286,6 +287,27 @@ export function startLayerAgentRun(
     sessionId: string
     model: { connectionId: string; modelId: string }
   }>(`/api/v1/live2d-documents/${encodeURIComponent(documentId)}/layer-agent-runs`, {
+    method: 'POST',
+    body: input,
+    idempotencyKey
+  })
+}
+
+/** 生成表情与补层只创建一次状态运行；多个子任务结果由运行收尾拆成独立候选。 */
+export function startLayerStateRun(
+  documentId: string,
+  input: StartLive2DLayerStateRunInput,
+  idempotencyKey = newIdempotencyKey()
+): Promise<{
+  agentRunId: string
+  sessionId: string
+  model: { connectionId: string; modelId: string }
+}> {
+  return live2dApi.request<{
+    agentRunId: string
+    sessionId: string
+    model: { connectionId: string; modelId: string }
+  }>(`/api/v1/live2d-documents/${encodeURIComponent(documentId)}/layer-state-runs`, {
     method: 'POST',
     body: input,
     idempotencyKey

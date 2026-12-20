@@ -202,25 +202,34 @@ describe('createLayerAssetGenerateCallback', () => {
       }
     } as unknown as LayerAssetGenerateCallbackDeps['connections']
     let selectedModel = ''
-    const image = Buffer.from('not-decoded-by-this-test')
+    let requestedSize = ''
+    const image = await sharp({
+      create: { width: 1024, height: 1024, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 1 } }
+    })
+      .png()
+      .toBuffer()
+    let ingestedBytes: Buffer | null = null
     const callback = createLayerAssetGenerateCallback({
       connections,
       registry: {
         async image(_connectionId: string, selection: { modelId: string }) {
           selectedModel = selection.modelId
           return {
-            generate: async () => ({
-              model: selection.modelId,
-              images: [
-                {
-                  data: image,
-                  mimeType: 'image/png',
-                  sha256: sha256Hex(image),
-                  width: 100,
-                  height: 100
-                }
-              ]
-            })
+            generate: async (request: { size: string }) => {
+              requestedSize = request.size
+              return {
+                model: selection.modelId,
+                images: [
+                  {
+                    data: image,
+                    mimeType: 'image/png',
+                    sha256: sha256Hex(image),
+                    width: 1024,
+                    height: 1024
+                  }
+                ]
+              }
+            }
           }
         }
       } as unknown as LayerAssetGenerateCallbackDeps['registry'],
@@ -228,20 +237,25 @@ describe('createLayerAssetGenerateCallback', () => {
         openContent() {
           throw new Error('no references expected')
         },
-        async ingestGenerated() {
+        async ingestGenerated(input: { bytes: Buffer }) {
+          ingestedBytes = input.bytes
           return {
-            asset: { id: 'ast_generated', mediaType: 'image/png', width: 100, height: 100 }
+            asset: { id: 'ast_generated', mediaType: 'image/png', width: 32, height: 26 }
           }
         }
       } as unknown as LayerAssetGenerateCallbackDeps['assets']
     })
 
-    await callback(
-      { documentId: 'doc_layers', prompt: 'generate', width: 100, height: 100 },
+    const result = await callback(
+      { documentId: 'doc_layers', prompt: 'generate', width: 32, height: 26 },
       { runId: 'arun_layer', signal: new AbortController().signal }
     )
 
     expect(selectedModel).toBe('image-default')
+    expect(requestedSize).toBe('1024x1024')
+    const metadata = await sharp(ingestedBytes!).metadata()
+    expect(metadata).toMatchObject({ format: 'png', width: 32, height: 26 })
+    expect(result).toMatchObject({ assetId: 'ast_generated', width: 32, height: 26 })
   })
 })
 

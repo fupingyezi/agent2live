@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import {
+  BOARD_REFERENCE_ASSET_ROLES,
   LIVE2D_BOARD_GENERATION_SCHEMA,
   LIVE2D_BOARD_PROMPT_SCHEMA,
   live2dBoardGenerationSchema,
@@ -13,15 +14,17 @@ import {
   type Live2DDocumentDto,
   type TargetRequirements
 } from '@agent2live/contracts'
-import type {
-  AgentDefinition,
-  AgentOutputGuardInput,
-  AgentOutputGuardResult,
-  ContextSection,
-  SingleAgentDefinition,
-  WorkflowAgentDefinition
+import {
+  USER_FACING_CONCLUSION_GUIDELINES,
+  type AgentDefinition,
+  type AgentOutputGuardInput,
+  type AgentOutputGuardResult,
+  type ContextSection,
+  type SingleAgentDefinition,
+  type WorkflowAgentDefinition
 } from '@agent2live/agent-runtime'
 import { normalizeText } from '../../prompt'
+import { parseBoardPromptSections, type BoardReferencePrompt } from './board-prompt-sections'
 import {
   LIVE2D_BOARD_GENERATE_TOOL_ID,
   IMAGE_GENERATE_TOOL_ID,
@@ -354,16 +357,21 @@ const AUDIT_MODEL_SYSTEM_PROMPT = [
   'Each check uses exactly these keys: id, status, message, confidence, and optional evidence. Status is pass, warning, blocker, or needs_user.',
   'Report checks using only the twelve fixed ids: canvas.bounds, resolution.min, background.separability, color.separation, subject.count, layout.montage, pose.occlusion, body.range, expression.info, text.presence, props.risk, identity.anchors.',
   'Do not repeat an id, and do not report checks absent from the image.',
-  'identityAnchors are short visual traits that must survive layer preparation. Never invent traits absent from the image.'
+  'identityAnchors are short visual traits that must survive layer preparation. Never invent traits absent from the image.',
+  'Write every check message and the summary in Simplified Chinese (zh-CN) for the user, following the user-facing conclusion rules below. Describe the visible evidence and what the user should check or fix next; keep ids and status values only in their structured fields.',
+  '',
+  USER_FACING_CONCLUSION_GUIDELINES
 ].join('\n')
 
 const PLAN_SYSTEM_PROMPT = [
   'You write a strict production specification for a Live2D layer-ready artwork.',
-  'Write summary in Simplified Chinese (zh-CN) for the user: 1-2 sentences describing the plan and any constraint that changes the outcome.',
+  'Write summary in Simplified Chinese (zh-CN) for the user following the user-facing conclusion rules below: one or two complete sentences that state the plan first, then any constraint that changes the outcome. Do not mention schemas, ids, tool names or internal steps.',
   'Return ONLY a JSON object: {"schemaVersion":"live2d-preparation-plan/1","target":{...},"identityAnchors":[...],"promptBlocks":[{"id":"...","category":"...","text":"...","locked":true}],"negativeRules":[...],"summary":"..."}.',
   'Keep the requested target exactly as supplied. Identity anchors and prompt blocks must come from the preparation document and audit evidence.',
   'Negative rules must forbid cropping, merged subjects, occluded limbs, low-contrast color merges, text, montage layouts, and complex props.',
-  'Never include markdown fences or commentary outside the JSON object.'
+  'Never include markdown fences or commentary outside the JSON object.',
+  '',
+  USER_FACING_CONCLUSION_GUIDELINES
 ].join('\n')
 
 const READY_ART_SYSTEM_PROMPT = [
@@ -375,17 +383,22 @@ const READY_ART_SYSTEM_PROMPT = [
 ].join('\n')
 
 const BOARD_PROMPT_SYSTEM_PROMPT = [
-  'You write one complete production prompt for a single-character Live2D reference artwork.',
+  'You write one complete production prompt package for a single-character Live2D reference board.',
   'Return ONLY JSON: {"schemaVersion":"live2d-board-prompt/1","prompt":"..."}.',
   'The JSON prompt value must be written entirely in Simplified Chinese (zh-CN). Preserve an original-language proper noun only when the source artwork or source prompt explicitly establishes it.',
   'Use the supplied source artwork and source prompt as the identity authority. Preserve identity anchors such as face shape, eye color, hair style, hairstyle accessories, clothing and palette; do not invent character biography or world settings.',
   'Read the ## target section as hard constraints and reflect every field in the prompt: bodyRange (full_body / half_body / bust), requireHands, requireFeet, expressions, mouthShapes, motionRange, background and notes.',
   'If ## target is (none), infer the body range only from what is visible in the source artwork and never invent missing limbs: state that the framing follows the visible body range of the source artwork.',
-  'Composition: describe exactly one character in a neutral front-facing main view, centered and fully inside the frame, with clear limb separation, visible hands/feet when required, and explicit layer-separation cues for hair, face/eyes, mouth, body/clothing and accessories.',
-  'Expressions and mouth shapes are part-level semantics on the same single main view (for example eye open/closed, mouth closed/open); describe them as text only. Never request multiple reference images, multiple panels or separate expression sheets.',
-  'Background: follow target.background; keep transparent or plainly separable without scenery, props, floor shadows or text, so the character edge and layers can be separated cleanly.',
-  'When ## current-board-prompt exists, revise that complete prompt according to ## feedback and preserve unrelated facts. When it is (none), write a new complete prompt from ## target, ## source-prompt and the source artwork.',
-  'Prohibitions: no multi-panel sheet, grid, collage, multiple views, multiple characters, text, watermark, signature, logo, complex background, cropped limbs or merged subjects. The generated image must remain one layer-ready main view.',
+  'Split the prompt value into sections using exact bracketed headings 【...】 separated by blank lines. Required headings: 【主视图】, 【表情参考】 (or one 【表情参考：<expression>】 section per requested expression), 【配色参考】, 【视角参考】, 【局部细节参考】, 【遮挡参考】.',
+  'The 【主视图】 section is the layer-ready main image prompt: describe exactly one character in a neutral front-facing main view, centered and fully inside the frame, with clear limb separation, visible hands/feet when required, and explicit layer-separation cues for hair, face/eyes, mouth, body/clothing and accessories. Expressions and mouth shapes are part-level semantics on the same single main view (for example eye open/closed, mouth closed/open); describe them as text only without separate panels or expression sheets. Background: follow target.background; keep transparent or plainly separable without scenery, props, floor shadows or text, so the character edge and layers can be separated cleanly.',
+  'Each reference section becomes a separate image generation prompt, so write each one as a self-contained Chinese prompt for only that reference image. Keep the same character identity, hairstyle, outfit and palette, but do not copy or repeat the main view prompt, and make the reference images genuinely different from the main view and from each other:',
+  '- 【表情参考】: expression variation reference; if target.expressions lists expressions, write one 【表情参考：<expression>】 section per expression showing the same character with that expression; otherwise show neutral, closed-eyes and open-mouth expression studies.',
+  '- 【配色参考】: color palette reference board with clear swatches only (hair, skin, eyes, main and accent clothing colors, accessories); do not draw the full character pose.',
+  '- 【视角参考】: one three-quarter or side view reference of the same character for structure reference; do not repeat the front main view pose.',
+  '- 【局部细节参考】: close-up detail reference of face features, hair strands, hands or signature accessories only; do not draw the full body.',
+  '- 【遮挡参考】: hidden and occluded structure reference showing back hair, inner clothing, garment layers and front/back overlap for Live2D layer completion; do not repeat the full-body main view.',
+  'Prohibitions for the main view and reference images: no multi-panel sheet, grid, collage, multiple views, multiple characters, text, watermark, signature, logo, complex background, cropped limbs or merged subjects. Each image must contain only its own single subject.',
+  'When ## current-board-prompt exists, revise all sections according to ## feedback and preserve unrelated facts. When it is (none), write a new complete prompt from ## target, ## source-prompt and the source artwork.',
   'Never return prompt blocks, operations, markdown fences or commentary.'
 ].join('\n')
 
@@ -398,7 +411,7 @@ const BOARD_PROMPT_FORBIDDEN_PATTERNS: readonly RegExp[] = [
   /四视图/,
   /多角度/,
   /分镜/,
-  /角色设定图/,
+  /角色设定图(?!风格)/,
   /(?:两张|2\s*张)\s*(?:参考|参考图|立绘|图)/,
   /(?:闭眼|张嘴)[^。；\n]{0,12}(?:两张|两版|2\s*张|2\s*版)/,
   /multi[- ]?panel/i,
@@ -407,7 +420,7 @@ const BOARD_PROMPT_FORBIDDEN_PATTERNS: readonly RegExp[] = [
 ]
 
 const NEGATION_WINDOW =
-  /(?:不要|不得|禁止|避免|不能|无需|不画|不做|无须|不拆成|不拆为|不是|no\s+|never\s+|without\s+)[^。；\n]{0,12}$/i
+  /(?:不要|不得|禁止|避免|不能|无需|不画|不做|不制作|不采用|不使用|不生成|不呈现|不包含|无须|不拆成|不拆为|不是|no\s+|never\s+|without\s+)[^。；\n]{0,12}$/i
 
 function hasUnnegatedMatch(text: string, pattern: RegExp): boolean {
   const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
@@ -419,6 +432,100 @@ function hasUnnegatedMatch(text: string, pattern: RegExp): boolean {
   return false
 }
 
+function normalizedPrompt(text: string): string {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+function promptIssue(code: string, message: string): AgentOutputGuardResult['issues'][number] {
+  return { code, path: 'prompt', message }
+}
+
+function mainPromptIssues(mainPrompt: string): AgentOutputGuardResult['issues'] {
+  const issues: AgentOutputGuardResult['issues'] = []
+  if (mainPrompt.length < 40) {
+    issues.push(
+      promptIssue('BOARD_PROMPT_TOO_SHORT', 'Prompt must be a complete production prompt, not a fragment.')
+    )
+  }
+  if (!/(主视图|正面)/.test(mainPrompt)) {
+    issues.push(promptIssue('BOARD_PROMPT_MISSING_VIEW', 'Prompt must describe one front-facing main view.'))
+  }
+  if (!/(背景|透明)/.test(mainPrompt)) {
+    issues.push(
+      promptIssue(
+        'BOARD_PROMPT_MISSING_BACKGROUND',
+        'Prompt must specify a transparent or separable background.'
+      )
+    )
+  }
+  if (BOARD_PROMPT_FORBIDDEN_PATTERNS.some((pattern) => hasUnnegatedMatch(mainPrompt, pattern))) {
+    issues.push(
+      promptIssue(
+        'BOARD_PROMPT_FORBIDDEN_LAYOUT',
+        'Prompt must not request multi-panel, multi-view, multi-image or grid layouts.'
+      )
+    )
+  }
+  return issues
+}
+
+function missingReferenceIssues(
+  references: readonly BoardReferencePrompt[]
+): AgentOutputGuardResult['issues'] {
+  const issues: AgentOutputGuardResult['issues'] = []
+  for (const role of BOARD_REFERENCE_ASSET_ROLES) {
+    if (!references.some((reference) => reference.role === role)) {
+      issues.push(
+        promptIssue('BOARD_PROMPT_MISSING_REFERENCE', `Prompt must include a ${role} reference section.`)
+      )
+    }
+  }
+  return issues
+}
+
+function duplicateReferenceIssues(
+  references: readonly BoardReferencePrompt[],
+  mainPrompt: string
+): AgentOutputGuardResult['issues'] {
+  const issues: AgentOutputGuardResult['issues'] = []
+  const mainNormalized = normalizedPrompt(mainPrompt)
+  const seen = new Map<string, string>()
+  if (mainNormalized.length > 0) seen.set(mainNormalized, 'main')
+  for (const reference of references) {
+    const normalized = normalizedPrompt(reference.prompt)
+    if (normalized.length < 20) {
+      issues.push(
+        promptIssue(
+          'BOARD_PROMPT_REFERENCE_TOO_SHORT',
+          `Reference prompt ${reference.label} must describe its own complete image.`
+        )
+      )
+      continue
+    }
+    const duplicate = seen.get(normalized)
+    if (duplicate !== undefined) {
+      issues.push(
+        promptIssue(
+          'BOARD_PROMPT_DUPLICATE_SECTION',
+          `Reference prompt ${reference.label} repeats ${duplicate}.`
+        )
+      )
+      continue
+    }
+    if (mainNormalized.length >= 40 && normalized.includes(mainNormalized)) {
+      issues.push(
+        promptIssue(
+          'BOARD_PROMPT_REFERENCE_REPEATS_MAIN',
+          `Reference prompt ${reference.label} must not repeat the main view prompt.`
+        )
+      )
+      continue
+    }
+    seen.set(normalized, reference.label)
+  }
+  return issues
+}
+
 async function boardPromptGuard({ value }: AgentOutputGuardInput): Promise<AgentOutputGuardResult> {
   const parsed = live2dBoardPromptSchema.safeParse(value)
   if (!parsed.success) {
@@ -427,39 +534,23 @@ async function boardPromptGuard({ value }: AgentOutputGuardInput): Promise<Agent
       issues: [{ code: 'BOARD_PROMPT_INVALID', path: '$', message: 'prompt must be a non-empty string' }]
     }
   }
-  const prompt = parsed.data.prompt.trim()
-  const issues: AgentOutputGuardResult['issues'] = []
-  if (prompt.length < 40) {
-    issues.push({
-      code: 'BOARD_PROMPT_TOO_SHORT',
-      path: 'prompt',
-      message: 'Prompt must be a complete production prompt, not a fragment.'
-    })
-  }
-  if (!/(主视图|正面)/.test(prompt)) {
-    issues.push({
-      code: 'BOARD_PROMPT_MISSING_VIEW',
-      path: 'prompt',
-      message: 'Prompt must describe one front-facing main view.'
-    })
-  }
-  if (!/(背景|透明)/.test(prompt)) {
-    issues.push({
-      code: 'BOARD_PROMPT_MISSING_BACKGROUND',
-      path: 'prompt',
-      message: 'Prompt must specify a transparent or separable background.'
-    })
-  }
-  for (const pattern of BOARD_PROMPT_FORBIDDEN_PATTERNS) {
-    if (hasUnnegatedMatch(prompt, pattern)) {
-      issues.push({
-        code: 'BOARD_PROMPT_FORBIDDEN_LAYOUT',
-        path: 'prompt',
-        message: 'Prompt must not request multi-panel, multi-view, multi-image or grid layouts.'
-      })
-      break
-    }
-  }
+  const sections = parseBoardPromptSections(parsed.data.prompt.trim())
+  const mainPrompt = sections.mainPrompt?.trim() ?? ''
+  const issues: AgentOutputGuardResult['issues'] = [
+    ...sections.unknownTitles.map((title) =>
+      promptIssue('BOARD_PROMPT_UNKNOWN_SECTION', `Unknown board prompt section: ${title}.`)
+    ),
+    ...(!sections.hasHeadings || mainPrompt.length === 0
+      ? [
+          promptIssue(
+            'BOARD_PROMPT_MISSING_SECTIONS',
+            'Prompt must contain 【主视图】 and reference sections.'
+          )
+        ]
+      : mainPromptIssues(mainPrompt)),
+    ...missingReferenceIssues(sections.references),
+    ...duplicateReferenceIssues(sections.references, mainPrompt)
+  ]
   return { ok: issues.length === 0, issues }
 }
 
@@ -565,7 +656,8 @@ export const live2dBoardGenerateDefinition: WorkflowAgentDefinition = {
   id: LIVE2D_BOARD_GENERATE_AGENT_ID,
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'workflow',
-  systemPrompt: 'Generate one single-character Live2D board image from the frozen prompt.',
+  systemPrompt:
+    'Generate one single-character Live2D board main view and its reference images from the frozen prompt.',
   allowedTools: [LIVE2D_BOARD_GENERATE_TOOL_ID],
   outputSchema: live2dBoardGenerationSchema,
   proposalSchema: LIVE2D_BOARD_GENERATION_SCHEMA,

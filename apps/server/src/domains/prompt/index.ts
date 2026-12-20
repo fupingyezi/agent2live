@@ -19,8 +19,13 @@ export {
   reverseContentHash,
   reverseMockProtocolMarker
 } from './engine/reverse'
-export { buildSuggestionPrompt, parseSuggestionOutput, validateSuggestionOutput } from './engine/suggestion'
-export { applyPromptSyncOutput, buildPromptSyncMessages } from './engine/sync'
+export {
+  PROMPT_SUGGESTION_SYSTEM_PROMPT,
+  buildSuggestionPrompt,
+  parseSuggestionOutput,
+  validateSuggestionOutput
+} from './engine/suggestion'
+export { PROMPT_SYNC_SYSTEM_PROMPT, applyPromptSyncOutput, buildPromptSyncMessages } from './engine/sync'
 export { applyPromptOperations } from './engine/apply-operations'
 
 /** 草稿、输入、提交、版本与 AI 结果的持久化入口。 */

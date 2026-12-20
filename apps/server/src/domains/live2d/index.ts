@@ -29,6 +29,7 @@ export {
 } from './layers/import-tools'
 export { LayerAgentAdapter } from './layers/layer-agent-adapter'
 export { LayerAgentService } from './layers/layer-agent-service'
+export { LayerStateAdapter } from './layers/layer-state-adapter'
 export { createLayerDocumentCandidate, layerCandidatePsdFromAsset } from './layers/layer-document'
 export { Live2DLayerImportService } from './layers/layer-imports'
 export { LayerPreviewService } from './layers/preview-service'
@@ -82,10 +83,14 @@ export { createLive2DHostDomain, LIVE2D_DOCUMENT_AGENT_SCOPE } from './agent-dom
 export type { AgentDomainRegistration } from './agent-domain'
 export {
   LAYER_OPTIMIZE_TOOL_IDS,
+  LAYER_STATE_TOOL_IDS,
   LIVE2D_LAYER_AGENT_SKILL_ID,
   LIVE2D_LAYER_AGENT_SKILL_VERSION,
+  LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
+  LIVE2D_LAYERS_STATE_ID,
   live2dLayerAgentDefinitions,
-  live2dLayerOptimizeDefinition
+  live2dLayerOptimizeDefinition,
+  live2dLayerStateDefinition
 } from './layers/agent-definitions'
 export { live2dPreparationAgentDefinitions } from './preparation/agent-definitions'
 export { live2dRigAgentDefinitions } from './rig/agent-definitions'

@@ -37,6 +37,8 @@ const COMPOSITE_CACHE_MAX_PIXELS = 16_777_216
 export interface PsdCanvasProps {
   state: Live2DLayerDocumentState
   activeLayerId: string | null
+  /** 预览时激活的图层状态；只影响画布合成，不写入文档。 */
+  activeLayerStateId?: string | null
   selectedLayerIds?: readonly string[]
   selection: PsdSelection | null
   selectionPreview: PsdSelection | null
@@ -442,6 +444,7 @@ function wandMaskForPoint(input: WandMaskInput): Uint8Array | null {
 
 interface CanvasFrameInput {
   state: Live2DLayerDocumentState
+  activeLayerStateId: string | null
   images: Map<string, HTMLImageElement>
   overlaySelection: PsdSelection | null
   selectedLayerIds: readonly string[]
@@ -463,7 +466,12 @@ function paintCanvasFrame(
   if (context === null) return
   context.clearRect(0, 0, input.state.width, input.state.height)
   if (composite === null) {
-    paintDocumentLayers(context, input.state, (assetId) => input.images.get(assetId))
+    paintDocumentLayers(
+      context,
+      input.state,
+      (assetId) => input.images.get(assetId),
+      input.activeLayerStateId
+    )
   } else {
     context.imageSmoothingQuality = 'high'
     context.drawImage(composite, 0, 0)
@@ -530,6 +538,7 @@ function handleCanvasKeyDown(event: React.KeyboardEvent<HTMLCanvasElement>, inpu
 export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   state,
   activeLayerId,
+  activeLayerStateId = null,
   selectedLayerIds = [],
   selection,
   selectionPreview,
@@ -768,14 +777,15 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     }
     compositeRef.current = canvas
     context.clearRect(0, 0, state.width, state.height)
-    paintDocumentLayers(context, state, (assetId) => images.get(assetId))
-  }, [state, images, cacheComposite])
+    paintDocumentLayers(context, state, (assetId) => images.get(assetId), activeLayerStateId)
+  }, [state, images, cacheComposite, activeLayerStateId])
 
   React.useEffect(() => {
     const canvas = canvasRef.current
     if (canvas === null) return
     paintCanvasFrame(canvas, cacheComposite ? compositeRef.current : null, {
       state,
+      activeLayerStateId,
       images,
       overlaySelection,
       selectedLayerIds,
@@ -789,6 +799,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     })
   }, [
     state,
+    activeLayerStateId,
     images,
     overlaySelection,
     selectedLayerIds,

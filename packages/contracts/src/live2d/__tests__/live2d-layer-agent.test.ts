@@ -26,6 +26,17 @@ describe('startLive2DLayerAgentRunInputSchema', () => {
     })
   })
 
+  it('accepts an empty target layer list as document-wide scope', () => {
+    expect(
+      startLive2DLayerAgentRunInputSchema.parse({
+        ...baseInput,
+        targetLayerIds: [],
+        selectionMaskAssetId: null,
+        selectionLayerId: null
+      })
+    ).toMatchObject({ targetLayerIds: [] })
+  })
+
   it('still accepts a layer-local pixel selection', () => {
     expect(
       startLive2DLayerAgentRunInputSchema.parse({

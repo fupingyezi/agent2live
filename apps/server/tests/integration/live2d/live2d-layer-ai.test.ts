@@ -1646,7 +1646,7 @@ describe('live2d layer candidate finalizer', () => {
     }
   })
 
-  it('compares the echoed intent after trimming and collapsing whitespace', async () => {
+  it('accepts a paraphrased model intent and records the original request', async () => {
     const ctx = await layerTestApp()
     const seed = await seedLive2DM0(ctx)
     const fixture = await seedLayerDocument(ctx, seed)
@@ -1655,11 +1655,13 @@ describe('live2d layer candidate finalizer', () => {
         fixture,
         proposal: {
           ...proposal(fixture, defaultOperations()),
-          intent: `  ${fixture.intent}  `
+          intent: '已按要求调整图层边缘'
         }
       })
       await ctx.services.live2dLayerAgent.reconcile()
-      expect(ctx.services.live2dEditRuns.findByAgentRunId(runId)).not.toBeNull()
+      const candidate = ctx.services.live2dEditRuns.findByAgentRunId(runId)
+      expect(candidate).not.toBeNull()
+      expect(candidate?.intent).toBe(fixture.intent)
     } finally {
       await ctx.close()
     }

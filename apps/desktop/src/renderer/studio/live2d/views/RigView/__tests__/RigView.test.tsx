@@ -102,8 +102,21 @@ const rigViewStyles = readFileSync(
 vi.mock('../../../components/assistant/AgentRunPanel', async () => {
   const react = await import('react')
   return {
-    AgentRunPanel: ({ runId, answer }: { runId: string; answer?: string | null }) =>
-      react.createElement('section', { 'data-testid': `agent-run-panel-${runId}` }, answer ?? null)
+    AgentRunPanel: ({
+      runId,
+      answer,
+      answerContent
+    }: {
+      runId: string
+      answer?: string | null
+      answerContent?: React.ReactNode
+    }) =>
+      react.createElement(
+        'section',
+        { 'data-testid': `agent-run-panel-${runId}` },
+        answer ?? null,
+        answerContent ?? null
+      )
   }
 })
 
@@ -272,6 +285,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
   return {
     id: 'edit_run_1',
     agentRunId: 'agent_run_1',
+    resultId: 'default',
     documentId: 'doc_rig',
     intent: '调整参数',
     operationSource: 'ai',
@@ -282,6 +296,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
     baseContentHash: LAYER_HASH,
     context: {},
     candidateState: rigDocumentState(),
+    candidateOperations: null,
     beforeAssetIds: [],
     afterAssetIds: [],
     evidence: { summary: '调整参数范围' },

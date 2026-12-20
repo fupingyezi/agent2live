@@ -186,6 +186,21 @@ describe('AgentRunPanel', () => {
     ).toBe(true)
   })
 
+  it('renders answer content between the final answer and its action bar', () => {
+    setHook({ run: makeRun({ status: 'completed', finishedAt: '2026-11-27T08:00:05.000Z' }) })
+
+    renderPanel({
+      answer: '已生成图层改动，请在下方审查。',
+      answerContent: <div data-testid="answer-result-card">结果卡片</div>,
+      answerActions: <div data-testid="answer-actions">复制</div>
+    })
+
+    const answer = screen.getByTestId('agent-run-answer')
+    const card = within(answer).getByTestId('answer-result-card')
+    const actions = within(answer).getByTestId('answer-actions')
+    expect(card.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('omits the answer block until the run has a final answer', () => {
     setHook({ events: [statusEvent(1, 'thinking')] })
 

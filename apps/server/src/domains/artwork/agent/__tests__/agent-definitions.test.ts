@@ -186,3 +186,13 @@ describe('artwork agent domain', () => {
     ).rejects.toMatchObject({ code: 'ART_ACTIVE_VERSION_CHANGED' })
   })
 })
+
+describe('artwork agent conclusion prompts', () => {
+  it('requires user-facing Chinese conclusions from prompt editing definitions', () => {
+    for (const id of [ARTWORK_PROMPT_REVERSE_ID, ARTWORK_PROMPT_SUGGESTION_ID, ARTWORK_PROMPT_SYNC_ID]) {
+      const definition = artworkAgentDefinitions.find((entry) => entry.id === id) as SingleAgentDefinition
+      expect(definition.systemPrompt).toContain('User-facing fields')
+      expect(definition.systemPrompt).toContain('Simplified Chinese (zh-CN)')
+    }
+  })
+})

@@ -56,6 +56,7 @@ const editOperationExample = {
 const editRunExample = {
   id: 'l2drun_01M8Y3K2E0RQR50N2F60SW2MJY',
   agentRunId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
+  resultId: 'default',
   documentId: 'l2ddoc_01M8Y3K2E0SHMRQ3Y7MXK3BR14',
   intent: '调整刘海图层的透明度',
   operationSource: 'ai',
@@ -66,6 +67,7 @@ const editRunExample = {
   baseContentHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
   context: { selectedLayerId: 'hair_front' },
   candidateState: { layers: [{ id: 'hair_front', opacity: 0.8 }] },
+  candidateOperations: null,
   beforeAssetIds: [],
   afterAssetIds: ['ast_01M8Y3K2DZZSMHNDYMXWJMNT1S'],
   evidence: { previewImage: 'ast_01M8Y3K2DZZSMHNDYMXWJMNT1S' },
@@ -333,6 +335,7 @@ export const live2dSchemaMeta: Record<string, SchemaMeta> = {
     properties: {
       id: '编辑运行 ID',
       agentRunId: '执行编辑的智能体运行 ID',
+      resultId: '同一智能体运行内的子任务结果 ID；传统候选为 default',
       documentId: '目标文档 ID',
       intent: '修改意图说明',
       operationSource: '操作来源',
@@ -342,7 +345,8 @@ export const live2dSchemaMeta: Record<string, SchemaMeta> = {
       baseRowVersion: '基线文档行版本号',
       baseContentHash: '基线内容哈希',
       context: '编辑上下文',
-      candidateState: '候选文档状态；失败时为 null',
+      candidateState: '候选文档状态；失败或增量操作候选为 null',
+      candidateOperations: '补层候选的增量图层操作；传统文档候选为 null',
       beforeAssetIds: '修改前的图片资产 ID',
       afterAssetIds: '修改后的图片资产 ID',
       evidence: '运行证据',

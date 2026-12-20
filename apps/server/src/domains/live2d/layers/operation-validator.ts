@@ -322,11 +322,15 @@ export function operationsInTargetScope(
   operations: readonly LayerOperation[],
   targetLayerIds: readonly string[]
 ): boolean {
+  if (targetLayerIds.length === 0) return true
   const allowed = new Set(targetLayerIds)
   for (const operation of operations) {
     if (operation.type === 'add_layer') allowed.add(operation.layer.id)
   }
-  return operations.every((operation) => operation.type === 'add_layer' || allowed.has(operation.layerId))
+  return operations.every(
+    (operation) =>
+      operation.type === 'add_layer' || operation.type === 'add_layer_state' || allowed.has(operation.layerId)
+  )
 }
 
 function describeBlocker(blocker: LayerOperationBlocker | undefined): string {

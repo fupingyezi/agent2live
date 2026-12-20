@@ -9,8 +9,11 @@ import {
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_IMPORT_PSD_ID,
   LIVE2D_LAYERS_OPTIMIZE_ID,
+  LIVE2D_LAYERS_STATE_ID,
+  LAYER_STATE_TOOL_IDS,
   live2dLayerAgentDefinitions,
-  live2dLayerOptimizeDefinition
+  live2dLayerOptimizeDefinition,
+  live2dLayerStateDefinition
 } from '../agent-definitions'
 import { LAYER_VALIDATE_TOOL_ID } from '@agent2live/contracts'
 
@@ -49,9 +52,26 @@ describe('live2d layer optimize definition', () => {
     expect(live2dLayerAgentDefinitions.map((definition) => definition.id)).toEqual([
       LIVE2D_LAYERS_IMPORT_PSD_ID,
       LIVE2D_LAYERS_DECOMPOSE_ID,
-      LIVE2D_LAYERS_OPTIMIZE_ID
+      LIVE2D_LAYERS_OPTIMIZE_ID,
+      LIVE2D_LAYERS_STATE_ID
     ])
-    expect(new Set(live2dLayerAgentDefinitions.map((definition) => definition.id)).size).toBe(3)
+    expect(new Set(live2dLayerAgentDefinitions.map((definition) => definition.id)).size).toBe(4)
+  })
+
+  it('declares one single-agent layer state definition with board reference tools', () => {
+    expect(live2dLayerStateDefinition).toMatchObject({
+      id: LIVE2D_LAYERS_STATE_ID,
+      kind: 'single',
+      proposalSchema: 'live2d-layer-state/1',
+      ambiguityHandling: 'fail_with_questions'
+    })
+    expect(live2dLayerStateDefinition.allowedTools).toEqual([...LAYER_STATE_TOOL_IDS])
+    expect(live2dLayerStateDefinition.systemPrompt).toContain('results')
+    expect(live2dLayerStateDefinition.systemPrompt).toContain('add_layer_state')
+    expect(live2dLayerStateDefinition.systemPrompt).not.toContain('proposals')
+    expect(live2dLayerStateDefinition.systemPrompt).toContain('User-facing fields')
+    expect(live2dLayerStateDefinition.systemPrompt).toContain('Never expose internal implementation details')
+    expect(validateAgentDefinition(live2dLayerStateDefinition)).toEqual([])
   })
 
   it('describes tool-based self-checking rather than a fixed script or verifier gate', () => {
@@ -60,6 +80,8 @@ describe('live2d layer optimize definition', () => {
     expect(live2dLayerOptimizeDefinition.systemPrompt).toContain('layer.split_by_occlusion')
     expect(live2dLayerOptimizeDefinition.systemPrompt).not.toContain('live2d-layer-script/3')
     expect(live2dLayerOptimizeDefinition.systemPrompt).not.toContain('verification/1')
+    expect(live2dLayerOptimizeDefinition.systemPrompt).toContain('User-facing fields')
+    expect(live2dLayerOptimizeDefinition.systemPrompt).toContain('Lead with the outcome')
   })
 })
 

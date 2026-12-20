@@ -1,12 +1,19 @@
 import type Database from 'better-sqlite3'
-import type { AgentHarness } from '@agent2live/agent-runtime'
+import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
 import {
+  applyLayerOperations,
   hashCanonical,
   isId,
+  LayerOperationError,
+  layerOperationsSchema,
   live2dLayerDocumentStateSchema,
+  live2dLayerStateOutputSchema,
   newId,
+  validateLayerOperations,
+  type LayerOperation,
   type Live2DDocumentDto,
-  type Live2DEditRunDto
+  type Live2DEditRunDto,
+  type Live2DLayerDocumentState
 } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
 import type { EventStore } from '../../platform/events/store'
@@ -20,6 +27,8 @@ import { parseDocumentState } from './projects'
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/
 
+const DEFAULT_RESULT_ID = 'default'
+
 interface EditRunRow {
   id: string
   agent_run_id: string
@@ -32,6 +41,8 @@ interface EditRunRow {
   proposal_hash: string
   context_json: string
   candidate_state_json: string | null
+  candidate_operations_json: string | null
+  result_id: string
   before_asset_ids_json: string
   after_asset_ids_json: string
   evidence_json: string
@@ -60,6 +71,43 @@ export interface RecordLive2DCandidateInput {
   ids?: RequestIds
 }
 
+export interface RecordLive2DResultCandidateInput {
+  agentRunId: string
+  resultId: string
+  documentId: string
+  definitionId: string
+  definitionVersion: string
+  baseRowVersion: number
+  baseContentHash: string
+  intent: string
+  operationSource: 'manual' | 'ai'
+  proposalSchema: string
+  proposalHash: string
+  context: Record<string, unknown>
+  candidateOperations: LayerOperation[]
+  beforeAssetIds: string[]
+  afterAssetIds: string[]
+  evidence: Record<string, unknown>
+  ids?: RequestIds
+}
+
+export interface RecordLive2DFailedResultInput {
+  agentRunId: string
+  resultId: string
+  documentId: string
+  definitionId: string
+  definitionVersion: string
+  baseRowVersion: number
+  baseContentHash: string
+  intent: string
+  operationSource: 'manual' | 'ai'
+  proposalSchema: string
+  proposalHash: string
+  context: Record<string, unknown>
+  evidence: Record<string, unknown>
+  ids?: RequestIds
+}
+
 export interface Live2DEditRunServiceDeps {
   db: Database.Database
   clock: Clock
@@ -71,12 +119,14 @@ export interface Live2DEditRunServiceDeps {
 
 const EDIT_RUN_COLUMNS = `id, agent_run_id, document_id, base_row_version, base_content_hash, intent,
   operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json,
-  before_asset_ids_json, after_asset_ids_json, evidence_json, status, created_at, finished_at`
+  candidate_operations_json, result_id, before_asset_ids_json, after_asset_ids_json, evidence_json,
+  status, created_at, finished_at`
 
 const JOINED_EDIT_RUN_COLUMNS = `e.id, e.agent_run_id, e.document_id, e.base_row_version,
   e.base_content_hash, e.intent, e.operation_source, e.proposal_schema, e.proposal_hash,
-  e.context_json, e.candidate_state_json, e.before_asset_ids_json, e.after_asset_ids_json,
-  e.evidence_json, e.status, e.created_at, e.finished_at`
+  e.context_json, e.candidate_state_json, e.candidate_operations_json, e.result_id,
+  e.before_asset_ids_json, e.after_asset_ids_json, e.evidence_json, e.status, e.created_at,
+  e.finished_at`
 
 export interface Live2DEditRunListFilter {
   proposalSchemas?: string[]
@@ -87,7 +137,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-/** 并发重复记录依赖 agent_run_id 唯一约束收敛；其他约束错误照常抛出。 */
+/** 并发重复记录依赖 (agent_run_id, result_id) 唯一约束收敛；其他约束错误照常抛出。 */
 function isAgentRunUniqueViolation(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false
   const code = (error as { code?: unknown }).code
@@ -112,26 +162,58 @@ function parseAssetIds(json: string): string[] {
   return value
 }
 
-function toEditRunDto(row: EditRunRow, currentContentHash?: string): Live2DEditRunDto {
-  const status =
-    row.status === 'preview_ready' &&
-    currentContentHash !== undefined &&
-    row.base_content_hash !== currentContentHash
-      ? 'stale'
-      : row.status
+function parseCandidateOperations(json: string): LayerOperation[] {
+  let value: unknown
+  try {
+    value = JSON.parse(json)
+  } catch {
+    throw new AppError('SYS_INTERNAL', { reason: 'edit run operations are not valid JSON' })
+  }
+  const parsed = layerOperationsSchema.safeParse(value)
+  if (!parsed.success) {
+    throw new AppError('SYS_INTERNAL', { reason: 'edit run operations are invalid' })
+  }
+  return parsed.data
+}
+
+interface EditRunDocumentContext {
+  contentHash: string
+  state: Live2DLayerDocumentState | null
+}
+
+function editRunStatus(row: EditRunRow, current?: EditRunDocumentContext): Live2DEditRunDto['status'] {
+  if (row.status !== 'preview_ready') return row.status
+  if (row.candidate_operations_json !== null) {
+    if (current === undefined || current.state === null) return row.status
+    try {
+      const operations = parseCandidateOperations(row.candidate_operations_json)
+      const validation = validateLayerOperations(current.state, operations, { actor: 'ai' })
+      return validation.valid ? 'preview_ready' : 'stale'
+    } catch {
+      return 'stale'
+    }
+  }
+  if (current !== undefined && row.base_content_hash !== current.contentHash) return 'stale'
+  return row.status
+}
+
+function toEditRunDto(row: EditRunRow, current?: EditRunDocumentContext): Live2DEditRunDto {
   return {
     id: row.id,
     agentRunId: row.agent_run_id,
+    resultId: row.result_id,
     documentId: row.document_id,
     intent: row.intent,
     operationSource: row.operation_source,
-    status,
+    status: editRunStatus(row, current),
     proposalSchema: row.proposal_schema,
     proposalHash: row.proposal_hash,
     baseRowVersion: row.base_row_version,
     baseContentHash: row.base_content_hash,
     context: parseDocumentState(row.context_json),
     candidateState: row.candidate_state_json === null ? null : parseDocumentState(row.candidate_state_json),
+    candidateOperations:
+      row.candidate_operations_json === null ? null : parseCandidateOperations(row.candidate_operations_json),
     beforeAssetIds: parseAssetIds(row.before_asset_ids_json),
     afterAssetIds: parseAssetIds(row.after_asset_ids_json),
     evidence: parseDocumentState(row.evidence_json),
@@ -228,8 +310,9 @@ export class Live2DEditRunService {
             `insert into live2d_edit_runs
              (id, agent_run_id, document_id, base_row_version, base_content_hash, intent,
               operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json,
-              before_asset_ids_json, after_asset_ids_json, evidence_json, status, created_at, finished_at)
-             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preview_ready', ?, ?)`
+              candidate_operations_json, result_id, before_asset_ids_json, after_asset_ids_json,
+              evidence_json, status, created_at, finished_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?, ?, ?, ?, 'preview_ready', ?, ?)`
           )
           .run(
             runId,
@@ -243,6 +326,7 @@ export class Live2DEditRunService {
             input.proposalHash,
             JSON.stringify(input.context),
             JSON.stringify(input.candidateState),
+            DEFAULT_RESULT_ID,
             JSON.stringify(beforeAssetIds),
             JSON.stringify(afterAssetIds),
             JSON.stringify(input.evidence),
@@ -300,10 +384,264 @@ export class Live2DEditRunService {
     })
   }
 
+  async recordResultCandidate(input: RecordLive2DResultCandidateInput): Promise<Live2DEditRunDto> {
+    const ids = input.ids ?? { requestId: newId('request'), traceId: newId('trace') }
+    this.requireHash(input.baseContentHash, 'base content hash')
+    this.requireHash(input.proposalHash, 'proposal hash')
+    if (input.intent.length < 1 || input.intent.length > 4_000) {
+      throw new AppError('REQUEST_INVALID', { reason: 'intent must be 1..4000 characters' })
+    }
+    if (input.proposalSchema.length < 1 || input.proposalSchema.length > 200) {
+      throw new AppError('REQUEST_INVALID', { reason: 'proposal schema must be 1..200 characters' })
+    }
+    if (input.resultId.length < 1 || input.resultId.length > 64) {
+      throw new AppError('REQUEST_INVALID', { reason: 'result id must be 1..64 characters' })
+    }
+    if (input.operationSource !== 'manual' && input.operationSource !== 'ai') {
+      throw new AppError('REQUEST_INVALID', { reason: 'operation source must be manual or ai' })
+    }
+    if (!Number.isSafeInteger(input.baseRowVersion) || input.baseRowVersion < 1) {
+      throw new AppError('REQUEST_INVALID', { reason: 'base row version must be a positive integer' })
+    }
+    const parsedOperations = layerOperationsSchema.safeParse(input.candidateOperations)
+    if (!parsedOperations.success) {
+      throw new AppError('REQUEST_INVALID', { reason: 'candidate operations are invalid' })
+    }
+    if (!isPlainObject(input.context) || !isPlainObject(input.evidence)) {
+      throw new AppError('REQUEST_INVALID', { reason: 'context and evidence must be plain objects' })
+    }
+    const beforeAssetIds = this.requireAssetIdList(input.beforeAssetIds)
+    const afterAssetIds = this.requirePreviewAssets(input.afterAssetIds)
+
+    const run = await this.requireCompletedRun(input.agentRunId, input.definitionId, input.definitionVersion)
+    const output = this.requireProposalOutput(run)
+    if (output.proposalSchema !== input.proposalSchema) {
+      throw new AppError('REQUEST_INVALID', { reason: 'proposal schema does not match' })
+    }
+    if (run.baseHashes.live2dDocument !== input.baseContentHash) {
+      throw new AppError('REQUEST_INVALID', { reason: 'base content hash does not match agent run' })
+    }
+    const result = this.requireStateResult(output.payload, input.resultId, input.proposalHash)
+    if (result.status !== 'ready') {
+      throw new AppError('REQUEST_INVALID', { reason: 'result is not ready' })
+    }
+    const document = this.deps.documents.get(input.documentId)
+    if (run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE || run.scope.id !== document.id) {
+      throw new AppError('REQUEST_INVALID', { reason: 'agent run scope does not match document' })
+    }
+
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const existing = this.findRunByAgentRunIdAndResultId(input.agentRunId, input.resultId)
+      if (existing) {
+        this.requireExistingDocument(existing, input.documentId)
+        return toEditRunDto(existing)
+      }
+      const runId = newId('live2dEditRun')
+      const now = this.deps.clock.now()
+      try {
+        this.deps.db
+          .prepare(
+            `insert into live2d_edit_runs
+             (id, agent_run_id, document_id, base_row_version, base_content_hash, intent,
+              operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json,
+              candidate_operations_json, result_id, before_asset_ids_json, after_asset_ids_json,
+              evidence_json, status, created_at, finished_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?, ?, ?, ?, ?, 'preview_ready', ?, ?)`
+          )
+          .run(
+            runId,
+            input.agentRunId,
+            document.id,
+            input.baseRowVersion,
+            input.baseContentHash,
+            input.intent,
+            input.operationSource,
+            input.proposalSchema,
+            input.proposalHash,
+            JSON.stringify(input.context),
+            JSON.stringify(parsedOperations.data),
+            input.resultId,
+            JSON.stringify(beforeAssetIds),
+            JSON.stringify(afterAssetIds),
+            JSON.stringify(input.evidence),
+            now,
+            now
+          )
+      } catch (error) {
+        if (!isAgentRunUniqueViolation(error)) throw error
+        const concurrent = this.findRunByAgentRunIdAndResultId(input.agentRunId, input.resultId)
+        if (!concurrent) throw error
+        this.requireExistingDocument(concurrent, input.documentId)
+        return toEditRunDto(concurrent)
+      }
+      const live2dProjectId = this.requireLive2DProjectId(document.live2dProjectVersionId)
+      this.recordAudit({
+        action: 'live2d_edit_run.recorded',
+        document,
+        runId,
+        agentRunId: input.agentRunId,
+        status: 'preview_ready',
+        baseRowVersion: input.baseRowVersion,
+        baseContentHash: input.baseContentHash,
+        proposalSchema: input.proposalSchema,
+        proposalHash: input.proposalHash,
+        operationSource: input.operationSource,
+        beforeCount: beforeAssetIds.length,
+        afterCount: afterAssetIds.length,
+        beforeHash: null,
+        afterHash: null,
+        ids
+      })
+      events.append({
+        type: 'live2d.edit_run.recorded',
+        scopeKind: 'project',
+        scopeId: live2dProjectId,
+        payload: {
+          runId,
+          agentRunId: input.agentRunId,
+          resultId: input.resultId,
+          documentId: document.id,
+          versionId: document.live2dProjectVersionId,
+          live2dProjectId,
+          status: 'preview_ready',
+          baseRowVersion: input.baseRowVersion,
+          baseContentHash: input.baseContentHash,
+          proposalSchema: input.proposalSchema,
+          proposalHash: input.proposalHash,
+          operationSource: input.operationSource,
+          beforeAssetCount: beforeAssetIds.length,
+          afterAssetCount: afterAssetIds.length
+        },
+        requestId: ids.requestId,
+        traceId: ids.traceId
+      })
+      return toEditRunDto(this.requireRunRow(runId))
+    })
+  }
+
+  async recordFailedResult(input: RecordLive2DFailedResultInput): Promise<Live2DEditRunDto> {
+    const ids = input.ids ?? { requestId: newId('request'), traceId: newId('trace') }
+    this.requireHash(input.baseContentHash, 'base content hash')
+    this.requireHash(input.proposalHash, 'proposal hash')
+    if (input.intent.length < 1 || input.intent.length > 4_000) {
+      throw new AppError('REQUEST_INVALID', { reason: 'intent must be 1..4000 characters' })
+    }
+    if (input.proposalSchema.length < 1 || input.proposalSchema.length > 200) {
+      throw new AppError('REQUEST_INVALID', { reason: 'proposal schema must be 1..200 characters' })
+    }
+    if (input.resultId.length < 1 || input.resultId.length > 64) {
+      throw new AppError('REQUEST_INVALID', { reason: 'result id must be 1..64 characters' })
+    }
+    if (!isPlainObject(input.context) || !isPlainObject(input.evidence)) {
+      throw new AppError('REQUEST_INVALID', { reason: 'context and evidence must be plain objects' })
+    }
+    const run = await this.requireCompletedRun(input.agentRunId, input.definitionId, input.definitionVersion)
+    const output = this.requireProposalOutput(run)
+    if (output.proposalSchema !== input.proposalSchema) {
+      throw new AppError('REQUEST_INVALID', { reason: 'proposal schema does not match' })
+    }
+    if (run.baseHashes.live2dDocument !== input.baseContentHash) {
+      throw new AppError('REQUEST_INVALID', { reason: 'base content hash does not match agent run' })
+    }
+    // 宿主校验失败的 ready 结果也按 failed 行记录，便于界面灰显并保留失败原因。
+    this.requireStateResult(output.payload, input.resultId, input.proposalHash)
+    const document = this.deps.documents.get(input.documentId)
+    if (run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE || run.scope.id !== document.id) {
+      throw new AppError('REQUEST_INVALID', { reason: 'agent run scope does not match document' })
+    }
+
+    return withEvents(this.deps.db, this.deps.events, (events) => {
+      const existing = this.findRunByAgentRunIdAndResultId(input.agentRunId, input.resultId)
+      if (existing) {
+        this.requireExistingDocument(existing, input.documentId)
+        return toEditRunDto(existing)
+      }
+      const runId = newId('live2dEditRun')
+      const now = this.deps.clock.now()
+      try {
+        this.deps.db
+          .prepare(
+            `insert into live2d_edit_runs
+             (id, agent_run_id, document_id, base_row_version, base_content_hash, intent,
+              operation_source, proposal_schema, proposal_hash, context_json, candidate_state_json,
+              candidate_operations_json, result_id, before_asset_ids_json, after_asset_ids_json,
+              evidence_json, status, created_at, finished_at)
+             values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?, '[]', '[]', ?, 'failed', ?, ?)`
+          )
+          .run(
+            runId,
+            input.agentRunId,
+            document.id,
+            input.baseRowVersion,
+            input.baseContentHash,
+            input.intent,
+            input.operationSource,
+            input.proposalSchema,
+            input.proposalHash,
+            JSON.stringify(input.context),
+            input.resultId,
+            JSON.stringify(input.evidence),
+            now,
+            now
+          )
+      } catch (error) {
+        if (!isAgentRunUniqueViolation(error)) throw error
+        const concurrent = this.findRunByAgentRunIdAndResultId(input.agentRunId, input.resultId)
+        if (!concurrent) throw error
+        this.requireExistingDocument(concurrent, input.documentId)
+        return toEditRunDto(concurrent)
+      }
+      this.recordAudit({
+        action: 'live2d_edit_run.recorded',
+        document,
+        runId,
+        agentRunId: input.agentRunId,
+        status: 'failed',
+        baseRowVersion: input.baseRowVersion,
+        baseContentHash: input.baseContentHash,
+        proposalSchema: input.proposalSchema,
+        proposalHash: input.proposalHash,
+        operationSource: input.operationSource,
+        beforeCount: 0,
+        afterCount: 0,
+        beforeHash: null,
+        afterHash: null,
+        ids
+      })
+      events.append({
+        type: 'live2d.edit_run.recorded',
+        scopeKind: 'project',
+        scopeId: this.requireLive2DProjectId(document.live2dProjectVersionId),
+        payload: {
+          runId,
+          agentRunId: input.agentRunId,
+          resultId: input.resultId,
+          documentId: document.id,
+          versionId: document.live2dProjectVersionId,
+          status: 'failed',
+          baseRowVersion: input.baseRowVersion,
+          baseContentHash: input.baseContentHash,
+          proposalSchema: input.proposalSchema,
+          proposalHash: input.proposalHash,
+          operationSource: input.operationSource
+        },
+        requestId: ids.requestId,
+        traceId: ids.traceId
+      })
+      return toEditRunDto(this.requireRunRow(runId))
+    })
+  }
+
   /** 运行与候选一一对应；重复请求据此返回已记录的候选标识。 */
   findByAgentRunId(agentRunId: string): Live2DEditRunDto | null {
     if (!isId('agentRun', agentRunId)) return null
     const row = this.findRunByAgentRunId(agentRunId)
+    return row === undefined ? null : toEditRunDto(row)
+  }
+
+  findByAgentRunIdAndResultId(agentRunId: string, resultId: string): Live2DEditRunDto | null {
+    if (!isId('agentRun', agentRunId)) return null
+    const row = this.findRunByAgentRunIdAndResultId(agentRunId, resultId)
     return row === undefined ? null : toEditRunDto(row)
   }
 
@@ -332,7 +670,12 @@ export class Live2DEditRunService {
          order by e.created_at desc, e.id desc`
       )
       .all(...params) as EditRunRow[]
-    return rows.map((row) => toEditRunDto(row, document.contentHash))
+    const parsedState = live2dLayerDocumentStateSchema.safeParse(document.state)
+    const context: EditRunDocumentContext = {
+      contentHash: document.contentHash,
+      state: parsedState.success ? parsedState.data : null
+    }
+    return rows.map((row) => toEditRunDto(row, context))
   }
 
   accept(
@@ -345,35 +688,95 @@ export class Live2DEditRunService {
     const run = this.requireRunRow(runId)
     this.requireRunDocument(document, run)
     this.requirePreviewReady(run)
-    if (run.candidate_state_json === null) {
-      throw new AppError('LIVE2D_EDIT_RUN_NOT_READY', { runId: run.id, status: run.status })
-    }
     if (document.rowVersion !== expectedDocumentRowVersion) {
       throw new AppError('ROW_VERSION_CONFLICT', {
         expected: expectedDocumentRowVersion,
         actual: document.rowVersion
       })
     }
-    if (run.base_row_version !== document.rowVersion || run.base_content_hash !== document.contentHash) {
-      throw new AppError('LIVE2D_EDIT_RUN_STALE', {
-        runId: run.id,
-        baseContentHash: run.base_content_hash,
-        currentContentHash: document.contentHash
-      })
-    }
-    const candidateState = parseDocumentState(run.candidate_state_json)
-    // 采用是候选进入文档的最后一道门：图层文档结构必须可解析；内部质量提示不阻止用户接受。
-    if (document.kind === 'layers') {
-      const parsed = live2dLayerDocumentStateSchema.safeParse(candidateState)
-      if (!parsed.success) {
+    let candidateState: Record<string, unknown>
+    if (run.candidate_operations_json !== null) {
+      if (document.kind !== 'layers') {
         throw new AppError('LIVE2D_EDIT_RUN_NOT_READY', {
           runId: run.id,
-          reason: 'layers candidate state is invalid'
+          reason: 'layer operations candidate requires a layers document'
         })
+      }
+      const parsedDocument = live2dLayerDocumentStateSchema.safeParse(document.state)
+      if (!parsedDocument.success) {
+        throw new AppError('LIVE2D_EDIT_RUN_NOT_READY', {
+          runId: run.id,
+          reason: 'layers document state is invalid'
+        })
+      }
+      const operations = parseCandidateOperations(run.candidate_operations_json).map((operation) => {
+        if (operation.type === 'add_layer_state') {
+          return {
+            ...operation,
+            state: {
+              ...operation.state,
+              source: operation.state.source ?? 'manual',
+              editRunId: run.id
+            }
+          }
+        }
+        if (operation.type === 'add_layer' && operation.layer.source !== undefined) {
+          return {
+            ...operation,
+            layer: {
+              ...operation.layer,
+              source: { ...operation.layer.source, editRunId: run.id }
+            }
+          }
+        }
+        return operation
+      })
+      try {
+        const applied = applyLayerOperations(parsedDocument.data, operations, { actor: 'ai' })
+        const parsed = live2dLayerDocumentStateSchema.safeParse(applied)
+        if (!parsed.success) {
+          throw new AppError('LIVE2D_EDIT_RUN_NOT_READY', {
+            runId: run.id,
+            reason: 'layers candidate state is invalid'
+          })
+        }
+        candidateState = parsed.data as unknown as Record<string, unknown>
+      } catch (error) {
+        if (error instanceof AppError) throw error
+        if (error instanceof LayerOperationError) {
+          throw new AppError('LIVE2D_EDIT_RUN_STALE', {
+            runId: run.id,
+            baseContentHash: run.base_content_hash,
+            currentContentHash: document.contentHash
+          })
+        }
+        throw error
+      }
+    } else {
+      if (run.candidate_state_json === null) {
+        throw new AppError('LIVE2D_EDIT_RUN_NOT_READY', { runId: run.id, status: run.status })
+      }
+      if (run.base_row_version !== document.rowVersion || run.base_content_hash !== document.contentHash) {
+        throw new AppError('LIVE2D_EDIT_RUN_STALE', {
+          runId: run.id,
+          baseContentHash: run.base_content_hash,
+          currentContentHash: document.contentHash
+        })
+      }
+      candidateState = parseDocumentState(run.candidate_state_json)
+      // 采用是候选进入文档的最后一道门：图层文档结构必须可解析；内部质量提示不阻止用户接受。
+      if (document.kind === 'layers') {
+        const parsed = live2dLayerDocumentStateSchema.safeParse(candidateState)
+        if (!parsed.success) {
+          throw new AppError('LIVE2D_EDIT_RUN_NOT_READY', {
+            runId: run.id,
+            reason: 'layers candidate state is invalid'
+          })
+        }
       }
     }
 
-    return withEvents(this.deps.db, this.deps.events, (events) => {
+    const acceptedDocument = withEvents(this.deps.db, this.deps.events, (events) => {
       const updated = this.deps.documents.applyEdit(
         document.id,
         { state: candidateState, source: run.operation_source, editRunId: run.id },
@@ -407,6 +810,7 @@ export class Live2DEditRunService {
       })
       return updated
     })
+    return acceptedDocument
   }
 
   reject(documentId: string, runId: string, ids: RequestIds): Live2DEditRunDto {
@@ -445,8 +849,65 @@ export class Live2DEditRunService {
 
   private findRunByAgentRunId(agentRunId: string): EditRunRow | undefined {
     return this.deps.db
-      .prepare(`select ${EDIT_RUN_COLUMNS} from live2d_edit_runs where agent_run_id = ?`)
-      .get(agentRunId) as EditRunRow | undefined
+      .prepare(`select ${EDIT_RUN_COLUMNS} from live2d_edit_runs where agent_run_id = ? and result_id = ?`)
+      .get(agentRunId, DEFAULT_RESULT_ID) as EditRunRow | undefined
+  }
+
+  private findRunByAgentRunIdAndResultId(agentRunId: string, resultId: string): EditRunRow | undefined {
+    return this.deps.db
+      .prepare(`select ${EDIT_RUN_COLUMNS} from live2d_edit_runs where agent_run_id = ? and result_id = ?`)
+      .get(agentRunId, resultId) as EditRunRow | undefined
+  }
+
+  private async requireCompletedRun(
+    agentRunId: string,
+    definitionId: string,
+    definitionVersion: string
+  ): Promise<Awaited<ReturnType<AgentHarness['getRun']>> & object> {
+    const run = await this.deps.agentRuns.getRun(agentRunId)
+    if (!run) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'agentRun' })
+    if (run.status !== 'completed') {
+      throw new AppError('REQUEST_INVALID', { reason: 'agent run is not completed' })
+    }
+    const output = run.output
+    if (!output || output.kind !== 'proposal') {
+      throw new AppError('REQUEST_INVALID', { reason: 'agent run output is not a proposal' })
+    }
+    if (run.definitionId !== definitionId || run.definitionVersion !== definitionVersion) {
+      throw new AppError('REQUEST_INVALID', { reason: 'agent run definition does not match' })
+    }
+    return run
+  }
+
+  private requireProposalOutput(run: Pick<AgentRunRecord, 'output'>): {
+    proposalSchema: string
+    proposalHash: string
+    payload: unknown
+  } {
+    const output = run.output
+    if (!output || output.kind !== 'proposal') {
+      throw new AppError('REQUEST_INVALID', { reason: 'agent run output is not a proposal' })
+    }
+    return {
+      proposalSchema: output.proposalSchema,
+      proposalHash: output.proposalHash,
+      payload: output.payload
+    }
+  }
+
+  private requireStateResult(payload: unknown, resultId: string, proposalHash: string) {
+    const parsed = live2dLayerStateOutputSchema.safeParse(payload)
+    if (!parsed.success) {
+      throw new AppError('REQUEST_INVALID', { reason: 'layer state output is invalid' })
+    }
+    const result = parsed.data.results.find((candidate) => candidate.id === resultId)
+    if (!result) {
+      throw new AppError('REQUEST_INVALID', { reason: 'layer state result is missing' })
+    }
+    if (hashCanonical(result) !== proposalHash) {
+      throw new AppError('REQUEST_INVALID', { reason: 'proposal hash does not match result' })
+    }
+    return result
   }
 
   private requireRunRow(runId: string): EditRunRow {

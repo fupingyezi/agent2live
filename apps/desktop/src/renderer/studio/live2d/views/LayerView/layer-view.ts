@@ -349,6 +349,7 @@ export function layerDocumentView(
   return {
     id: `document-${document.id}`,
     agentRunId: '',
+    resultId: 'default',
     documentId: document.id,
     intent: '当前图层',
     operationSource: 'manual',
@@ -359,6 +360,7 @@ export function layerDocumentView(
     baseContentHash: document.contentHash,
     context: {},
     candidateState: document.state,
+    candidateOperations: null,
     beforeAssetIds: [],
     afterAssetIds: [],
     evidence: {},
@@ -374,6 +376,18 @@ export interface LayerRestoredRun {
   status: AgentRunStatus
   createdAt: string
   errorCode: string | null
+}
+
+export interface LayerStateRunSummary {
+  id: string
+  status: AgentRunStatus
+  createdAt: string
+  errorCode: string | null
+}
+
+/** 自动补层运行不属于导入/分解恢复态，单独按定义筛选供图层页展示进度。 */
+export function isLayerStateRun(run: Live2DLayerRunDto): boolean {
+  return run.definitionId === 'live2d.layers.state'
 }
 
 const LAYER_RUN_KINDS: Record<string, { kind: LayerRunKind; label: string }> = {

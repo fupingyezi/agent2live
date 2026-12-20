@@ -1,10 +1,13 @@
 import { z } from 'zod'
 import {
+  LIVE2D_LAYER_STATE_SOURCES,
   PSD_IMPORT_MAX_LAYERS,
   REQUIRED_LAYER_ROLES,
   live2dLayerDocumentItemSchema,
+  live2dLayerStateInputSchema,
   type Live2DLayerDocumentItem,
-  type Live2DLayerDocumentState
+  type Live2DLayerDocumentState,
+  type Live2DLayerStateDefinition
 } from './live2d-layers'
 
 /** 单次提交的图层操作数量上限，限制一次撤销单元包含的改动量。 */
@@ -20,7 +23,8 @@ export const LAYER_OPERATION_BLOCKER_CODES = [
   'LAYER_DUPLICATE_ID',
   'INVALID_INDEX',
   'ASSET_INVALID',
-  'OPERATION_UNKNOWN'
+  'OPERATION_UNKNOWN',
+  'LAYER_STATE_INVALID'
 ] as const
 
 export type LayerOperationBlockerCode = (typeof LAYER_OPERATION_BLOCKER_CODES)[number]
@@ -82,7 +86,22 @@ export const removeLayerOperationSchema = z
 export const addLayerOperationSchema = z
   .object({
     type: z.literal('add_layer'),
-    layer: live2dLayerDocumentItemSchema
+    layer: live2dLayerDocumentItemSchema,
+    /** 指定插入位置时放在该基础层之后；缺省追加到顶层。 */
+    afterLayerId: operationLayerIdSchema.optional()
+  })
+  .strict()
+
+/** 新增图层状态只声明显隐关系；来源与 editRunId 由宿主接受候选时补全。 */
+export const addLayerStateOperationSchema = z
+  .object({
+    type: z.literal('add_layer_state'),
+    state: live2dLayerStateInputSchema
+      .extend({
+        source: z.enum(LIVE2D_LAYER_STATE_SOURCES).optional(),
+        editRunId: operationLayerIdSchema.optional()
+      })
+      .strict()
   })
   .strict()
 
@@ -118,6 +137,7 @@ export const layerOperationSchema = z.discriminatedUnion('type', [
   reorderLayerOperationSchema,
   removeLayerOperationSchema,
   addLayerOperationSchema,
+  addLayerStateOperationSchema,
   replaceLayerPixelsOperationSchema,
   setSelectionResultOperationSchema
 ])
@@ -131,6 +151,7 @@ export type SetOpacityOperation = z.infer<typeof setOpacityOperationSchema>
 export type ReorderLayerOperation = z.infer<typeof reorderLayerOperationSchema>
 export type RemoveLayerOperation = z.infer<typeof removeLayerOperationSchema>
 export type AddLayerOperation = z.infer<typeof addLayerOperationSchema>
+export type AddLayerStateOperation = z.infer<typeof addLayerStateOperationSchema>
 export type ReplaceLayerPixelsOperation = z.infer<typeof replaceLayerPixelsOperationSchema>
 export type SetSelectionResultOperation = z.infer<typeof setSelectionResultOperationSchema>
 
@@ -176,11 +197,14 @@ function hasPathSeparator(name: string): boolean {
 
 /** 图层文档的校验结果由条目事实重新计算，避免沿用编辑前的旧结论。 */
 function validationForItems(
-  items: readonly Live2DLayerDocumentItem[]
+  items: readonly Live2DLayerDocumentItem[],
+  layerStates?: readonly Live2DLayerStateDefinition[]
 ): Live2DLayerDocumentState['validation'] {
   const blockers: string[] = []
   const warnings: string[] = []
-  const roles = new Set(items.map((item) => item.role))
+  const stateLayerIds = new Set((layerStates ?? []).flatMap((state) => state.showLayerIds))
+  const baseItems = items.filter((item) => item.source?.kind !== 'layer_state' && !stateLayerIds.has(item.id))
+  const roles = new Set(baseItems.map((item) => item.role))
   for (const role of REQUIRED_LAYER_ROLES) {
     if (!roles.has(role)) blockers.push(`missing required layer role: ${role}`)
   }
@@ -188,7 +212,9 @@ function validationForItems(
     if (hasPathSeparator(item.name)) {
       blockers.push(`layer name contains a path separator: ${item.id}`)
     }
-    if (item.role === 'other') warnings.push(`layer has no semantic role: ${item.id}`)
+    if (item.role === 'other' && !stateLayerIds.has(item.id) && item.source?.kind !== 'layer_state') {
+      warnings.push(`layer has no semantic role: ${item.id}`)
+    }
   }
   return { passed: blockers.length === 0, blockers, warnings }
 }
@@ -218,6 +244,8 @@ function simulate(
 ): SimulationResult {
   const actor = options.actor ?? 'user'
   let items: Live2DLayerDocumentItem[] = [...baseState.items]
+  let layerStates: Live2DLayerStateDefinition[] | undefined =
+    baseState.layerStates === undefined ? undefined : [...baseState.layerStates]
   const blockers: LayerOperationBlocker[] = []
 
   for (const raw of operations) {
@@ -239,9 +267,71 @@ function simulate(
           code: 'INVALID_INDEX',
           message: `layer document cannot exceed ${PSD_IMPORT_MAX_LAYERS} layers`
         })
+      } else if (operation.afterLayerId !== undefined) {
+        const afterIndex = items.findIndex((item) => item.id === operation.afterLayerId)
+        if (afterIndex === -1) {
+          blockers.push(layerNotFound(operation.afterLayerId))
+        } else {
+          items.splice(afterIndex + 1, 0, operation.layer)
+        }
       } else {
         items.push(operation.layer)
       }
+      continue
+    }
+    if (operation.type === 'add_layer_state') {
+      const state = operation.state
+      const currentStates = layerStates ?? []
+      if (currentStates.some((candidate) => candidate.id === state.id)) {
+        blockers.push({
+          code: 'LAYER_STATE_INVALID',
+          layerId: state.id,
+          message: `layer state id already exists: ${state.id}`
+        })
+        continue
+      }
+      const known = new Set(items.map((item) => item.id))
+      const hidden = new Set(state.hideLayerIds)
+      const missing = [...state.showLayerIds, ...state.hideLayerIds].filter((layerId) => !known.has(layerId))
+      if (missing.length > 0) {
+        blockers.push({
+          code: 'LAYER_STATE_INVALID',
+          layerId: state.id,
+          message: `layer state references missing layers: ${missing.join(', ')}`
+        })
+        continue
+      }
+      const stateOnlyHidden = state.hideLayerIds.filter(
+        (layerId) => items.find((item) => item.id === layerId)?.source?.kind === 'layer_state'
+      )
+      if (stateOnlyHidden.length > 0) {
+        blockers.push({
+          code: 'LAYER_STATE_INVALID',
+          layerId: state.id,
+          message: `layer state cannot hide state-only layers: ${stateOnlyHidden.join(', ')}`
+        })
+        continue
+      }
+      const overlap = state.showLayerIds.filter((layerId) => hidden.has(layerId))
+      if (overlap.length > 0) {
+        blockers.push({
+          code: 'LAYER_STATE_INVALID',
+          layerId: state.id,
+          message: `layer state shows and hides the same layers: ${overlap.join(', ')}`
+        })
+        continue
+      }
+      layerStates = [
+        ...currentStates,
+        {
+          id: state.id,
+          label: state.label,
+          showLayerIds: state.showLayerIds,
+          hideLayerIds: state.hideLayerIds,
+          source: state.source ?? 'manual',
+          editRunId: state.editRunId ?? 'pending'
+        }
+      ]
       continue
     }
 
@@ -320,7 +410,12 @@ function simulate(
   }
 
   return {
-    state: { ...baseState, items, validation: validationForItems(items) },
+    state: {
+      ...baseState,
+      items,
+      ...(layerStates === undefined ? {} : { layerStates }),
+      validation: validationForItems(items, layerStates)
+    },
     blockers
   }
 }
