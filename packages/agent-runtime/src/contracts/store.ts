@@ -201,22 +201,6 @@ export type ApprovalResolution =
   | { kind: 'resolved' }
   | { kind: 'not_pending'; status: PendingApproval['status'] | null }
 
-/** 子结果相对同一定义已产出内容的新颖程度；not_applicable 用于无需去重的结果。 */
-export type ChildResultNovelty = 'new' | 'duplicate' | 'not_applicable'
-
-/** 子 run 交给编排者的结构化结果；hash 缺失表示该结果不参与去重比较。 */
-export interface AgentChildResultRecord {
-  id: string
-  workflowRunId: string
-  childRunId: string
-  definitionId: string
-  resultSchema: string
-  resultHash: string | null
-  payload: unknown
-  novelty: ChildResultNovelty
-  createdAt: number
-}
-
 /**
  * 一次运行实际加载的 Skill 快照。hash 由加载器按清单与声明文件计算，
  * 绑定行随 run 创建写入，后续内容变更只能体现为新版本或重审状态。
@@ -309,9 +293,6 @@ export interface AgentRunStore extends LeaseStore {
   findPendingApproval(runId: string): Promise<PendingApproval | null>
   /** 按创建顺序列出直接子 run；只展开一层，后代由各自父 run 继续展开。 */
   listChildRuns(parentRunId: string): Promise<AgentRunRecord[]>
-  appendChildResult(record: AgentChildResultRecord): Promise<void>
-  /** 按创建顺序列出某个编排 run 收到的全部子结果。 */
-  listChildResults(workflowRunId: string): Promise<AgentChildResultRecord[]>
   /** 记录 run 启动时实际加载的 Skill 版本；内容 hash 来自加载器，不在此重新计算。 */
   recordSkillBinding(record: AgentSkillBindingRecord): Promise<void>
   /** 按创建顺序列出 run 的 Skill 绑定；同一时刻写入的行由 id 兜底排序。 */

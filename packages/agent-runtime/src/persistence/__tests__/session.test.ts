@@ -5,7 +5,6 @@ import { createAgentHarness, type AgentHarness } from '../../harness/harness'
 import {
   AgentRuntimeError,
   serializableMessages,
-  type AgentChildResultRecord,
   type AgentDefinition,
   type NonPipelineAgentDefinition,
   type AgentProviderGateway,
@@ -67,7 +66,6 @@ function memoryStore() {
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
   const invocations: ToolCallRecord[] = []
-  const childResults: AgentChildResultRecord[] = []
   const skillBindings: AgentSkillBindingRecord[] = []
   const leases = new Map<string, { owner: string; expiresAt: number }>()
   const store: AgentRunStore = {
@@ -248,12 +246,6 @@ function memoryStore() {
     async listChildRuns(parentRunId) {
       return [...runs.values()].filter((run) => run.parentRunId === parentRunId)
     },
-    async appendChildResult(record) {
-      childResults.push(record)
-    },
-    async listChildResults(workflowRunId) {
-      return childResults.filter((record) => record.workflowRunId === workflowRunId)
-    },
     async recordSkillBinding(record) {
       skillBindings.push(record)
     },
@@ -342,7 +334,8 @@ async function appendChained(
   let previousHash: string | null = null
   for (const [index, body] of bodies.entries()) {
     const draft: EnvelopeDraft = {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `${runId}_evt_${index + 1}`,
       runId,
       parentRunId,

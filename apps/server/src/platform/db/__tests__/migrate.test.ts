@@ -47,7 +47,9 @@ const checksumByVersion: Record<string, string> = {
   '0037_pet_model_update': 'd2ea654276188c1a787186be1e36210ffd96a8f49ab016c1804b21daebcc0971',
   '0038_rename_agent_session_entrypoint': '1120a8014b92f31732eac3bddbfdc2830ab9bf07d96db0c95b8bfb41c7655c4c',
   '0039_rename_skill_approval_trigger': '0f036f535f6ab6c89bd73ba632cb8f1f2cdb60d5eb814fbce65d87632020319f',
-  '0040_live2d_edit_run_results': '5a28667a0b58d3783d7902cebcae67dc3cb8b63b1870e8269d975b5098787c70'
+  '0040_live2d_edit_run_results': '5a28667a0b58d3783d7902cebcae67dc3cb8b63b1870e8269d975b5098787c70',
+  '0041_remove_agent_child_results': '52a54ebc0de00c1dbe7176802796f01148f87171c59aa7e9a1d3117e16473ea1',
+  '0042_purge_legacy_agent_events': 'd489b1fe14a3b00b84d61283efbf60bd946c1ae2b16a6c39922229ad2262d5f6'
 }
 
 const migrationsDir = fileURLToPath(new URL('../../../../migrations', import.meta.url))

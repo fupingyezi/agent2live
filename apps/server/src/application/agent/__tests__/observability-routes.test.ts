@@ -102,7 +102,8 @@ async function appendEvents(store: AgentStore, runId: string, specs: readonly Ev
   for (const [index, spec] of specs.entries()) {
     const seq = index + 1
     const draft: EnvelopeDraft = {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `aevt_${runId}_${seq}`,
       runId,
       parentRunId: null,

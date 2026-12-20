@@ -321,6 +321,7 @@ function terminalResultOf(input: PipelineChildRunInput, settled: AgentRunRecord)
     return {
       slotId: input.slotId,
       childRunId: settled.id,
+      sessionId: settled.sessionId,
       definitionId: settled.definitionId,
       definitionVersion: settled.definitionVersion,
       status,
@@ -335,6 +336,7 @@ function terminalResultOf(input: PipelineChildRunInput, settled: AgentRunRecord)
   return {
     slotId: input.slotId,
     childRunId: settled.id,
+    sessionId: settled.sessionId,
     definitionId: settled.definitionId,
     definitionVersion: settled.definitionVersion,
     status,

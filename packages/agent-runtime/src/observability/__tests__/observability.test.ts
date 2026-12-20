@@ -36,7 +36,8 @@ function makeEvents(runId: string, specs: readonly EventSpec[]): PersistedAgentE
   specs.forEach((spec, index) => {
     const seq = index + 1
     const draft: EnvelopeDraft = {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `aevt_${runId}_${seq}`,
       runId,
       parentRunId: null,

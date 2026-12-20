@@ -53,7 +53,9 @@ const EXPECTED_MIGRATIONS = [
   '0037_pet_model_update',
   '0038_rename_agent_session_entrypoint',
   '0039_rename_skill_approval_trigger',
-  '0040_live2d_edit_run_results'
+  '0040_live2d_edit_run_results',
+  '0041_remove_agent_child_results',
+  '0042_purge_legacy_agent_events'
 ] as const
 
 let db: Database.Database | null = null
@@ -779,13 +781,24 @@ describe('agent orchestration migration', () => {
         1
       )
 
-    const applied = migrate(legacy, migrations).applied
+    const preCleanupDir = join(dir, 'pre-cleanup-migrations')
+    mkdirSync(preCleanupDir)
+    for (const name of readdirSync(migrations)) {
+      if (/^\d{4}_[a-z0-9_]+\.sql$/.test(name) && name <= '0041_remove_agent_child_results.sql') {
+        copyFileSync(join(migrations, name), join(preCleanupDir, name))
+      }
+    }
+    const applied = migrate(legacy, preCleanupDir).applied
     expect(applied).toContain('0011_agent_orchestration')
     expect(
       legacy
         .prepare('select parent_session_id, depth, workflow_name from agent_runs where id = ?')
         .get('arun_legacy')
     ).toEqual({ parent_session_id: null, depth: 0, workflow_name: null })
+
+    const cleanupApplied = migrate(legacy, migrations).applied
+    expect(cleanupApplied).toEqual(['0042_purge_legacy_agent_events'])
+    expect(legacy.prepare('select id from agent_runs where id = ?').get('arun_legacy')).toBeUndefined()
 
     const objects = (
       legacy
@@ -795,9 +808,9 @@ describe('agent orchestration migration', () => {
         name: string
       }>
     ).map((entry) => entry.name)
-    expect(objects).toContain('agent_child_results')
     expect(objects).toContain('agent_runs_parent')
-    expect(objects).toContain('agent_child_results_workflow')
+    expect(objects).not.toContain('agent_child_results')
+    expect(objects).not.toContain('agent_child_results_workflow')
   })
 })
 
@@ -1395,7 +1408,9 @@ describe('Pet model binding migration', () => {
         '0037_pet_model_update',
         '0038_rename_agent_session_entrypoint',
         '0039_rename_skill_approval_trigger',
-        '0040_live2d_edit_run_results'
+        '0040_live2d_edit_run_results',
+        '0041_remove_agent_child_results',
+        '0042_purge_legacy_agent_events'
       ])
       assertMigratedPetModels(database)
     } finally {
@@ -1445,7 +1460,11 @@ describe('live2d edit run results migration', () => {
                   'ai', 'l2drun_old', 'applied', 2, 1, null);
       `)
 
-      expect(migrate(database, migrations).applied).toEqual(['0040_live2d_edit_run_results'])
+      expect(migrate(database, migrations).applied).toEqual([
+        '0040_live2d_edit_run_results',
+        '0041_remove_agent_child_results',
+        '0042_purge_legacy_agent_events'
+      ])
       expect(database.pragma('foreign_key_check')).toEqual([])
       expect(
         database

@@ -37,7 +37,8 @@ function run(id: string, createdAt: number, layerId: string): AgentRunRecord {
 function eventsFor(runId: string, base: number): PersistedAgentEvent[] {
   return [
     {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `aevt_${String(base + 1)}`,
       runId,
       parentRunId: null,
@@ -62,7 +63,8 @@ function eventsFor(runId: string, base: number): PersistedAgentEvent[] {
       }
     },
     {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `aevt_${String(base + 2)}`,
       runId,
       parentRunId: null,
@@ -77,7 +79,8 @@ function eventsFor(runId: string, base: number): PersistedAgentEvent[] {
       }
     },
     {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `aevt_${String(base + 3)}`,
       runId,
       parentRunId: null,

@@ -34,9 +34,9 @@ const approvalParams = params({ id: id('aapr') })
 const eventHash = 'a'.repeat(64)
 
 const eventStreamExample =
-  'id: 1\nevent: tool.call.requested\ndata: {"schemaVersion":"agent-chunk/1","eventId":"aevt_01J00000000000000000000000","runId":"arun_01J00000000000000000000000","parentRunId":null,"seq":1,"kind":"tool.call.requested","emittedAt":1760000000000,"eventHash":"' +
+  'id: 1\nevent: tool.call.requested\ndata: {"schemaVersion":"agent-chunk/2","eventId":"aevt_01J00000000000000000000000","runId":"arun_01J00000000000000000000000","parentRunId":null,"seq":1,"kind":"tool.call.requested","emittedAt":1760000000000,"eventHash":"' +
   eventHash +
-  '","payload":{"call":{"id":"wf_1","name":"tool.echo","argumentsJson":"{}"}}}\n\n' +
+  '","payload":{"call":{"id":"wf_1","name":"tool.echo","argumentsJson":"{}"}},"surfaceOp":"none"}\n\n' +
   'event: agent.run.finished\ndata: {"runId":"arun_01J00000000000000000000000","status":"completed"}\n\n'
 
 export const agentOperations: OperationSpec[] = [
@@ -221,11 +221,11 @@ export const agentOperations: OperationSpec[] = [
     tag: '智能体',
     summary: '订阅 Agent 运行事件流',
     description:
-      'SSE 帧的 data 为 agent-chunk/1 JSON；durable 事件的 id 为 seq，终态追加 agent.run.finished 帧后关闭。',
+      'SSE 帧的 data 为 agent-chunk/2 JSON；durable 事件的 id 为 seq，终态追加 agent.run.finished 帧后关闭。',
     params: runParams,
     query: agentEventsQuerySchema,
     responses: {
-      200: sse('Server-Sent Events；data 为 agent-chunk/1 JSON 字符串', eventStreamExample)
+      200: sse('Server-Sent Events；data 为 agent-chunk/2 JSON 字符串', eventStreamExample)
     }
   },
   {

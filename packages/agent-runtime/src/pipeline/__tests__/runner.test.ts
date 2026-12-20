@@ -2,11 +2,18 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
 import type { AgentProposalOutput } from '@agent2live/contracts'
-import type { PersistedAgentEvent, PipelineAgentDefinition, PipelineChildResult } from '../../contracts'
+import type {
+  AgentRunRecord,
+  PersistedAgentEvent,
+  PipelineAgentDefinition,
+  PipelineChildResult
+} from '../../contracts'
 import { createChunkEmitter } from '../../events/emitter'
 import type { IdGenerator } from '../../contracts'
 import { runPipeline } from '../runner'
 import { createRolloutBudget } from '../../budget/rollout-budget'
+import { projectSessionMessages } from '../../harness/session-messages'
+import { modelHistoryEvents } from '../../harness/surface'
 import type { PipelineChildRunInput, PipelineChildRuntime } from '../types'
 
 const outputSchema = z.object({ answer: z.string(), extra: z.string().optional() }).strict()
@@ -158,12 +165,14 @@ describe('runPipeline stage execution', () => {
     expect(childRuntime.calls.map((call) => call.slotId)).toEqual(['analyze.one', 'finalize.one'])
     expect(events.map((event) => event.kind)).toEqual([
       'pipeline.stage.started',
+      'child.settled',
       'pipeline.stage.completed',
       'pipeline.stage.started',
+      'child.settled',
       'pipeline.stage.completed',
       'proposal'
     ])
-    expect(events[2]?.payload).toMatchObject({
+    expect(events.filter((event) => event.kind === 'pipeline.stage.started')[1]?.payload).toMatchObject({
       kind: 'pipeline.stage.started',
       stageId: 'finalize'
     })
@@ -326,7 +335,7 @@ describe('runPipeline resume journal', () => {
       emitter: emitterOf(resumedEvents),
       clock: { now: () => 1000 },
       signal: new AbortController().signal,
-      existingEvents: firstEvents.slice(0, 2),
+      existingEvents: firstEvents.slice(0, 3),
       childRuntime: resumedRuntime
     })
 
@@ -334,6 +343,133 @@ describe('runPipeline resume journal', () => {
     expect(resumedRuntime.calls).toHaveLength(1)
     expect(resumedEvents.map((event) => event.kind)).toEqual(['proposal'])
     expect(pipeline).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not repeat child settlement messages when a partially completed stage resumes', async () => {
+    const firstEvents: PersistedAgentEvent[] = []
+    const pipeline = vi.fn(async (ctx: Parameters<PipelineAgentDefinition['pipeline']>[0]) => {
+      const result = await ctx.stage('analyze', () =>
+        ctx.runAgent('analyze.one', {
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          task: '分析',
+          context: { frozen: true }
+        })
+      )
+      return { answer: String(result.result?.payload) }
+    })
+    const definition = definitionOf(pipeline)
+    await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: { frozen: true },
+      emitter: emitterOf(firstEvents),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime: runtimeOf((input) => childResultOf(input, 'completed', { value: input.slotId }))
+    })
+    const partial = firstEvents.slice(0, 2)
+    expect(partial.map((event) => event.kind)).toEqual(['pipeline.stage.started', 'child.settled'])
+
+    const resumedEvents: PersistedAgentEvent[] = []
+    const resumed = await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: { frozen: true },
+      emitter: emitterOf(resumedEvents),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: partial,
+      childRuntime: runtimeOf((input) => childResultOf(input, 'completed', { value: input.slotId }))
+    })
+
+    expect(resumed.status).toBe('completed')
+    expect(resumedEvents.map((event) => event.kind)).toEqual(['pipeline.stage.completed', 'proposal'])
+  })
+})
+
+describe('runPipeline child delivery', () => {
+  it('projects the default parent settlement into session history only', async () => {
+    const events: PersistedAgentEvent[] = []
+    const definition = definitionOf(async (ctx) => {
+      const result = await ctx.stage('run', () =>
+        ctx.runAgent('slot.worker', {
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          task: '分析',
+          context: {}
+        })
+      )
+      return { answer: JSON.stringify(result.result?.payload) }
+    })
+    const outcome = await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: {},
+      emitter: emitterOf(events),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime: runtimeOf((input) => childResultOf(input, 'completed', { answer: 'ok' }))
+    })
+
+    expect(outcome.status).toBe('completed')
+    const settled = events.filter((event) => event.kind === 'child.settled')
+    expect(settled).toHaveLength(1)
+    expect(settled[0]?.source).toMatchObject({
+      kind: 'subagent-settled',
+      form: 'notice',
+      senderSessionId: 'run_slot.worker',
+      status: 'completed'
+    })
+    const messages = projectSessionMessages({
+      runs: [runOf() as unknown as AgentRunRecord],
+      events,
+      definitionOf: () => definition
+    })
+    expect(messages).toContainEqual(expect.objectContaining({ role: 'system', kind: 'subagent-settled' }))
+    expect(modelHistoryEvents(events).some((event) => event.kind === 'child.settled')).toBe(false)
+    expect(events.find((event) => event.kind === 'pipeline.stage.completed')?.payload).toMatchObject({
+      children: [expect.objectContaining({ slotId: 'slot.worker', status: 'completed' })]
+    })
+  })
+
+  it('keeps caller delivery out of parent history while returning the child result', async () => {
+    const events: PersistedAgentEvent[] = []
+    let received: unknown = null
+    const definition = definitionOf(async (ctx) => {
+      const result = await ctx.stage('run', () =>
+        ctx.runAgent('slot.worker', {
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          task: '分析',
+          context: {},
+          delivery: 'caller'
+        })
+      )
+      received = result.result?.payload
+      return { answer: JSON.stringify(result.result?.payload) }
+    })
+    const runtime = runtimeOf((input) => childResultOf(input, 'completed', { answer: 'ok' }))
+    const outcome = await runPipeline({
+      run: runOf(),
+      definition,
+      snapshot: {},
+      emitter: emitterOf(events),
+      clock: { now: () => 1000 },
+      signal: new AbortController().signal,
+      existingEvents: [],
+      childRuntime: runtime
+    })
+
+    expect(outcome.status).toBe('completed')
+    expect(runtime.calls[0]?.delivery).toBe('caller')
+    expect(received).toEqual({ answer: 'ok' })
+    expect(events.some((event) => event.kind === 'child.settled')).toBe(false)
+    expect(events.find((event) => event.kind === 'pipeline.stage.completed')?.payload).toMatchObject({
+      children: [expect.objectContaining({ slotId: 'slot.worker', status: 'completed' })]
+    })
   })
 })
 

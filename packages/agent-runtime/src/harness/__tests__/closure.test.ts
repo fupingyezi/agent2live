@@ -263,10 +263,6 @@ function memoryStore() {
     async listChildRuns(parentRunId) {
       return [...runs.values()].filter((run) => run.parentRunId === parentRunId)
     },
-    async appendChildResult() {},
-    async listChildResults() {
-      return []
-    },
     async recordSkillBinding(record) {
       skillBindings.push(record)
     },

@@ -452,7 +452,8 @@ describe('verifyEventChain', () => {
     let previousHash: string | null = null
     return bodies.map((body, index) => {
       const draft: EnvelopeDraft = {
-        schemaVersion: 'agent-chunk/1',
+        schemaVersion: 'agent-chunk/2',
+        surfaceOp: 'none',
         eventId: `aevt_chain_${index + 1}`,
         runId: 'arun_chain',
         parentRunId: null,

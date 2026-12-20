@@ -23,7 +23,6 @@ import {
   AgentRuntimeError,
   canTransition,
   serializableMessages,
-  type AgentChildResultRecord,
   type AgentDefinition,
   type ChildAgentDefinition,
   type PipelineAgentDefinition,
@@ -105,7 +104,6 @@ function memoryStore(now: () => number = () => 1000) {
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
   const invocations: ToolCallRecord[] = []
-  const childResults: AgentChildResultRecord[] = []
   const skillBindings: AgentSkillBindingRecord[] = []
   const leases = new Map<string, { owner: string; expiresAt: number }>()
   const store: AgentRunStore = {
@@ -316,12 +314,6 @@ function memoryStore(now: () => number = () => 1000) {
     async listChildRuns(parentRunId) {
       return [...runs.values()].filter((run) => run.parentRunId === parentRunId)
     },
-    async appendChildResult(record) {
-      childResults.push(record)
-    },
-    async listChildResults(workflowRunId) {
-      return childResults.filter((record) => record.workflowRunId === workflowRunId)
-    },
     async recordSkillBinding(record) {
       skillBindings.push(record)
     },
@@ -337,7 +329,6 @@ function memoryStore(now: () => number = () => 1000) {
     sessions,
     approvals,
     invocations,
-    childResults,
     skillBindings,
     leases
   }
@@ -686,7 +677,8 @@ async function seededProjection(harness: AgentHarness, store: ReturnType<typeof 
     }
   })
   await store.appendEvent({
-    schemaVersion: 'agent-chunk/1',
+    schemaVersion: 'agent-chunk/2',
+    surfaceOp: 'none',
     eventId: 'aevt_compact_1',
     runId: created.id,
     parentRunId: null,
@@ -811,7 +803,8 @@ describe('session compaction', () => {
         providerGateways: {
           async chat() {
             await store.appendEvent({
-              schemaVersion: 'agent-chunk/1',
+              schemaVersion: 'agent-chunk/2',
+              surfaceOp: 'none',
               eventId: 'aevt_compact_late',
               runId: run.id,
               parentRunId: null,
@@ -1682,7 +1675,7 @@ describe('tool invocation audit', () => {
 })
 
 function harnessWith(overrides: Partial<HarnessDeps> = {}) {
-  const { store, runs, events, approvals, invocations, childResults, skillBindings } = memoryStore()
+  const { store, runs, events, approvals, invocations, skillBindings } = memoryStore()
   const sink: EventSink = {
     async appendDurable(event) {
       await store.appendEvent(event)
@@ -1691,7 +1684,7 @@ function harnessWith(overrides: Partial<HarnessDeps> = {}) {
     publishStatus() {}
   }
   const harness = createAgentHarness(deps({ runStore: store, eventSink: sink, ...overrides }))
-  return { harness, store, runs, events, approvals, invocations, childResults, skillBindings }
+  return { harness, store, runs, events, approvals, invocations, skillBindings }
 }
 
 async function waitFor(check: () => boolean | Promise<boolean>): Promise<void> {
@@ -1825,7 +1818,8 @@ async function appendChainedEvents(
   let previousHash: string | null = null
   for (const [index, body] of bodies.entries()) {
     const draft: EnvelopeDraft = {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `evt_${index + 1}`,
       runId,
       parentRunId: null,
@@ -2635,7 +2629,8 @@ describe('run streaming and resume verification', () => {
     })()
     await new Promise((resolve) => setTimeout(resolve, 10))
     await store.appendEvent({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: 'evt_gap',
       runId: 'arun_gap',
       parentRunId: null,
@@ -2670,7 +2665,8 @@ describe('run streaming and resume verification', () => {
     runs.set(run.id, run)
     const baseHashes = { draft: 'a'.repeat(64) }
     await store.appendEvent({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: 'evt_checkpoint',
       runId: run.id,
       parentRunId: null,
@@ -2707,7 +2703,8 @@ describe('run streaming and resume verification', () => {
     runs.set(run.id, run)
     const baseHashes = { binding: 'c'.repeat(64) }
     await store.appendEvent({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: 'evt_checkpoint_approval',
       runId: run.id,
       parentRunId: null,
@@ -2743,7 +2740,8 @@ describe('run streaming and resume verification', () => {
     runs.set(run.id, run)
     const baseHashes = { draft: 'b'.repeat(64) }
     await store.appendEvent({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: 'evt_checkpoint_stable',
       runId: run.id,
       parentRunId: null,
@@ -2785,7 +2783,8 @@ describe('run streaming and resume verification', () => {
       })
       runs.set(run.id, run)
       await store.appendEvent({
-        schemaVersion: 'agent-chunk/1',
+        schemaVersion: 'agent-chunk/2',
+        surfaceOp: 'none',
         eventId: 'evt_checkpoint_base',
         runId: run.id,
         parentRunId: null,
@@ -2843,7 +2842,8 @@ describe('run streaming and resume verification', () => {
     runs.set(run.id, run)
     const baseHashes = { draft: 'e'.repeat(64) }
     await store.appendEvent({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: 'evt_checkpoint_concurrent',
       runId: run.id,
       parentRunId: null,
@@ -4020,10 +4020,12 @@ describe('pipeline parallel stages', () => {
     const durable = events.get(parent.id) ?? []
     expect(durable.map((event) => event.kind)).toEqual([
       'pipeline.stage.started',
+      'child.settled',
+      'child.settled',
       'pipeline.stage.completed',
       'proposal'
     ])
-    expect(durable[1]?.payload).toMatchObject({
+    expect(durable.find((event) => event.kind === 'pipeline.stage.completed')?.payload).toMatchObject({
       kind: 'pipeline.stage.completed',
       stageId: 'run',
       status: 'completed',

@@ -4,7 +4,8 @@ import { recoverLastCheckpoint, toolResultSeqsOf } from '../replay-support'
 
 function eventOf(seq: number, kind: AgentChunkBody['kind'], payload: unknown): PersistedAgentEvent {
   return {
-    schemaVersion: 'agent-chunk/1',
+    schemaVersion: 'agent-chunk/2',
+    surfaceOp: 'none',
     eventId: `evt_${seq}`,
     runId: 'arun_1',
     parentRunId: null,

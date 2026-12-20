@@ -13805,7 +13805,7 @@
           "智能体"
         ],
         "summary": "订阅 Agent 运行事件流",
-        "description": "SSE 帧的 data 为 agent-chunk/1 JSON；durable 事件的 id 为 seq，终态追加 agent.run.finished 帧后关闭。",
+        "description": "SSE 帧的 data 为 agent-chunk/2 JSON；durable 事件的 id 为 seq，终态追加 agent.run.finished 帧后关闭。",
         "parameters": [
           {
             "name": "id",
@@ -13835,14 +13835,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Server-Sent Events；data 为 agent-chunk/1 JSON 字符串",
+            "description": "Server-Sent Events；data 为 agent-chunk/2 JSON 字符串",
             "headers": {},
             "content": {
               "text/event-stream": {
                 "schema": {
                   "type": "string"
                 },
-                "example": "id: 1\nevent: tool.call.requested\ndata: {\"schemaVersion\":\"agent-chunk/1\",\"eventId\":\"aevt_01J00000000000000000000000\",\"runId\":\"arun_01J00000000000000000000000\",\"parentRunId\":null,\"seq\":1,\"kind\":\"tool.call.requested\",\"emittedAt\":1760000000000,\"eventHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"payload\":{\"call\":{\"id\":\"wf_1\",\"name\":\"tool.echo\",\"argumentsJson\":\"{}\"}}}\n\nevent: agent.run.finished\ndata: {\"runId\":\"arun_01J00000000000000000000000\",\"status\":\"completed\"}\n\n",
+                "example": "id: 1\nevent: tool.call.requested\ndata: {\"schemaVersion\":\"agent-chunk/2\",\"eventId\":\"aevt_01J00000000000000000000000\",\"runId\":\"arun_01J00000000000000000000000\",\"parentRunId\":null,\"seq\":1,\"kind\":\"tool.call.requested\",\"emittedAt\":1760000000000,\"eventHash\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"payload\":{\"call\":{\"id\":\"wf_1\",\"name\":\"tool.echo\",\"argumentsJson\":\"{}\"}},\"surfaceOp\":\"none\"}\n\nevent: agent.run.finished\ndata: {\"runId\":\"arun_01J00000000000000000000000\",\"status\":\"completed\"}\n\n",
                 "x-event-schema": {
                   "$ref": "#/components/schemas/SseEvent"
                 }
@@ -34511,9 +34511,9 @@
           "schemaVersion": {
             "type": "string",
             "enum": [
-              "agent-chunk/1"
+              "agent-chunk/2"
             ],
-            "description": "事件 schema 版本。取值：`agent-chunk/1` 智能体运行事件版本。"
+            "description": "事件 schema 版本。取值：`agent-chunk/2` 智能体运行事件版本，携带会话消息投影元数据。"
           },
           "eventId": {
             "type": "string",
@@ -34546,6 +34546,29 @@
           },
           "payload": {
             "description": "结构化事件负载"
+          },
+          "surfaceOp": {
+            "type": "string",
+            "enum": [
+              "append",
+              "replace",
+              "none"
+            ],
+            "description": "会话消息投影操作。取值：`append` 追加到会话消息序列；`replace` 原位替换同运行更早的会话消息；`none` 不产生会话消息。"
+          },
+          "sourceEventSeqs": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "被替换事件在同一运行内的序号"
+          },
+          "messageId": {
+            "type": "string",
+            "description": "写入时生成的会话消息身份"
+          },
+          "source": {
+            "description": "消息归属标记"
           }
         },
         "required": [
@@ -34557,13 +34580,14 @@
           "kind",
           "emittedAt",
           "eventHash",
-          "payload"
+          "payload",
+          "surfaceOp"
         ],
         "additionalProperties": false,
         "title": "智能体运行事件",
         "description": "一次智能体运行中持久化的事件分块",
         "example": {
-          "schemaVersion": "agent-chunk/1",
+          "schemaVersion": "agent-chunk/2",
           "eventId": "aevt_01J00000000000000000000000",
           "runId": "arun_01J00000000000000000000000",
           "parentRunId": null,
@@ -34577,7 +34601,8 @@
               "name": "tool.echo",
               "argumentsJson": "{}"
             }
-          }
+          },
+          "surfaceOp": "none"
         }
       },
       "AgentEventListResponse": {
@@ -34843,6 +34868,13 @@
               "runId": {
                 "type": "string",
                 "description": "来源运行 ID"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "subagent-settled"
+                ],
+                "description": "系统消息种类，subagent-settled 表示子任务结算说明。取值：`subagent-settled` 子任务结算说明。"
               }
             },
             "required": [
@@ -34953,6 +34985,10 @@
                   "additionalProperties": false
                 },
                 "description": "assistant 发起的工具调用"
+              },
+              "senderSessionId": {
+                "type": "string",
+                "description": "子级转述消息的发送方会话 ID"
               }
             },
             "required": [

@@ -72,6 +72,8 @@ export type AgentChunkBody =
       message: { text: string; images: Array<{ assetId: string; mimeType: string; hash: string }> }
       source: 'input' | 'steer' | 'inject' | 'repair' | 'tool'
       contextHash: string
+      /** 写入时固化的用户可见输入正文；会话投影只读该字段，不再回查宿主上下文。 */
+      userText?: string
       /** true 表示这条消息携带本步装配上下文，下一条 user 消息会替换它。 */
       contextOnly?: boolean
       /** 旧装配消息在下一次请求时保留的用户增量；为空则整条消息退出历史。 */
@@ -114,6 +116,17 @@ export type AgentChunkBody =
       resultSchema: string
       resultHash: string
       payload: unknown
+    }
+  /** 子任务结算的会话可见消息：写入时固化文本与归属，只进父会话 history、不进模型历史。 */
+  | {
+      kind: 'child.settled'
+      slotId: string
+      childRunId: string
+      status: AgentChildTerminalStatus
+      /** 写入时渲染好的用户可见文本，读侧不再推断。 */
+      text: string
+      resultHash: string | null
+      errorCode: string | null
     }
   | {
       kind: 'checkpoint'
@@ -233,6 +246,7 @@ const DURABLE_BY_KIND: { readonly [K in AgentChunkBody['kind']]: boolean } = {
   'output.rejected': true,
   proposal: true,
   'child.result': true,
+  'child.settled': true,
   checkpoint: true,
   usage: true,
   'budget.warning': true,

@@ -50,6 +50,7 @@ export const ID_PREFIXES = {
   agentSession: 'ases',
   agentRun: 'arun',
   agentEvent: 'aevt',
+  agentMessage: 'amsg',
   agentToolInvocation: 'atin',
   agentApproval: 'aapr',
   agentSandboxRun: 'asin',

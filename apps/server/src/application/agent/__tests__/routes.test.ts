@@ -1045,7 +1045,8 @@ describe('agent session routes', () => {
 
     const runId = await insertSessionRun(store, session.id, 1000)
     await store.appendEvent({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: newId('agentEvent'),
       runId,
       parentRunId: null,

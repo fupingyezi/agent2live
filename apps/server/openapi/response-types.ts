@@ -610,7 +610,7 @@ export interface AgentChildRunListResponse {
 }
 
 export interface AgentEventResponse {
-  schemaVersion: 'agent-chunk/1'
+  schemaVersion: 'agent-chunk/2'
   eventId: string
   runId: string
   parentRunId: string | null
@@ -619,6 +619,10 @@ export interface AgentEventResponse {
   emittedAt: number
   eventHash: string
   payload: unknown
+  surfaceOp: 'append' | 'replace' | 'none'
+  sourceEventSeqs?: number[]
+  messageId?: string
+  source?: unknown
 }
 
 export interface AgentEventListResponse {
@@ -666,6 +670,7 @@ export type AgentSessionMessageResponse =
       text: string
       at: number
       runId: string
+      kind?: 'subagent-settled'
     }
   | {
       id: string
@@ -686,6 +691,7 @@ export type AgentSessionMessageResponse =
         name: string
         argumentsJson: string
       }>
+      senderSessionId?: string
     }
   | {
       id: string

@@ -49,7 +49,8 @@ function event(
   payload: Record<string, unknown>
 ): PersistedAgentEvent {
   return {
-    schemaVersion: 'agent-chunk/1',
+    schemaVersion: 'agent-chunk/2',
+    surfaceOp: 'none',
     eventId: `aevt_${String(seq)}`,
     runId: 'arun_1',
     parentRunId: null,

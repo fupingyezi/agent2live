@@ -446,13 +446,17 @@ Agent 层同时支持任务型 run 与会话型长运行，两者共享同一套
 
 ```ts
 interface AgentChunkEnvelope {
-  schemaVersion: 'agent-chunk/1'
+  schemaVersion: 'agent-chunk/2'
   eventId: string
   runId: string
   parentRunId: string | null
   seq: number
   emittedAt: number
   eventHash: string
+  surfaceOp: 'append' | 'replace' | 'none'
+  sourceEventSeqs?: number[]
+  messageId?: string
+  source?: AgentMessageSource
 }
 ```
 

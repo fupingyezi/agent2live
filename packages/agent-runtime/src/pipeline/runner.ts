@@ -4,7 +4,12 @@ import type { RolloutBudget } from '../budget/rollout-budget'
 import type { ChunkEmitter } from '../events/emitter'
 import { budgetErrorCode, createRunBudget, type CompletionGuardResult } from '../loop/engine'
 import { applyDegradedBy, emitFinalChunk } from '../loop/final-output'
-import { createPipelineContext, readStageJournal, type PipelineContextRuntime } from './context'
+import {
+  createPipelineContext,
+  readSettledChildRunIds,
+  readStageJournal,
+  type PipelineContextRuntime
+} from './context'
 import type { PipelineRunInput, PipelineRunResult } from './types'
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -138,6 +143,7 @@ export async function runPipeline(input: PipelineRunInput): Promise<PipelineRunR
       emitter,
       definition,
       journal: readStageJournal(input.existingEvents),
+      settledChildRunIds: readSettledChildRunIds(input.existingEvents),
       childRuntime: input.childRuntime,
       ...(input.host === undefined ? {} : { host: input.host })
     })

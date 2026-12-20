@@ -186,7 +186,8 @@ async function seedWaitingRun(
   await bundle.store.updateRun(input.id, { status: 'running' })
   await bundle.store.updateRun(input.id, { status: 'waiting_user' })
   await bundle.store.appendEvent({
-    schemaVersion: 'agent-chunk/1',
+    schemaVersion: 'agent-chunk/2',
+    surfaceOp: 'none',
     eventId: `evt_${input.id}`,
     runId: input.id,
     parentRunId: null,

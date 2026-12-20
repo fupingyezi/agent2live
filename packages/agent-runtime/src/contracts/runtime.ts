@@ -10,6 +10,7 @@ export interface IdGenerator {
       | 'agentSession'
       | 'agentRun'
       | 'agentEvent'
+      | 'agentMessage'
       | 'agentToolInvocation'
       | 'agentApproval'
       | 'agentSandboxRun'

@@ -14,7 +14,6 @@ import {
 import {
   AgentRuntimeError,
   canTransition,
-  type AgentChildResultRecord,
   type AgentEventBus,
   type AgentMessage,
   type AgentRunRecord,
@@ -103,18 +102,6 @@ interface SessionImageRow {
   created_at: number
 }
 
-interface ChildResultRow {
-  id: string
-  workflow_run_id: string
-  child_run_id: string
-  definition_id: string
-  result_schema: string
-  result_hash: string | null
-  payload_json: string | null
-  novelty: AgentChildResultRecord['novelty']
-  created_at: number
-}
-
 interface SkillBindingRow {
   id: string
   run_id: string
@@ -138,11 +125,15 @@ interface EventRow {
   seq: number
   event_id: string
   parent_run_id: string | null
-  schema_version: 'agent-chunk/1'
+  schema_version: PersistedAgentEvent['schemaVersion']
   event_hash: string
   kind: PersistedAgentEvent['kind']
   payload_json: string
   emitted_at: number
+  surface_op: PersistedAgentEvent['surfaceOp'] | null
+  source_event_seqs: string | null
+  message_id: string | null
+  source_json: string | null
 }
 
 interface MessageRow {
@@ -426,20 +417,6 @@ function toSessionImage(row: SessionImageRow): AgentSessionImage {
   return parsed.data
 }
 
-function toChildResult(row: ChildResultRow): AgentChildResultRecord {
-  return {
-    id: row.id,
-    workflowRunId: row.workflow_run_id,
-    childRunId: row.child_run_id,
-    definitionId: row.definition_id,
-    resultSchema: row.result_schema,
-    resultHash: row.result_hash,
-    payload: row.payload_json === null ? null : (JSON.parse(row.payload_json) as unknown),
-    novelty: row.novelty,
-    createdAt: row.created_at
-  }
-}
-
 function toSkillBinding(row: SkillBindingRow): AgentSkillBindingRecord {
   return {
     id: row.id,
@@ -463,6 +440,12 @@ function toRunInput(row: RunInputRow): AgentRunInputRecord {
 }
 
 function toEvent(row: EventRow): PersistedAgentEvent {
+  if (row.schema_version !== 'agent-chunk/2' || row.surface_op === null) {
+    throw new AgentRuntimeError('AGENT_REPLAY_INVALID', {
+      reason: 'EVENT_ENVELOPE_INVALID',
+      seq: row.seq
+    })
+  }
   return {
     schemaVersion: row.schema_version,
     eventId: row.event_id,
@@ -472,8 +455,35 @@ function toEvent(row: EventRow): PersistedAgentEvent {
     emittedAt: row.emitted_at,
     eventHash: row.event_hash,
     kind: row.kind,
-    payload: JSON.parse(row.payload_json) as unknown
+    payload: JSON.parse(row.payload_json) as unknown,
+    surfaceOp: row.surface_op,
+    ...(row.source_event_seqs === null || row.source_event_seqs === undefined
+      ? {}
+      : { sourceEventSeqs: JSON.parse(row.source_event_seqs) as number[] }),
+    ...(row.message_id === null || row.message_id === undefined ? {} : { messageId: row.message_id }),
+    ...(row.source_json === null || row.source_json === undefined
+      ? {}
+      : { source: JSON.parse(row.source_json) as NonNullable<PersistedAgentEvent['source']> })
   }
+}
+
+/** 事件落库的列值；消息元数据可空，缺省写 null。 */
+function eventColumns(event: PersistedAgentEvent): unknown[] {
+  return [
+    event.runId,
+    event.seq,
+    event.eventId,
+    event.parentRunId,
+    event.schemaVersion,
+    event.eventHash,
+    event.kind,
+    toJson(event.payload),
+    event.emittedAt,
+    event.surfaceOp,
+    event.sourceEventSeqs === undefined ? null : JSON.stringify(event.sourceEventSeqs),
+    event.messageId ?? null,
+    event.source === undefined ? null : JSON.stringify(event.source)
+  ]
 }
 
 function toApproval(row: ApprovalRow): PendingApproval {
@@ -1054,36 +1064,6 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     return rows.map(toRunRecord)
   }
 
-  async function appendChildResult(record: AgentChildResultRecord): Promise<void> {
-    db.prepare(
-      `insert into agent_child_results
-       (id, workflow_run_id, child_run_id, definition_id, result_schema, result_hash, payload_json,
-        novelty, created_at)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      record.id,
-      record.workflowRunId,
-      record.childRunId,
-      record.definitionId,
-      record.resultSchema,
-      record.resultHash,
-      toJson(record.payload),
-      record.novelty,
-      record.createdAt
-    )
-  }
-
-  /**
-   * 子结果表只追加不更新；created_at 由调用方提供且可以并列，
-   * 到达次序只能由插入顺序（rowid）决定，证据判定按同一序列重放。
-   */
-  async function listChildResults(workflowRunId: string): Promise<AgentChildResultRecord[]> {
-    const rows = db
-      .prepare('select * from agent_child_results where workflow_run_id = ? order by rowid asc')
-      .all(workflowRunId) as ChildResultRow[]
-    return rows.map(toChildResult)
-  }
-
   async function recordSkillBinding(record: AgentSkillBindingRecord): Promise<void> {
     db.prepare(
       `insert into agent_skill_bindings
@@ -1321,19 +1301,10 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       }
       db.prepare(
         `insert into agent_events
-         (run_id, seq, event_id, parent_run_id, schema_version, event_hash, kind, payload_json, emitted_at)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(
-        input.event.runId,
-        input.event.seq,
-        input.event.eventId,
-        input.event.parentRunId,
-        input.event.schemaVersion,
-        input.event.eventHash,
-        input.event.kind,
-        toJson(input.event.payload),
-        input.event.emittedAt
-      )
+         (run_id, seq, event_id, parent_run_id, schema_version, event_hash, kind, payload_json, emitted_at,
+          surface_op, source_event_seqs, message_id, source_json)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(...eventColumns(input.event))
       const changes = db
         .prepare(
           `update agent_runs
@@ -1353,19 +1324,10 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
   async function appendDurable(event: PersistedAgentEvent): Promise<void> {
     db.prepare(
       `insert into agent_events
-       (run_id, seq, event_id, parent_run_id, schema_version, event_hash, kind, payload_json, emitted_at)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      event.runId,
-      event.seq,
-      event.eventId,
-      event.parentRunId,
-      event.schemaVersion,
-      event.eventHash,
-      event.kind,
-      toJson(event.payload),
-      event.emittedAt
-    )
+       (run_id, seq, event_id, parent_run_id, schema_version, event_hash, kind, payload_json, emitted_at,
+        surface_op, source_event_seqs, message_id, source_json)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(...eventColumns(event))
     if (ASSISTANT_TURN_BOUNDARIES.has(event.kind)) closeAssistantTurn(event.runId)
     broadcast(event.runId, { kind: 'durable', event })
   }
@@ -1644,8 +1606,6 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     listRecentRuns,
     listApprovals,
     listChildRuns,
-    appendChildResult,
-    listChildResults,
     recordSkillBinding,
     listSkillBindings,
     enqueueRunInput,

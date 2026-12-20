@@ -83,6 +83,13 @@ export interface PipelineChildRef {
   definitionVersion: string
 }
 
+/**
+ * 子任务结果的投递策略：
+ * - parent（缺省）：结果在父会话渲染成一条 subagent-settled 消息；
+ * - caller：只返回结果给 pipeline function，不注入父会话。
+ */
+export type PipelineChildDelivery = 'parent' | 'caller'
+
 /** 一次 `ctx.runAgent` 的输入；任务与上下文必须只来自冻结快照与先前子结果。 */
 export interface PipelineAgentRequest {
   definitionId: string
@@ -90,12 +97,15 @@ export interface PipelineAgentRequest {
   task: string
   context: Record<string, unknown>
   label?: string
+  delivery?: PipelineChildDelivery
 }
 
 /** 子 run 的终态结果；失败是数据，不由 runAgent 抛异常。 */
 export interface PipelineChildResult<T = unknown> {
   slotId: string
   childRunId: string
+  /** 子 run 所属会话；结算消息的发送方归属为此会话。 */
+  sessionId?: string
   definitionId: string
   definitionVersion: string
   status: AgentChildTerminalStatus

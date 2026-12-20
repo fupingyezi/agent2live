@@ -458,7 +458,7 @@ describe('agentApprovalDtoSchema', () => {
 
 describe('agentEventDtoSchema', () => {
   const event = {
-    schemaVersion: 'agent-chunk/1' as const,
+    schemaVersion: 'agent-chunk/2' as const,
     eventId: newId('agentEvent'),
     runId: newId('agentRun'),
     parentRunId: null,
@@ -466,21 +466,36 @@ describe('agentEventDtoSchema', () => {
     kind: 'chunk',
     emittedAt: 2,
     eventHash: 'c'.repeat(64),
-    payload: { delta: 'hi' }
+    payload: { delta: 'hi' },
+    surfaceOp: 'none' as const
   }
 
   it('accepts a durable event envelope', () => {
     expect(agentEventDtoSchema.parse(event)).toEqual(event)
   })
 
-  it('rejects a wrong schemaVersion', () => {
-    expect(() => agentEventDtoSchema.parse({ ...event, schemaVersion: 'agent-chunk/2' })).toThrow()
+  it('accepts a surface append envelope with message metadata', () => {
+    const append = {
+      ...event,
+      surfaceOp: 'append' as const,
+      messageId: newId('agentMessage'),
+      source: { kind: 'user-input' as const }
+    }
+    expect(agentEventDtoSchema.parse(append)).toEqual(append)
   })
 
-  it('rejects a missing eventId', () => {
+  it('rejects a wrong schemaVersion', () => {
+    expect(() => agentEventDtoSchema.parse({ ...event, schemaVersion: 'agent-chunk/1' })).toThrow()
+    expect(() => agentEventDtoSchema.parse({ ...event, schemaVersion: 'agent-chunk/3' })).toThrow()
+  })
+
+  it('rejects a missing eventId or surfaceOp', () => {
     const withoutEventId: Record<string, unknown> = { ...event }
     delete withoutEventId.eventId
     expect(() => agentEventDtoSchema.parse(withoutEventId)).toThrow()
+    const withoutSurfaceOp: Record<string, unknown> = { ...event }
+    delete withoutSurfaceOp.surfaceOp
+    expect(() => agentEventDtoSchema.parse(withoutSurfaceOp)).toThrow()
   })
 })
 

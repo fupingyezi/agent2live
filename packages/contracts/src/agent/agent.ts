@@ -218,7 +218,14 @@ const agentSessionToolCallsSchema = z
 export type AgentSessionMessageToolCall = z.infer<typeof agentSessionToolCallsSchema>[number]
 
 export const agentSessionMessageSchema = z.discriminatedUnion('role', [
-  z.object({ ...agentSessionMessageBase, role: z.literal('system') }).strict(),
+  z
+    .object({
+      ...agentSessionMessageBase,
+      role: z.literal('system'),
+      /** subagent-settled = 运行时对子任务结算的说明，只读展示、不参与对话配对。 */
+      kind: z.literal('subagent-settled').optional()
+    })
+    .strict(),
   z
     .object({
       ...agentSessionMessageBase,
@@ -230,7 +237,9 @@ export const agentSessionMessageSchema = z.discriminatedUnion('role', [
     .object({
       ...agentSessionMessageBase,
       role: z.literal('assistant'),
-      toolCalls: agentSessionToolCallsSchema.optional()
+      toolCalls: agentSessionToolCallsSchema.optional(),
+      /** 子级转述消息的发送方会话；普通助手消息缺省。 */
+      senderSessionId: z.string().min(1).max(64).optional()
     })
     .strict(),
   z
@@ -334,9 +343,33 @@ export const agentApprovalDtoSchema = z
 
 export type AgentApprovalDto = z.infer<typeof agentApprovalDtoSchema>
 
+export const agentEventSourceSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('user-input') }).strict(),
+  z
+    .object({
+      kind: z.literal('agent-message'),
+      form: z.literal('relay'),
+      senderSessionId: z.string().min(1).max(64)
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal('subagent-settled'),
+      form: z.literal('notice'),
+      summary: z.string(),
+      senderSessionId: z.string().min(1).max(64),
+      status: z.string().min(1).max(64),
+      resultHash: sha256Hex.nullable(),
+      errorCode: z.string().min(1).max(64).nullable()
+    })
+    .strict()
+])
+
+export type AgentEventSource = z.infer<typeof agentEventSourceSchema>
+
 export const agentEventDtoSchema = z
   .object({
-    schemaVersion: z.literal('agent-chunk/1'),
+    schemaVersion: z.literal('agent-chunk/2'),
     eventId: z.string().min(1).max(64),
     runId: z.string().min(1).max(64),
     parentRunId: z.string().min(1).max(64).nullable(),
@@ -344,7 +377,11 @@ export const agentEventDtoSchema = z
     kind: z.string().min(1).max(64),
     emittedAt: z.number().int().nonnegative(),
     eventHash: sha256Hex,
-    payload: z.unknown()
+    payload: z.unknown(),
+    surfaceOp: z.enum(['append', 'replace', 'none']),
+    sourceEventSeqs: z.array(z.number().int().positive()).optional(),
+    messageId: z.string().min(1).max(64).optional(),
+    source: agentEventSourceSchema.optional()
   })
   .strict()
 

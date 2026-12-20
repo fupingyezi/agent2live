@@ -374,8 +374,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     runStore: deps.runStore,
     ids: deps.ids,
     clock: deps.clock,
-    definitionOf: findDefinition,
-    sessionUserMessageResolver: deps.sessionUserMessageResolver
+    definitionOf: findDefinition
   })
 
   const invocationAudit: InvocationAuditDeps = {
@@ -399,6 +398,9 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     timers,
     media: deps.media,
     providerGateways: deps.providerGateways,
+    ...(deps.sessionUserMessageResolver === undefined
+      ? {}
+      : { sessionUserMessageResolver: deps.sessionUserMessageResolver }),
     ...(deps.permissionResolver === undefined ? {} : { permissionResolver: deps.permissionResolver }),
     ...(deps.artifacts ? { artifacts: deps.artifacts } : {}),
     host: {

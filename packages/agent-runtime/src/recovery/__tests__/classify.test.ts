@@ -7,7 +7,8 @@ import { classifyInterruption, toolSideEffects } from '../classify'
 
 function event(seq: number, kind: PersistedAgentEvent['kind'], payload: unknown): PersistedAgentEvent {
   return {
-    schemaVersion: 'agent-chunk/1',
+    schemaVersion: 'agent-chunk/2',
+    surfaceOp: 'none',
     eventId: `aevt_${seq}`,
     runId: 'arun_1',
     parentRunId: null,

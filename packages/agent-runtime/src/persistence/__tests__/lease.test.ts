@@ -9,7 +9,6 @@ import {
 } from '../../harness/harness'
 import {
   AgentRuntimeError,
-  type AgentChildResultRecord,
   type AgentDefinition,
   type ChildAgentDefinition,
   type PipelineAgentDefinition,
@@ -181,7 +180,6 @@ function memoryStore(now: () => number) {
   const byKey = new Map<string, string>()
   const approvals: PendingApproval[] = []
   const invocations: ToolCallRecord[] = []
-  const childResults: AgentChildResultRecord[] = []
   const skillBindings: AgentSkillBindingRecord[] = []
   const leases = new Map<string, { owner: string; expiresAt: number }>()
   const leaseControl = { denyAcquire: false, denyRenew: false }
@@ -366,12 +364,6 @@ function memoryStore(now: () => number) {
     },
     async listChildRuns(parentRunId) {
       return [...runs.values()].filter((run) => run.parentRunId === parentRunId)
-    },
-    async appendChildResult(record) {
-      childResults.push(record)
-    },
-    async listChildResults(workflowRunId) {
-      return childResults.filter((record) => record.workflowRunId === workflowRunId)
     },
     async recordSkillBinding(record) {
       skillBindings.push(record)

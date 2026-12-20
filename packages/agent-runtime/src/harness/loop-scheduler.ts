@@ -1,4 +1,4 @@
-import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
+import { hashCanonical, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import { assembleContext, createProjectionCache } from '../context/assembler'
 import { resolveMessageBudget } from '../budget/resolve'
 import {
@@ -196,6 +196,8 @@ export interface LoopSchedulerDeps {
   media: MediaResolver
   providerGateways: AgentProviderGateway
   artifacts?: ArtifactStore
+  /** 宿主按 run 冻结上下文解析用户可见输入；写入输入事件时固化进 userText。 */
+  sessionUserMessageResolver?: ((run: AgentRunRecord) => string | null) | undefined
   /** 宿主按能力读取权限策略；缺省时不启用 capability 判定。 */
   permissionResolver?: (capability: PermissionCapability) => PermissionDecision
   host: LoopSchedulerHost
@@ -215,6 +217,35 @@ export function scheduleLoop(
   void task.then(() => {
     deps.state.loopTasks.delete(task)
     if (deps.state.loopTaskByRun.get(run.id) === task) deps.state.loopTaskByRun.delete(run.id)
+  })
+}
+
+function hasInputUserEvent(events: readonly PersistedAgentEvent[]): boolean {
+  for (const event of events) {
+    if (event.kind !== 'user.message') continue
+    const payload = event.payload
+    if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) continue
+    if ((payload as Record<string, unknown>).source === 'input') return true
+  }
+  return false
+}
+
+/** 无模型步的 run（pipeline/workflow）在写入时固化用户输入，供会话投影读取。 */
+async function emitFrozenUserInput(input: {
+  emitter: ChunkEmitter
+  run: AgentRunRecord
+  existing: readonly PersistedAgentEvent[]
+  text: string | null
+}): Promise<void> {
+  const text = input.text?.trim() ?? ''
+  if (text.length === 0 || hasInputUserEvent(input.existing)) return
+  await input.emitter.emit({
+    kind: 'user.message',
+    message: { text, images: [] },
+    source: 'input',
+    contextHash: hashCanonical({ kind: 'run-input', runId: input.run.id }),
+    contextOnly: true,
+    userText: text
   })
 }
 
@@ -407,7 +438,9 @@ export async function startLoop(
       }
       loopSnapshot = loaded.snapshot
     }
+    const sessionUserText = deps.sessionUserMessageResolver?.(run) ?? null
     if (definition.kind === 'pipeline') {
+      await emitFrozenUserInput({ emitter, run, existing, text: sessionUserText })
       await runPipelineEntry(deps, run, definition, loopSnapshot, emitter, controller, existing)
       return
     }
@@ -506,6 +539,9 @@ export async function startLoop(
       })
     )
     const projectionCache = createProjectionCache()
+    if (definition.kind === 'workflow') {
+      await emitFrozenUserInput({ emitter, run, existing, text: sessionUserText })
+    }
     const outcome = await runLoop({
       runId: run.id,
       scope: run.scope,
@@ -521,6 +557,7 @@ export async function startLoop(
       media: deps.media,
       budget,
       messageBudgetTokens,
+      ...(sessionUserText === null ? {} : { sessionUserText }),
       capabilities,
       signal: controller.signal,
       isChild: run.parentRunId !== null,

@@ -84,7 +84,8 @@ describe('agent session state', () => {
 
     const appendUserMessage = (sessionId: string, runId: string, eventId: string): Promise<void> =>
       store.appendEvent({
-        schemaVersion: 'agent-chunk/1',
+        schemaVersion: 'agent-chunk/2',
+        surfaceOp: 'none' as const,
         eventId,
         runId,
         parentRunId: null,
@@ -461,7 +462,8 @@ describe('createAgentStore', () => {
     expect(await store.listSessionRuns('ases_missing')).toEqual([])
 
     const event = (runId: string, eventId: string, seq: number) => ({
-      schemaVersion: 'agent-chunk/1' as const,
+      schemaVersion: 'agent-chunk/2' as const,
+      surfaceOp: 'none' as const,
       eventId,
       runId,
       parentRunId: null,
@@ -482,113 +484,6 @@ describe('createAgentStore', () => {
       'aevt_a_2'
     ])
     expect(await store.listSessionEvents('ases_missing')).toEqual([])
-  })
-
-  it('appends child results in arrival order', async () => {
-    const store = setup()
-    await store.createRun({ ...runRecord, id: 'arun_parent' })
-    await store.createRun({
-      ...runRecord,
-      id: 'arun_child',
-      idempotencyKey: 'child-1',
-      parentRunId: 'arun_parent',
-      parentSessionId: 'ases_01A',
-      depth: 1
-    })
-    const append = (id: string, createdAt: number) =>
-      store.appendChildResult({
-        id,
-        workflowRunId: 'arun_parent',
-        childRunId: 'arun_child',
-        definitionId: 'analyst',
-        resultSchema: 'layer-analysis-result/1',
-        resultHash: 'a'.repeat(64),
-        payload: { edges: 1 },
-        novelty: 'new',
-        createdAt
-      })
-    // created_at 由调用方提供且可以并列：到达次序由插入顺序决定，而不是时间戳或 id。
-    await append('acrs_c', 300)
-    await append('acrs_b', 100)
-    await append('acrs_a', 100)
-    const childResults = await store.listChildResults('arun_parent')
-    expect(childResults.map((result) => result.id)).toEqual(['acrs_c', 'acrs_b', 'acrs_a'])
-    expect(childResults[0]).toMatchObject({
-      childRunId: 'arun_child',
-      payload: { edges: 1 },
-      resultHash: 'a'.repeat(64),
-      novelty: 'new'
-    })
-  })
-
-  it('round-trips null child result fields and every novelty state', async () => {
-    const store = setup()
-    await store.createRun({ ...runRecord, id: 'arun_parent' })
-    await store.createRun({
-      ...runRecord,
-      id: 'arun_child',
-      idempotencyKey: 'child-1',
-      parentRunId: 'arun_parent',
-      parentSessionId: 'ases_01A',
-      depth: 1
-    })
-    const base = {
-      workflowRunId: 'arun_parent',
-      childRunId: 'arun_child',
-      definitionId: 'analyst',
-      resultSchema: 'layer-analysis-result/1'
-    }
-    await store.appendChildResult({
-      ...base,
-      id: 'acrs_null',
-      resultHash: null,
-      payload: null,
-      novelty: 'duplicate',
-      createdAt: 1
-    })
-    await store.appendChildResult({
-      ...base,
-      id: 'acrs_plain',
-      resultHash: null,
-      payload: { note: 'no hash' },
-      novelty: 'not_applicable',
-      createdAt: 2
-    })
-    const childResults = await store.listChildResults('arun_parent')
-    expect(childResults).toEqual([
-      { ...base, id: 'acrs_null', resultHash: null, payload: null, novelty: 'duplicate', createdAt: 1 },
-      {
-        ...base,
-        id: 'acrs_plain',
-        resultHash: null,
-        payload: { note: 'no hash' },
-        novelty: 'not_applicable',
-        createdAt: 2
-      }
-    ])
-  })
-
-  it('rejects an unknown novelty at the database layer', async () => {
-    const { db, store } = setupWithDatabase()
-    await store.createRun({ ...runRecord, id: 'arun_parent' })
-    await store.createRun({
-      ...runRecord,
-      id: 'arun_child',
-      idempotencyKey: 'child-1',
-      parentRunId: 'arun_parent',
-      parentSessionId: 'ases_01A',
-      depth: 1
-    })
-    expect(() =>
-      db
-        .prepare(
-          `insert into agent_child_results
-           (id, workflow_run_id, child_run_id, definition_id, result_schema, result_hash, payload_json,
-            novelty, created_at)
-           values (?, ?, ?, ?, ?, null, null, ?, 1)`
-        )
-        .run('acrs_bad', 'arun_parent', 'arun_child', 'analyst', 'layer-analysis-result/1', 'stale')
-    ).toThrow(/CHECK/i)
   })
 
   it('returns no rows when every run is terminal', async () => {
@@ -689,7 +584,8 @@ describe('createAgentStore', () => {
     const store = setup()
     await store.createRun(runRecord)
     await store.appendDurable({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none' as const,
       eventId: 'aevt_1',
       runId: 'arun_01A',
       parentRunId: null,
@@ -700,7 +596,8 @@ describe('createAgentStore', () => {
       emittedAt: 1001
     })
     await store.appendDurable({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none' as const,
       eventId: 'aevt_2',
       runId: 'arun_01A',
       parentRunId: null,
@@ -723,7 +620,8 @@ describe('createAgentStore', () => {
       [2, 'c2', 2]
     ] as const) {
       await store.appendDurable({
-        schemaVersion: 'agent-chunk/1',
+        schemaVersion: 'agent-chunk/2',
+        surfaceOp: 'none' as const,
         eventId: `aevt_tool_${seq}`,
         runId: 'arun_01A',
         parentRunId: null,
@@ -753,7 +651,8 @@ describe('createAgentStore', () => {
       snapshotRefHash: 'd'.repeat(64)
     }
     await store.appendDurable({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none' as const,
       eventId: 'aevt_checkpoint',
       runId: 'arun_01A',
       parentRunId: null,
@@ -771,7 +670,8 @@ describe('createAgentStore', () => {
     const store = setup()
     await store.createRun(runRecord)
     const event = {
-      schemaVersion: 'agent-chunk/1' as const,
+      schemaVersion: 'agent-chunk/2' as const,
+      surfaceOp: 'none' as const,
       eventId: 'aevt_dup',
       runId: 'arun_01A',
       parentRunId: null,
@@ -797,7 +697,8 @@ describe('createAgentStore', () => {
       depth: 1
     })
     const event = (runId: string, eventId: string, seq: number, parentRunId: string | null) => ({
-      schemaVersion: 'agent-chunk/1' as const,
+      schemaVersion: 'agent-chunk/2' as const,
+      surfaceOp: 'none' as const,
       eventId,
       runId,
       parentRunId,
@@ -1279,7 +1180,8 @@ describe('agent message delta merging', () => {
     kind: PersistedAgentEvent['kind'],
     payload: unknown
   ): PersistedAgentEvent => ({
-    schemaVersion: 'agent-chunk/1',
+    schemaVersion: 'agent-chunk/2',
+    surfaceOp: 'none' as const,
     eventId: `aevt_${seq}_${kind.replace(/\./g, '_')}`,
     runId,
     parentRunId: null,

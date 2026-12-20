@@ -69,6 +69,8 @@ export interface LoopInput {
   completionGuard?: () => Promise<CompletionGuardResult>
   /** 已解析的单次输入上下文预算；由宿主按模型窗口与定义上限解析后传入。 */
   messageBudgetTokens?: number
+  /** 宿主按冻结上下文解析的用户可见输入正文；写入首条输入事件时固化进 payload。 */
+  sessionUserText?: string | null
   /** 宿主已解析的模型能力；提供后循环不再重复请求 gateway.capabilities。 */
   capabilities?: AgentProviderCapabilities | null
   /** 恢复时从持久事件重建的历史；新 run 为空，循环从它继续累积。 */

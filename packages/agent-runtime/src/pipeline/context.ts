@@ -193,6 +193,18 @@ export function readStageJournal(events: readonly PersistedAgentEvent[]): Map<st
   return journal
 }
 
+/** 已写入父事件链的子任务结算；恢复重放时据此跳过重复消息。 */
+export function readSettledChildRunIds(events: readonly PersistedAgentEvent[]): Set<string> {
+  const settled = new Set<string>()
+  for (const event of events) {
+    if (event.kind !== 'child.settled') continue
+    const payload = recordOf(event.payload)
+    const childRunId = payload === null ? null : stringOf(payload, 'childRunId')
+    if (childRunId !== null) settled.add(childRunId)
+  }
+  return settled
+}
+
 function sameChildren(
   left: readonly PipelineStageCompletedChild[],
   right: readonly PipelineStageCompletedChild[]
@@ -233,6 +245,32 @@ function cancelledError(): AgentRuntimeError {
   return new AgentRuntimeError('AGENT_RUN_CANCELLED')
 }
 
+/** 子任务结算的一行摘要与可见文本：写入时固化，读侧不再推断。 */
+const SETTLED_TEXT_LIMIT = 2_000
+
+function settledSummaryOf(result: PipelineChildResult): string {
+  const parts = [`slot=${result.slotId}`, `status=${result.status}`]
+  if (result.errorCode !== null) parts.push(`error=${result.errorCode}`)
+  if (result.result !== null) parts.push(`resultHash=${result.result.resultHash}`)
+  return parts.join(' ')
+}
+
+function settledTextOf(result: PipelineChildResult): string {
+  const header = `子任务 ${result.slotId}：${result.status}`
+  if (result.errorCode !== null) return `${header}（${result.errorCode}）`.slice(0, SETTLED_TEXT_LIMIT)
+  if (result.result === null) return header.slice(0, SETTLED_TEXT_LIMIT)
+  let payload: string
+  try {
+    payload = JSON.stringify(result.result.payload)
+  } catch {
+    payload = null as unknown as string
+  }
+  if (typeof payload !== 'string' || payload.length === 0) {
+    return `${header}`.slice(0, SETTLED_TEXT_LIMIT)
+  }
+  return `${header} ${payload}`.slice(0, SETTLED_TEXT_LIMIT)
+}
+
 interface InternalStageState {
   stageId: string
   controller: AbortController
@@ -242,6 +280,8 @@ interface InternalStageState {
   order: string[]
   pending: Set<Promise<unknown>>
   launched: Set<string>
+  /** 从 journal 恢复的已完成 stage：重放子结果时不重复写会话消息。 */
+  replay: boolean
 }
 
 export interface PipelineContextRuntimeInput {
@@ -252,6 +292,8 @@ export interface PipelineContextRuntimeInput {
   emitter: ChunkEmitter
   definition: PipelineAgentDefinition
   journal: ReadonlyMap<string, StageJournalEntry>
+  /** 已写入父事件链的子任务结算，用于恢复时去重。 */
+  settledChildRunIds?: ReadonlySet<string>
   childRuntime: PipelineChildRuntime
   host?: Readonly<Record<string, unknown>>
 }
@@ -310,6 +352,7 @@ class PipelineExecutionContext implements PipelineContext {
   private readonly emitter: ChunkEmitter
   private readonly definition: PipelineAgentDefinition
   private readonly journal: ReadonlyMap<string, StageJournalEntry>
+  private readonly settledChildRunIds: Set<string>
   private readonly childRuntime: PipelineChildRuntime
   private readonly degradedIds: string[] = []
   private readonly degradedIdSet = new Set<string>()
@@ -326,6 +369,7 @@ class PipelineExecutionContext implements PipelineContext {
     this.emitter = contextInput.emitter
     this.definition = contextInput.definition
     this.journal = contextInput.journal
+    this.settledChildRunIds = new Set(contextInput.settledChildRunIds ?? [])
     this.childRuntime = contextInput.childRuntime
   }
 
@@ -349,7 +393,8 @@ class PipelineExecutionContext implements PipelineContext {
       children: new Map(),
       order: [],
       pending: new Set(),
-      launched: new Set()
+      launched: new Set(),
+      replay: entry.completed !== null
     }
     this.currentStage = stageState
     const attempt = await this.executeStage(stageState, entry, execute)
@@ -528,7 +573,8 @@ class PipelineExecutionContext implements PipelineContext {
         definitionVersion: request.definitionVersion,
         task: request.task,
         context: request.context,
-        label: request.label ?? request.task.slice(0, 80)
+        label: request.label ?? request.task.slice(0, 80),
+        delivery: request.delivery ?? 'parent'
       },
       stageState.signal,
       (childRunId) => stageState.launched.add(childRunId)
@@ -546,6 +592,39 @@ class PipelineExecutionContext implements PipelineContext {
     if (result.status !== 'completed' && !this.degradedIdSet.has(result.childRunId)) {
       this.degradedIdSet.add(result.childRunId)
       this.degradedIds.push(result.childRunId)
+    }
+    // parent 投递：子任务结算作为一条会话可见消息写入父事件链，写入时固化文本与归属；
+    // caller 投递：只返回结果给 pipeline function，不注入父会话。
+    if (
+      !stageState.replay &&
+      !this.settledChildRunIds.has(result.childRunId) &&
+      (request.delivery ?? 'parent') === 'parent'
+    ) {
+      const summary = settledSummaryOf(result)
+      await this.emitter.emit(
+        {
+          kind: 'child.settled',
+          slotId,
+          childRunId: result.childRunId,
+          status: result.status,
+          text: settledTextOf(result),
+          resultHash: result.result?.resultHash ?? null,
+          errorCode: result.errorCode
+        },
+        {
+          surfaceOp: 'append',
+          source: {
+            kind: 'subagent-settled',
+            form: 'notice',
+            summary,
+            senderSessionId: result.sessionId ?? result.childRunId,
+            status: result.status,
+            resultHash: result.result?.resultHash ?? null,
+            errorCode: result.errorCode
+          }
+        }
+      )
+      this.settledChildRunIds.add(result.childRunId)
     }
     return result as PipelineChildResult<T>
   }

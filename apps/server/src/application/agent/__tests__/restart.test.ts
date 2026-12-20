@@ -606,7 +606,8 @@ describe('waiting_user restart recovery', () => {
     const harness = runtime.startHarness({ definitions: [askDefinition], ownerId: 'restart-empty' })
     const events = [
       {
-        schemaVersion: 'agent-chunk/1' as const,
+        schemaVersion: 'agent-chunk/2' as const,
+        surfaceOp: 'none' as const,
         eventId: newId('agentEvent'),
         runId: 'arun_no_ask',
         parentRunId: null,
@@ -1160,7 +1161,8 @@ describe('interrupted run sweep on restart', () => {
     })
     await runtime.store.updateRun('arun_corrupt', { status: 'running' })
     await runtime.store.appendDurable({
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none' as const,
       eventId: newId('agentEvent'),
       runId: 'arun_corrupt',
       parentRunId: null,

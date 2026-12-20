@@ -399,6 +399,8 @@ async function emitStepUserMessage(
 ): Promise<number> {
   const input = state.input
   const userMessage = ordered.user
+  const source = messageSource(step.stepInput)
+  const sessionUserText = source === 'input' ? (input.sessionUserText?.trim() ?? '') : ''
   await input.emitter.emit({
     kind: 'user.message',
     message: {
@@ -409,9 +411,10 @@ async function emitStepUserMessage(
         hash: image.hash
       }))
     },
-    source: messageSource(step.stepInput),
+    source,
     contextHash: step.assembled.contextHash,
     contextOnly: true,
+    ...(sessionUserText.length > 0 ? { userText: sessionUserText } : {}),
     ...(retainedText === undefined ? {} : { retainedText }),
     ...(step.stepInput.steers.length > 0 ? { steers: [...step.stepInput.steers] } : {}),
     ...(step.stepInput.injected.length > 0 ? { injected: [...step.stepInput.injected] } : {}),

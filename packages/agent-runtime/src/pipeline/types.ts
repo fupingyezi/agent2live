@@ -3,6 +3,7 @@ import type {
   AgentRunRecord,
   PersistedAgentEvent,
   PipelineAgentDefinition,
+  PipelineChildDelivery,
   PipelineChildResult
 } from '../contracts'
 import type { RolloutBudget } from '../budget/rollout-budget'
@@ -19,6 +20,7 @@ export interface PipelineChildRunInput {
   task: string
   context: Record<string, unknown>
   label: string
+  delivery: PipelineChildDelivery
 }
 
 /** 宿主执行子 run 的最小接口：启动/复用、等待终态与取消。 */

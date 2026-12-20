@@ -19,6 +19,7 @@ import { verifyEventChain } from '../replay/rebuild'
 import { isReplayableModelRun, isSessionPrefixRun } from './session'
 import { selectSessionImages } from './session-images'
 import { sessionCheckpointMessage } from './session-compact'
+import { modelHistoryEvents } from './surface'
 import {
   buildSessionWindow,
   projectSessionMemory,
@@ -242,8 +243,10 @@ export async function prepareSessionHistory(
     }
   }
 
-  const priorEvents = prior.flatMap((candidate) =>
-    [...(grouped.get(candidate.id) ?? [])].sort((left, right) => left.seq - right.seq)
+  const priorEvents = modelHistoryEvents(
+    prior.flatMap((candidate) =>
+      [...(grouped.get(candidate.id) ?? [])].sort((left, right) => left.seq - right.seq)
+    )
   )
   const fullProjection = projectSessionMemory({
     runs: prior,

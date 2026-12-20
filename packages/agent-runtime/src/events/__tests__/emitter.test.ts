@@ -34,7 +34,8 @@ function draftOf(event: PersistedAgentEvent): EnvelopeDraft {
 describe('chainEventHash', () => {
   it('covers every envelope field and the predecessor', () => {
     const draft: EnvelopeDraft = {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: 'aevt_1',
       runId: 'arun_1',
       parentRunId: null,
@@ -60,7 +61,8 @@ describe('chunk emitter', () => {
     await emitter.emit({ kind: 'tool.result', callId: 'c1', result: { ok: true } })
     expect(durable.map((event) => event.seq)).toEqual([1, 2])
     expect(durable.map((event) => event.eventId)).toEqual(['aevt_1', 'aevt_2'])
-    expect(durable[0]!.schemaVersion).toBe('agent-chunk/1')
+    expect(durable[0]!.schemaVersion).toBe('agent-chunk/2')
+    expect(durable[0]!.surfaceOp).toBe('none')
     expect(durable[0]!.parentRunId).toBeNull()
     expect(durable[1]!.eventHash).toBe(chainEventHash(durable[0]!.eventHash, draftOf(durable[1]!)))
     expect(emitter.state()).toEqual({ lastSeq: 2, lastHash: durable[1]!.eventHash })

@@ -161,8 +161,16 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
   'event/1': {
     'event/1': '领域事件版本'
   },
-  'agent-chunk/1': {
-    'agent-chunk/1': '智能体运行事件版本'
+  'agent-chunk/2': {
+    'agent-chunk/2': '智能体运行事件版本，携带会话消息投影元数据'
+  },
+  'append|replace|none': {
+    append: '追加到会话消息序列',
+    replace: '原位替换同运行更早的会话消息',
+    none: '不产生会话消息'
+  },
+  'subagent-settled': {
+    'subagent-settled': '子任务结算说明'
   },
   'user|imported|derived_confirmed': {
     user: '用户创建',

@@ -316,7 +316,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
     title: '智能体运行事件',
     description: '一次智能体运行中持久化的事件分块',
     example: {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
       eventId: 'aevt_01J00000000000000000000000',
       runId: 'arun_01J00000000000000000000000',
       parentRunId: null,
@@ -324,7 +324,8 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       kind: 'tool.call.requested',
       emittedAt: 1760000000000,
       eventHash: 'a'.repeat(64),
-      payload: { call: { id: 'wf_1', name: 'tool.echo', argumentsJson: '{}' } }
+      payload: { call: { id: 'wf_1', name: 'tool.echo', argumentsJson: '{}' } },
+      surfaceOp: 'none'
     },
     properties: {
       schemaVersion: '事件 schema 版本',
@@ -335,7 +336,11 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       kind: '事件类型',
       emittedAt: '事件产生时间',
       eventHash: '事件内容哈希',
-      payload: '结构化事件负载'
+      payload: '结构化事件负载',
+      surfaceOp: '会话消息投影操作',
+      sourceEventSeqs: '被替换事件在同一运行内的序号',
+      messageId: '写入时生成的会话消息身份',
+      source: '消息归属标记'
     }
   },
   AgentEventListResponse: {
@@ -504,6 +509,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       'anyOf.0.text': '系统提示词正文',
       'anyOf.0.at': '消息时间',
       'anyOf.0.runId': '来源运行 ID',
+      'anyOf.0.kind': '系统消息种类，subagent-settled 表示子任务结算说明',
       'anyOf.1.id': '消息标识',
       'anyOf.1.role': '角色：user',
       'anyOf.1.text': '用户消息正文',
@@ -518,6 +524,7 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       'anyOf.2.toolCalls.items.id': '工具调用 ID',
       'anyOf.2.toolCalls.items.name': '工具名称',
       'anyOf.2.toolCalls.items.argumentsJson': '工具参数 JSON',
+      'anyOf.2.senderSessionId': '子级转述消息的发送方会话 ID',
       'anyOf.3.id': '消息标识',
       'anyOf.3.role': '角色：tool',
       'anyOf.3.text': '工具结果正文',
