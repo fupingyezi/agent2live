@@ -1,9 +1,13 @@
 import React from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { FileImage, FileX } from 'lucide-react'
 import { ActionBar, Button, InlineNotice, useNotification } from '@agent2live/ui-kit'
-import type { Live2DLayerDocumentItem, Live2DLayerDocumentState } from '@agent2live/contracts'
+import type {
+  Live2DLayerDocumentItem,
+  Live2DLayerDocumentState,
+  Live2DLayerStateDefinition
+} from '@agent2live/contracts'
 import { uploadAsset } from '@studio/api'
 import { failureText, StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
 import { Live2DStageState } from '../../components'
@@ -96,6 +100,61 @@ function boundLabel(left: number, top: number, right: number, bottom: number): s
   return `${String(left)},${String(top)}–${String(right)},${String(bottom)}`
 }
 
+function actionFailureTitle(action: string): string {
+  if (action === 'save') return '保存图层修改失败'
+  if (action === 'complete') return '完成修层失败'
+  if (action === 'undo') return '撤销失败'
+  if (action === 'redo') return '重做失败'
+  if (action === 'commit') return '提交图层修改失败'
+  if (action === 'accept') return '采用 AI 改动失败'
+  if (action === 'reject') return '拒绝 AI 改动失败'
+  return '图层操作失败'
+}
+
+/** 写回查询缓存并返回 store 快照，让助手与候选校验立即读到最新 rowVersion。 */
+function publishDocument(queryClient: QueryClient, dto: Live2DDocumentDto): PsdDocumentSnapshot {
+  const snapshot = snapshotFromDocument(dto)
+  if (snapshot === null) throw new Error('服务端返回的图层无法解析。')
+  queryClient.setQueryData(live2dKeys.document(dto.id), dto)
+  return snapshot
+}
+
+/** 手工修改即时落库；失败时草稿保留，可再次操作或由完成修层重试。 */
+async function commitLayerDraft(refresh: () => Promise<void>): Promise<void> {
+  const committed = await usePsdStore.getState().commitBatch()
+  if (!committed) return
+  await refresh()
+}
+
+interface PreviewVisibilityState {
+  visibility: ReadonlyMap<string, boolean>
+  toggle(layerId: string, visible: boolean): void
+}
+
+/** 图层显隐是页面内预览状态：只影响画布与图层树显示，不写入文档。 */
+function usePreviewVisibility(state: Live2DLayerDocumentState | null): PreviewVisibilityState {
+  const [visibility, setVisibility] = React.useState<ReadonlyMap<string, boolean>>(() => new Map())
+  React.useEffect(() => {
+    if (state === null) return
+    const known = new Set(state.items.map((item) => item.id))
+    setVisibility((current) => {
+      if ([...current.keys()].every((layerId) => known.has(layerId))) return current
+      return new Map([...current].filter(([layerId]) => known.has(layerId)))
+    })
+  }, [state])
+  const toggle = React.useCallback((layerId: string, visible: boolean): void => {
+    setVisibility((current) => new Map(current).set(layerId, visible))
+  }, [])
+  return { visibility, toggle }
+}
+
+async function refreshDocumentQueries(queryClient: QueryClient, documentId: string): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: live2dKeys.document(documentId) }),
+    queryClient.invalidateQueries({ queryKey: live2dKeys.operations(documentId) })
+  ])
+}
+
 async function replacePixelsFromFile(
   layerId: string,
   file: File,
@@ -148,6 +207,79 @@ async function importLayerFromFile(
   return asset.id
 }
 
+interface PendingStateEntry {
+  candidate: Live2DEditRunDto
+  info: LayerStateCandidateInfo
+}
+
+interface LayerStateSwitchProps {
+  confirmedStates: readonly Live2DLayerStateDefinition[]
+  pendingStateEntries: readonly PendingStateEntry[]
+  selectedStateId: string | null
+  onSelect(stateId: string | null, pending?: PendingStateEntry): void
+}
+
+/** 画布左上角的图层状态浮层：中性、已确认状态与待确认状态候选。 */
+const LayerStateSwitch: React.FC<LayerStateSwitchProps> = ({
+  confirmedStates,
+  pendingStateEntries,
+  selectedStateId,
+  onSelect
+}) => (
+  <div className={styles.layerStateSwitch} data-testid="layer-state-switch" aria-label="图层状态">
+    <Button
+      size="sm"
+      variant="quiet"
+      block
+      className={styles.layerStateButton!}
+      aria-pressed={selectedStateId === null}
+      data-active={selectedStateId === null ? 'true' : 'false'}
+      onClick={() => onSelect(null)}
+    >
+      中性
+    </Button>
+    {confirmedStates.map((definition) => (
+      <Button
+        key={definition.id}
+        size="sm"
+        variant="quiet"
+        block
+        className={styles.layerStateButton!}
+        aria-pressed={selectedStateId === definition.id}
+        data-active={selectedStateId === definition.id ? 'true' : 'false'}
+        data-testid={`layer-state-option-${definition.id}`}
+        onClick={() => onSelect(definition.id)}
+      >
+        {definition.label}
+      </Button>
+    ))}
+    {pendingStateEntries.map((entry) => {
+      const { candidate, info } = entry
+      const failed = info.status !== 'preview_ready'
+      return (
+        <Button
+          key={candidate.id}
+          size="sm"
+          variant="quiet"
+          block
+          className={styles.layerStateButton!}
+          aria-pressed={selectedStateId === info.resultId}
+          data-active={selectedStateId === info.resultId ? 'true' : 'false'}
+          data-pending="true"
+          data-failed={failed ? 'true' : 'false'}
+          data-testid={`layer-state-pending-${info.resultId}`}
+          disabled={failed}
+          title={info.failureReason ?? (info.status === 'stale' ? '该状态候选已过期' : undefined)}
+          onClick={() => onSelect(info.resultId, entry)}
+        >
+          <span className={styles.pendingStateDot} aria-hidden="true" />
+          {info.label}
+        </Button>
+      )
+    })}
+  </div>
+)
+
 export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versionId, onDirtyChange }) => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -190,35 +322,21 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   React.useEffect(() => {
     const callbacks: PsdStoreCallbacks = {
-      submitBatch: async (input: PsdBatchInput): Promise<PsdDocumentSnapshot> => {
-        const dto = await patchLive2DDocument(
-          input.documentId,
-          input.state,
-          input.rowVersion,
-          input.operations
-        )
-        const snapshot = snapshotFromDocument(dto)
-        if (snapshot === null) throw new Error('服务端返回的图层无法解析。')
-        return snapshot
-      },
-      undo: async (input: PsdHistoryInput): Promise<PsdDocumentSnapshot> => {
-        const dto = await undoLive2DDocument(input.documentId, input.rowVersion)
-        const snapshot = snapshotFromDocument(dto)
-        if (snapshot === null) throw new Error('服务端返回的图层无法解析。')
-        return snapshot
-      },
-      redo: async (input: PsdHistoryInput): Promise<PsdDocumentSnapshot> => {
-        const dto = await redoLive2DDocument(input.documentId, input.rowVersion)
-        const snapshot = snapshotFromDocument(dto)
-        if (snapshot === null) throw new Error('服务端返回的图层无法解析。')
-        return snapshot
-      }
+      submitBatch: async (input: PsdBatchInput): Promise<PsdDocumentSnapshot> =>
+        publishDocument(
+          queryClient,
+          await patchLive2DDocument(input.documentId, input.state, input.rowVersion, input.operations)
+        ),
+      undo: async (input: PsdHistoryInput): Promise<PsdDocumentSnapshot> =>
+        publishDocument(queryClient, await undoLive2DDocument(input.documentId, input.rowVersion)),
+      redo: async (input: PsdHistoryInput): Promise<PsdDocumentSnapshot> =>
+        publishDocument(queryClient, await redoLive2DDocument(input.documentId, input.rowVersion))
     }
     usePsdStore.getState().setCallbacks(callbacks)
     return () => {
       usePsdStore.getState().setCallbacks(null)
     }
-  }, [])
+  }, [queryClient])
 
   React.useEffect(() => {
     if (document === null) return
@@ -271,6 +389,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   const parsedState = layerDocument.status === 'ready' ? layerDocument.state : null
   const state = store.draft !== null && store.documentId === document?.id ? store.draft : parsedState
+  const { visibility: previewVisibility, toggle: togglePreviewVisibility } = usePreviewVisibility(state)
   const selection = store.selection
   const selectionPreview = store.selectionPreview
   const activeLayerId = selectedLayerIds[selectedLayerIds.length - 1] ?? null
@@ -299,16 +418,12 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   }, [state])
 
   const operations: Live2DEditOperationDto[] = operationsQuery.data ?? []
-  const lastOperation = operations.length > 0 ? operations[operations.length - 1]! : null
   const actionBusy = busy !== null || store.busy
-  const canUndo = document !== null && lastOperation?.status === 'applied' && !store.dirty && !actionBusy
+  const historyReady = document !== null && !store.dirty && !actionBusy
+  const canUndo = historyReady && operations.some((operation) => operation.status === 'applied')
+  const canRedo = historyReady && operations.some((operation) => operation.status === 'undone')
 
-  const invalidateDocument = async (): Promise<void> => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: live2dKeys.document(documentId) }),
-      queryClient.invalidateQueries({ queryKey: live2dKeys.operations(documentId) })
-    ])
-  }
+  const invalidateDocument = (): Promise<void> => refreshDocumentQueries(queryClient, documentId)
 
   const invalidateCandidates = async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(documentId) })
@@ -321,14 +436,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     } catch (error) {
       notify({
         tone: 'danger',
-        title:
-          action === 'commit'
-            ? '提交图层修改失败'
-            : action === 'accept'
-              ? '采用 AI 改动失败'
-              : action === 'reject'
-                ? '拒绝 AI 改动失败'
-                : '图层操作失败',
+        title: actionFailureTitle(action),
         message: failureText(error)
       })
     } finally {
@@ -336,13 +444,17 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     }
   }
 
-  /** 完成修层先提交未保存草稿，再推进版本阶段并打开绑定页。 */
+  const commitDraft = (): Promise<void> => commitLayerDraft(invalidateDocument)
+
+  const persistDraft = (): void => {
+    if (!usePsdStore.getState().dirty) return
+    void runAction('save', commitDraft)
+  }
+
+  /** 完成修层只负责阶段交接：兜底提交遗留草稿，再推进版本阶段并打开绑定页。 */
   const complete = (): void => {
     void runAction('complete', async () => {
-      if (store.dirty) {
-        const committed = await store.commitBatch()
-        if (!committed) return
-      }
+      if (usePsdStore.getState().dirty && !(await usePsdStore.getState().commitBatch())) return
       await invalidateDocument()
       const version = await getLive2DVersion(versionId)
       await setLive2DStage(versionId, 'rig', version.rowVersion)
@@ -350,9 +462,9 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     })
   }
 
-  const undo = (): void => {
-    void runAction('undo', async () => {
-      const changed = await store.undo()
+  const historyAction = (direction: 'undo' | 'redo'): void => {
+    void runAction(direction, async () => {
+      const changed = await usePsdStore.getState()[direction]()
       if (changed) await invalidateDocument()
     })
   }
@@ -467,7 +579,9 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
       operation()
     } catch (error) {
       notify({ tone: 'danger', title: '图层操作失败', message: failureText(error) })
+      return
     }
+    persistDraft()
   }
 
   const toggleLayerSelection = (layerId: string): void => {
@@ -480,6 +594,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     void runAction('replace-pixels', async () => {
       if (state === null) return
       await replacePixelsFromFile(layerId, file, state, (id, input) => store.replaceLayerPixels(id, input))
+      await commitDraft()
     })
   }
 
@@ -487,7 +602,9 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     void runAction('import-layer', async () => {
       if (state === null) return
       const layerId = await importLayerFromFile(file, state, (layer) => store.addLayer(layer))
-      if (layerId !== null) setSelectedLayerIds([layerId])
+      if (layerId === null) return
+      setSelectedLayerIds([layerId])
+      await commitDraft()
     })
   }
 
@@ -578,7 +695,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const candidateEntries = (layerCandidatesQuery.data ?? []).flatMap((candidate) => {
     const info = layerStateCandidateInfo(candidate)
     if (info === null) return []
-    if (info.status === 'accepted' || info.status === 'rejected') return []
+    if (info.status === 'accepted' || info.status === 'rejected' || info.status === 'failed') return []
     return [{ candidate, info }]
   })
   const pendingStateEntries = candidateEntries.filter(
@@ -587,10 +704,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
       !confirmedStates.some((definition) => definition.id === info.resultId)
   )
   const pendingLayerEntries = candidateEntries.filter(({ info }) => info.kind === 'add_layer')
-  const selectStateOption = (
-    stateId: string | null,
-    pending?: { candidate: Live2DEditRunDto; info: LayerStateCandidateInfo }
-  ): void => {
+  const selectStateOption = (stateId: string | null, pending?: PendingStateEntry): void => {
     if (pending !== undefined) {
       if (pending.info.status !== 'preview_ready') return
       setSelectedStateId(pending.info.resultId)
@@ -623,11 +737,13 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           selectedLayerIds={selectedLayerIds}
           activeLayerId={activeLayerId}
           activeLayerStateId={selectedStateId}
+          visibilityOverrides={previewVisibility}
           busy={actionBusy}
           onToggleSelect={toggleLayerSelection}
-          onToggleVisibility={(layerId, visible) => layerAction(() => store.setVisibility(layerId, visible))}
+          onToggleVisibility={togglePreviewVisibility}
           onToggleLock={(layerId, locked) => layerAction(() => store.setLocked(layerId, locked))}
           onReorder={(layerId, toIndex) => layerAction(() => store.reorderLayer(layerId, toIndex))}
+          onRemoveLayer={(layerId) => layerAction(() => store.removeLayer(layerId))}
           onImportLayer={importLayer}
           onReplacePixels={replacePixels}
         />
@@ -654,8 +770,19 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
         <ActionBar busy={actionBusy} testId="psd-action-bar">
           {effectiveCandidate === null ? (
             <>
-              <Button variant="secondary" disabled={!canUndo || actionBusy} onClick={undo}>
+              <Button
+                variant="secondary"
+                disabled={!canUndo || actionBusy}
+                onClick={() => historyAction('undo')}
+              >
                 撤销一步
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={!canRedo || actionBusy}
+                onClick={() => historyAction('redo')}
+              >
+                重做一步
               </Button>
               <Button variant="primary" disabled={actionBusy} onClick={complete}>
                 完成修层
@@ -714,54 +841,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
             onCancelMove={cancelSelectionMove}
             showStatus={false}
           />
-          <div className={styles.layerStateSwitch} data-testid="layer-state-switch" aria-label="图层状态">
-            <Button
-              size="sm"
-              variant="quiet"
-              className={styles.layerStateButton!}
-              aria-pressed={selectedStateId === null}
-              data-active={selectedStateId === null ? 'true' : 'false'}
-              onClick={() => selectStateOption(null)}
-            >
-              中性
-            </Button>
-            {confirmedStates.map((definition) => (
-              <Button
-                key={definition.id}
-                size="sm"
-                variant="quiet"
-                className={styles.layerStateButton!}
-                aria-pressed={selectedStateId === definition.id}
-                data-active={selectedStateId === definition.id ? 'true' : 'false'}
-                data-testid={`layer-state-option-${definition.id}`}
-                onClick={() => selectStateOption(definition.id)}
-              >
-                {definition.label}
-              </Button>
-            ))}
-            {pendingStateEntries.map(({ candidate, info }) => {
-              const failed = info.status !== 'preview_ready'
-              return (
-                <Button
-                  key={candidate.id}
-                  size="sm"
-                  variant="quiet"
-                  className={styles.layerStateButton!}
-                  aria-pressed={selectedStateId === info.resultId}
-                  data-active={selectedStateId === info.resultId ? 'true' : 'false'}
-                  data-pending="true"
-                  data-failed={failed ? 'true' : 'false'}
-                  data-testid={`layer-state-pending-${info.resultId}`}
-                  disabled={failed}
-                  title={info.failureReason ?? (info.status === 'stale' ? '该状态候选已过期' : undefined)}
-                  onClick={() => selectStateOption(info.resultId, { candidate, info })}
-                >
-                  <span className={styles.pendingStateDot} aria-hidden="true" />
-                  {info.label}
-                </Button>
-              )
-            })}
-          </div>
           {pendingLayerEntries.length === 0 ? null : (
             <div className={styles.pendingLayerBar} data-testid="pending-layer-candidates">
               {pendingLayerEntries.map(({ candidate, info }) => {
@@ -817,49 +896,58 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
               })}
             </div>
           )}
-          {viewMode === 'current' ? (
-            <PsdCanvas
-              state={state}
-              activeLayerId={activeLayerId}
-              activeLayerStateId={selectedStateId}
-              selectedLayerIds={selectedLayerIds}
-              selection={selection}
-              selectionPreview={selectionPreview}
-              tool={tool}
-              tolerance={tolerance}
-              contiguous={contiguous}
-              cutPath={cutPath}
-              cutPathFrontMask={cutPathOverlayMask}
-              cutPathBounds={tool === 'line' ? cutPathBounds : null}
-              awaitingCutPathFront={cutPath !== null && cutPath.frontPoint === null}
-              onCutPathPoints={handleCutPathPoints}
-              onCutPathFrontPick={handleCutPathFrontPick}
-              onMaskResult={mergeMask}
-              onNudgeSelection={nudgeSelection}
-              onCommitSelectionMove={commitSelectionMove}
-              onCancel={cancelSelectionMove}
+          <div className={styles.canvasFrame} data-testid="psd-canvas-frame">
+            {viewMode === 'current' ? (
+              <PsdCanvas
+                state={state}
+                activeLayerId={activeLayerId}
+                activeLayerStateId={selectedStateId}
+                visibilityOverrides={previewVisibility}
+                selectedLayerIds={selectedLayerIds}
+                selection={selection}
+                selectionPreview={selectionPreview}
+                tool={tool}
+                tolerance={tolerance}
+                contiguous={contiguous}
+                cutPath={cutPath}
+                cutPathFrontMask={cutPathOverlayMask}
+                cutPathBounds={tool === 'line' ? cutPathBounds : null}
+                awaitingCutPathFront={cutPath !== null && cutPath.frontPoint === null}
+                onCutPathPoints={handleCutPathPoints}
+                onCutPathFrontPick={handleCutPathFrontPick}
+                onMaskResult={mergeMask}
+                onNudgeSelection={nudgeSelection}
+                onCommitSelectionMove={commitSelectionMove}
+                onCancel={cancelSelectionMove}
+              />
+            ) : viewMode === 'candidate' && effectiveCandidate !== null && candidateState !== null ? (
+              <PsdCanvas
+                state={candidateState}
+                activeLayerId={null}
+                activeLayerStateId={candidateActiveLayerStateId}
+                selection={null}
+                selectionPreview={null}
+                tool={tool}
+                tolerance={tolerance}
+                contiguous={contiguous}
+                readOnly
+                ariaLabel="AI 改动预览"
+                testId="psd-candidate-canvas"
+                onMaskResult={() => undefined}
+                onNudgeSelection={() => undefined}
+                onCommitSelectionMove={() => undefined}
+                onCancel={() => undefined}
+              />
+            ) : (
+              <InlineNotice tone="warning">改动内容无法读取，不能生成预览。</InlineNotice>
+            )}
+            <LayerStateSwitch
+              confirmedStates={confirmedStates}
+              pendingStateEntries={pendingStateEntries}
+              selectedStateId={selectedStateId}
+              onSelect={selectStateOption}
             />
-          ) : viewMode === 'candidate' && effectiveCandidate !== null && candidateState !== null ? (
-            <PsdCanvas
-              state={candidateState}
-              activeLayerId={null}
-              activeLayerStateId={candidateActiveLayerStateId}
-              selection={null}
-              selectionPreview={null}
-              tool={tool}
-              tolerance={tolerance}
-              contiguous={contiguous}
-              readOnly
-              ariaLabel="AI 改动预览"
-              testId="psd-candidate-canvas"
-              onMaskResult={() => undefined}
-              onNudgeSelection={() => undefined}
-              onCommitSelectionMove={() => undefined}
-              onCancel={() => undefined}
-            />
-          ) : (
-            <InlineNotice tone="warning">改动内容无法读取，不能生成预览。</InlineNotice>
-          )}
+          </div>
           <footer className={styles.selectionStatus} data-testid="psd-selection-status">
             <span className={styles.selectionStatusText}>
               {selection === null ? (

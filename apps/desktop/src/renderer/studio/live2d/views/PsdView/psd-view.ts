@@ -108,6 +108,23 @@ export interface LayerPaintSurface {
   drawImage(image: CanvasImageSource, left: number, top: number, width: number, height: number): void
 }
 
+/** 预览显隐覆盖只影响页面内画布与图层树，不改变文档里的 visible。 */
+export function resolvePreviewVisibility(
+  state: Pick<Live2DLayerDocumentState, 'items' | 'layerStates'>,
+  activeLayerStateId: string | null,
+  overrides: ReadonlyMap<string, boolean> | undefined
+): ReadonlySet<string> {
+  const visible = new Set(resolveLayerVisibility(state, activeLayerStateId))
+  if (overrides === undefined) return visible
+  for (const item of state.items) {
+    const override = overrides.get(item.id)
+    if (override === undefined) continue
+    if (override) visible.add(item.id)
+    else visible.delete(item.id)
+  }
+  return visible
+}
+
 /**
  * 画布按 items 数组顺序绘制，索引 0 是最底层、末尾是最顶层；隐藏与全透明图层跳过。
  * 抽成纯函数让合成顺序可以用记录 drawImage 调用的表面直接验证。
@@ -116,10 +133,11 @@ export function paintDocumentLayers(
   surface: LayerPaintSurface,
   state: Live2DLayerDocumentState,
   imageOf: (assetId: string) => CanvasImageSource | undefined,
-  activeLayerStateId: string | null = null
+  activeLayerStateId: string | null = null,
+  visibilityOverrides?: ReadonlyMap<string, boolean>
 ): void {
   surface.imageSmoothingQuality = 'high'
-  const visible = resolveLayerVisibility(state, activeLayerStateId)
+  const visible = resolvePreviewVisibility(state, activeLayerStateId, visibilityOverrides)
   for (const item of state.items) {
     if (!visible.has(item.id) || item.opacity <= 0) continue
     const image = imageOf(item.pixelAssetId ?? item.previewAssetId)

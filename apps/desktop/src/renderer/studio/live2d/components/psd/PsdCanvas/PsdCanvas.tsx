@@ -39,6 +39,8 @@ export interface PsdCanvasProps {
   activeLayerId: string | null
   /** 预览时激活的图层状态；只影响画布合成，不写入文档。 */
   activeLayerStateId?: string | null
+  /** 页面内预览显隐覆盖；只影响画布合成，不写入文档。 */
+  visibilityOverrides?: ReadonlyMap<string, boolean>
   selectedLayerIds?: readonly string[]
   selection: PsdSelection | null
   selectionPreview: PsdSelection | null
@@ -445,6 +447,7 @@ function wandMaskForPoint(input: WandMaskInput): Uint8Array | null {
 interface CanvasFrameInput {
   state: Live2DLayerDocumentState
   activeLayerStateId: string | null
+  visibilityOverrides: ReadonlyMap<string, boolean> | undefined
   images: Map<string, HTMLImageElement>
   overlaySelection: PsdSelection | null
   selectedLayerIds: readonly string[]
@@ -470,7 +473,8 @@ function paintCanvasFrame(
       context,
       input.state,
       (assetId) => input.images.get(assetId),
-      input.activeLayerStateId
+      input.activeLayerStateId,
+      input.visibilityOverrides
     )
   } else {
     context.imageSmoothingQuality = 'high'
@@ -535,10 +539,51 @@ function handleCanvasKeyDown(event: React.KeyboardEvent<HTMLCanvasElement>, inpu
   }
 }
 
+interface CompositeCanvasInput {
+  state: Live2DLayerDocumentState
+  images: Map<string, HTMLImageElement>
+  activeLayerStateId: string | null
+  visibilityOverrides?: ReadonlyMap<string, boolean> | undefined
+  cacheComposite: boolean
+}
+
+/** 图层合成只在文档、素材或预览显隐变化时重画；指针拖动只重绘选区叠加，避免逐层放大图。 */
+function useLayerCompositeCanvas(
+  compositeRef: React.MutableRefObject<HTMLCanvasElement | null>,
+  input: CompositeCanvasInput
+): void {
+  const { state, images, activeLayerStateId, visibilityOverrides, cacheComposite } = input
+  React.useEffect(() => {
+    if (!cacheComposite) {
+      compositeRef.current = null
+      return
+    }
+    let canvas = compositeRef.current
+    if (canvas === null) canvas = document.createElement('canvas')
+    if (canvas.width !== state.width) canvas.width = state.width
+    if (canvas.height !== state.height) canvas.height = state.height
+    const context = canvas.getContext('2d')
+    if (context === null) {
+      compositeRef.current = null
+      return
+    }
+    compositeRef.current = canvas
+    context.clearRect(0, 0, state.width, state.height)
+    paintDocumentLayers(
+      context,
+      state,
+      (assetId) => images.get(assetId),
+      activeLayerStateId,
+      visibilityOverrides
+    )
+  }, [activeLayerStateId, cacheComposite, compositeRef, images, state, visibilityOverrides])
+}
+
 export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   state,
   activeLayerId,
   activeLayerStateId = null,
+  visibilityOverrides,
   selectedLayerIds = [],
   selection,
   selectionPreview,
@@ -760,25 +805,13 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   const selectionPixels = selectionSummary(overlaySelection).pixels
   const cacheComposite = state.width * state.height <= COMPOSITE_CACHE_MAX_PIXELS
 
-  // 图层合成只在文档或素材变化时重画；指针拖动只重绘选区叠加，避免逐层放大图。
-  React.useEffect(() => {
-    if (!cacheComposite) {
-      compositeRef.current = null
-      return
-    }
-    let canvas = compositeRef.current
-    if (canvas === null) canvas = document.createElement('canvas')
-    if (canvas.width !== state.width) canvas.width = state.width
-    if (canvas.height !== state.height) canvas.height = state.height
-    const context = canvas.getContext('2d')
-    if (context === null) {
-      compositeRef.current = null
-      return
-    }
-    compositeRef.current = canvas
-    context.clearRect(0, 0, state.width, state.height)
-    paintDocumentLayers(context, state, (assetId) => images.get(assetId), activeLayerStateId)
-  }, [state, images, cacheComposite, activeLayerStateId])
+  useLayerCompositeCanvas(compositeRef, {
+    state,
+    images,
+    activeLayerStateId,
+    visibilityOverrides,
+    cacheComposite
+  })
 
   React.useEffect(() => {
     const canvas = canvasRef.current
@@ -786,6 +819,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     paintCanvasFrame(canvas, cacheComposite ? compositeRef.current : null, {
       state,
       activeLayerStateId,
+      visibilityOverrides,
       images,
       overlaySelection,
       selectedLayerIds,
@@ -800,6 +834,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
   }, [
     state,
     activeLayerStateId,
+    visibilityOverrides,
     images,
     overlaySelection,
     selectedLayerIds,

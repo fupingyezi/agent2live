@@ -30,6 +30,7 @@ import {
   psdGateSummaryLabel,
   psdViewModes,
   readLayerDocumentState,
+  resolvePreviewVisibility,
   selectionSummary,
   type LayerPaintSurface,
   type MaskPngSurface
@@ -774,5 +775,40 @@ describe('layer states in psd view helpers', () => {
       ]
     })
     expect(layerCandidateAcceptBlockReason(broken, documentOf(base))).toContain('无法应用')
+  })
+})
+
+describe('local visibility preview', () => {
+  it('applies overrides on top of document visibility for painting', () => {
+    const document = state(
+      requiredItems().map((layer) => (layer.id === 'face' ? { ...layer, visible: false } : layer))
+    )
+    const drawn: string[] = []
+    const surface: LayerPaintSurface = {
+      globalAlpha: 1,
+      drawImage(image) {
+        drawn.push((image as unknown as { id: string }).id)
+      }
+    }
+    const images = new Map<string, { id: string }>([
+      ['preview-body', { id: 'body' }],
+      ['preview-face', { id: 'face' }],
+      ['preview-eyes', { id: 'eyes' }],
+      ['preview-mouth', { id: 'mouth' }]
+    ])
+    const overrides = new Map<string, boolean>([
+      ['face', true],
+      ['eyes', false]
+    ])
+    expect(resolvePreviewVisibility(document, null, overrides).has('face')).toBe(true)
+    expect(resolvePreviewVisibility(document, null, overrides).has('eyes')).toBe(false)
+    paintDocumentLayers(
+      surface,
+      document,
+      (assetId) => images.get(assetId) as unknown as CanvasImageSource,
+      null,
+      overrides
+    )
+    expect(drawn).toEqual(['body', 'face', 'mouth'])
   })
 })

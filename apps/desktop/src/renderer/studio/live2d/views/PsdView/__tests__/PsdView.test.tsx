@@ -408,6 +408,8 @@ beforeEach(() => {
     .mockImplementation(async (documentId: string, state: Record<string, unknown>, rowVersion: number) => {
       currentRowVersion = rowVersion + 1
       currentContentHash = `hash-${String(currentRowVersion)}`
+      const submittedItems = state['items']
+      if (Array.isArray(submittedItems)) items = submittedItems as Live2DLayerDocumentItem[]
       return {
         ...layersDocument(),
         id: documentId,
@@ -540,14 +542,14 @@ describe('PsdView', () => {
     })
   })
 
-  it('disables layer edits and AI targeting for a locked layer while keeping unlock available', async () => {
+  it('disables document edits and AI targeting for a locked layer while keeping preview and unlock available', async () => {
     items = defaultItems().map((item) => (item.id === 'face' ? { ...item, locked: true } : item))
     renderPage()
     await waitForPage()
 
     selectLayer()
     const row = screen.getByTestId('layer-row-face')
-    expect(within(row).getByRole('button', { name: '隐藏图层 脸' })).toBeDisabled()
+    expect(within(row).getByRole('button', { name: '隐藏图层 脸' })).toBeEnabled()
     expect(within(row).getByRole('button', { name: '解锁图层 脸' })).toBeEnabled()
     expect(screen.getByLabelText('替换当前图层像素')).toBeDisabled()
     expect(screen.getByLabelText('导入图层图片')).toBeEnabled()
@@ -926,27 +928,6 @@ describe('PsdView', () => {
     expect(usePsdStore.getState().selection?.mask[21 * 32 + 16]).toBe(1)
   })
 
-  it('moves layers toward the top by increasing their state index', async () => {
-    renderPage()
-    await waitForPage()
-
-    const row = screen.getByTestId('layer-row-face')
-
-    fireEvent.keyDown(row, { key: 'ArrowUp', altKey: true })
-    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'face', toIndex: 2 }])
-
-    expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
-      'body',
-      'eyes',
-      'face',
-      'mouth'
-    ])
-
-    // 移回原始位置时未提交的重排操作被撤销，pending 清空。
-    fireEvent.keyDown(row, { key: 'ArrowDown', altKey: true })
-    expect(usePsdStore.getState().pending).toEqual([])
-  })
-
   it('does not expose blank layer creation but keeps image import available', async () => {
     renderPage()
     await waitForPage()
@@ -955,60 +936,6 @@ describe('PsdView', () => {
     expect(screen.queryByRole('button', { name: '新增图层' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '导入' })).toBeEnabled()
     expect(studioApi.uploadAsset).not.toHaveBeenCalled()
-  })
-
-  it('imports a PNG as a new layer without requiring a current layer', async () => {
-    renderPage()
-    await waitForPage()
-
-    selectFile(screen.getByLabelText('导入图层图片'), pngFile(8, 4))
-
-    await waitFor(() => {
-      expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
-    })
-    const imported = usePsdStore.getState().draft?.items.at(-1)
-    expect(imported).toMatchObject({
-      id: 'mask-asset',
-      name: 'pixels',
-      role: 'other',
-      bbox: [0, 0, 8, 4],
-      visible: true,
-      opacity: 1,
-      blendMode: 'normal',
-      previewAssetId: 'mask-asset',
-      pixelAssetId: 'mask-asset',
-      locked: false
-    })
-    expect(usePsdStore.getState().pending).toEqual([{ type: 'add_layer', layer: imported }])
-    expect(screen.getByRole('button', { name: '选择图层 pixels' })).toHaveAttribute('aria-pressed', 'true')
-  })
-
-  it('replaces a layer with a PNG whose dimensions match the layer bbox', async () => {
-    renderPage()
-    await waitForPage()
-    selectLayer()
-
-    selectFile(screen.getByLabelText('替换当前图层像素'), pngFile(8, 4))
-
-    await waitFor(() => {
-      expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
-    })
-    expect(studioApi.uploadAsset.mock.calls[0]![0]).toBeInstanceOf(File)
-    const face = usePsdStore.getState().draft?.items.find((item) => item.id === 'face')
-    expect(face).toMatchObject({
-      pixelAssetId: 'mask-asset',
-      previewAssetId: 'mask-asset'
-    })
-    expect(usePsdStore.getState().pending).toEqual([
-      {
-        type: 'replace_layer_pixels',
-        layerId: 'face',
-        assetId: 'mask-asset',
-        previewAssetId: 'mask-asset',
-        width: 8,
-        height: 4
-      }
-    ])
   })
 
   it('rejects a replacement PNG whose dimensions do not match the layer bbox', async () => {
@@ -1042,22 +969,6 @@ describe('PsdView', () => {
     const region = await screen.findByRole('region', { name: '通知' })
     expect(within(region).getByRole('alert')).toHaveTextContent('PNG')
     expect(studioApi.uploadAsset).not.toHaveBeenCalled()
-  })
-
-  it('reports dirty PSD drafts to the parent navigation guard', async () => {
-    const onDirtyChange = vi.fn()
-    renderPage({ onDirtyChange })
-    await waitForPage()
-    await waitFor(() => {
-      expect(onDirtyChange).toHaveBeenCalledWith(false)
-    })
-    selectLayer()
-
-    fireEvent.click(screen.getByRole('button', { name: '隐藏图层 脸' }))
-
-    await waitFor(() => {
-      expect(onDirtyChange).toHaveBeenLastCalledWith(true)
-    })
   })
 
   it('recomposes the page into a layer tree, compact toolbar, canvas and assistant inspector', async () => {
@@ -1322,7 +1233,7 @@ describe('PsdView', () => {
 })
 
 describe('PsdView layer drag reorder', () => {
-  it('reorders layers by dragging above a row and clears the drop target', async () => {
+  it('reorders layers by dragging above a row and commits the new order', async () => {
     renderPage()
     await waitForPage()
 
@@ -1339,7 +1250,16 @@ describe('PsdView layer drag reorder', () => {
     fireEvent.drop(target, { clientY: 4, dataTransfer })
 
     expect(target).not.toHaveAttribute('data-drop')
-    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'body', toIndex: 3 }])
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    expect(mutationApi.patchLive2DDocument.mock.calls[0]![3]).toEqual([
+      { type: 'reorder_layer', layerId: 'body', toIndex: 3 }
+    ])
+    await waitFor(() => {
+      expect(usePsdStore.getState().dirty).toBe(false)
+    })
+    expect(usePsdStore.getState().pending).toEqual([])
     expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
       'face',
       'eyes',
@@ -1354,7 +1274,15 @@ describe('PsdView layer drag reorder', () => {
 
     dragRow(screen.getByTestId('layer-row-face'), screen.getByTestId('layer-row-body'), 'after')
 
-    expect(usePsdStore.getState().pending).toEqual([{ type: 'reorder_layer', layerId: 'face', toIndex: 0 }])
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    expect(mutationApi.patchLive2DDocument.mock.calls[0]![3]).toEqual([
+      { type: 'reorder_layer', layerId: 'face', toIndex: 0 }
+    ])
+    await waitFor(() => {
+      expect(usePsdStore.getState().dirty).toBe(false)
+    })
     expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
       'face',
       'body',
@@ -1376,6 +1304,7 @@ describe('PsdView layer drag reorder', () => {
 
     expect(target).not.toHaveAttribute('data-drop')
     expect(usePsdStore.getState().pending).toEqual([])
+    expect(mutationApi.patchLive2DDocument).not.toHaveBeenCalled()
   })
 })
 
@@ -1456,8 +1385,7 @@ describe('PsdView layer states', () => {
     expect(neutral).toHaveAttribute('aria-pressed', 'true')
     expect(closed).toHaveAttribute('aria-pressed', 'false')
     expect(screen.queryByTestId('layer-row-eyes_closed')).not.toBeInTheDocument()
-    expect(screen.getByTestId('layer-count-summary')).toHaveTextContent('基础 4')
-    expect(screen.getByTestId('layer-count-summary')).toHaveTextContent('表情 1')
+    expect(screen.getByTestId('layer-count-summary')).toHaveTextContent('5 层')
 
     await user.click(closed)
     expect(closed).toHaveAttribute('aria-pressed', 'true')
@@ -1498,7 +1426,8 @@ describe('PsdView layer states', () => {
     })
   })
 
-  it('shows failed state candidates greyed out with their failure reason', async () => {
+  it('does not render failed state candidates', async () => {
+    const ready = stateCandidate({ id: 'cand-ready', resultId: 'eyes.closed' })
     layerCandidates = [
       stateCandidate({
         id: 'cand-failed',
@@ -1509,21 +1438,16 @@ describe('PsdView layer states', () => {
         evidence: { label: '微笑', failureReason: '缺少微笑参考图' },
         beforeAssetIds: [],
         afterAssetIds: []
-      })
+      }),
+      ready
     ]
     renderPage()
     await waitForPage()
 
-    const failedButton = await screen.findByTestId('layer-state-pending-smile')
-    expect(failedButton).toBeDisabled()
-    expect(failedButton).toHaveAttribute('data-failed', 'true')
-    expect(failedButton).toHaveAttribute('title', '缺少微笑参考图')
-    const card = await screen.findByTestId('layer-candidate-cand-failed')
-    expect(within(card).getByText(/该状态生成失败/)).toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
-    expect(within(card).queryByRole('button', { name: '继续微调' })).not.toBeInTheDocument()
-    expect(within(card).queryByText('无预览')).not.toBeInTheDocument()
-    expect(within(card).queryByText('修改后')).not.toBeInTheDocument()
+    await screen.findByTestId('layer-state-pending-eyes.closed')
+    expect(screen.queryByTestId('layer-state-pending-smile')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('layer-candidate-cand-failed')).not.toBeInTheDocument()
+    expect(screen.queryByText('缺少微笑参考图')).not.toBeInTheDocument()
   })
 
   it('starts one-click face expression generation through the layer state run endpoint', async () => {
@@ -1543,5 +1467,418 @@ describe('PsdView layer states', () => {
       })
     })
     expect(await screen.findByTestId('agent-run-panel-run-state-1')).toBeInTheDocument()
+  })
+})
+
+describe('PsdView manual layer commits', () => {
+  it('commits manual layer edits immediately and keeps the assistant ready', async () => {
+    const user = userEvent.setup()
+    chatApi.sessionId = null
+    renderPage()
+    await waitForPage()
+
+    fireEvent.click(screen.getByRole('button', { name: '锁定图层 脸' }))
+
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    const [documentId, state, rowVersion, operations] = mutationApi.patchLive2DDocument.mock.calls[0]!
+    expect(documentId).toBe('doc-layers')
+    expect(rowVersion).toBe(4)
+    expect(operations).toEqual([{ type: 'set_locked', layerId: 'face', locked: true }])
+    expect(
+      (state as { items: Live2DLayerDocumentItem[] }).items.find((item) => item.id === 'face')?.locked
+    ).toBe(true)
+    await waitFor(() => {
+      expect(usePsdStore.getState().dirty).toBe(false)
+    })
+
+    fireEvent.change(screen.getByLabelText('优化意图'), { target: { value: '让脸更柔和' } })
+    const submit = screen.getByRole('button', { name: '开始 AI 优化' })
+    await waitFor(() => {
+      expect(submit).toBeEnabled()
+    })
+    await user.click(submit)
+
+    await waitFor(() => {
+      expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith(
+        'doc-layers',
+        expect.objectContaining({ intent: '让脸更柔和', expectedDocumentRowVersion: 5 })
+      )
+    })
+  })
+
+  it('completes the layer stage without resubmitting already committed edits', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    fireEvent.click(screen.getByRole('button', { name: '锁定图层 脸' }))
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(usePsdStore.getState().dirty).toBe(false)
+    })
+
+    await user.click(screen.getByRole('button', { name: '完成修层' }))
+
+    await waitFor(() => {
+      expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'rig', 3)
+    })
+    expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('location-display')).toHaveTextContent('stage=rig')
+  })
+})
+
+describe('PsdView undo and redo', () => {
+  it('redoes the last undone operation from the server history', async () => {
+    const user = userEvent.setup()
+    operationList = [operation('undone')]
+    renderPage()
+    await waitForPage()
+
+    const redo = screen.getByRole('button', { name: '重做一步' })
+    expect(redo).toBeEnabled()
+    await user.click(redo)
+
+    await waitFor(() => {
+      expect(mutationApi.redoLive2DDocument).toHaveBeenCalledWith('doc-layers', 4)
+    })
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '重做一步' })).toBeDisabled()
+    })
+  })
+
+  it('keeps undo available while earlier applied operations remain', async () => {
+    const user = userEvent.setup()
+    operationList = [operation('applied'), operation('applied')]
+    mutationApi.undoLive2DDocument.mockImplementationOnce(async () => {
+      operationList = [operation('applied'), operation('undone')]
+      return layersDocument()
+    })
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '撤销一步' }))
+
+    await waitFor(() => {
+      expect(mutationApi.undoLive2DDocument).toHaveBeenCalledWith('doc-layers', 4)
+    })
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '撤销一步' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: '重做一步' })).toBeEnabled()
+    })
+  })
+})
+
+describe('PsdView commit recovery', () => {
+  it('reports a failed manual commit and retries it when completing the stage', async () => {
+    const user = userEvent.setup()
+    mutationApi.patchLive2DDocument.mockRejectedValueOnce(new Error('服务端忙'))
+    renderPage()
+    await waitForPage()
+
+    fireEvent.click(screen.getByRole('button', { name: '锁定图层 脸' }))
+
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('保存图层修改失败')
+    expect(within(region).getByRole('alert')).toHaveTextContent('服务端忙')
+    expect(usePsdStore.getState().dirty).toBe(true)
+
+    await user.click(screen.getByRole('button', { name: '完成修层' }))
+
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(2)
+    })
+    await waitFor(() => {
+      expect(mutationApi.setLive2DStage).toHaveBeenCalledWith('l2dv_1', 'rig', 3)
+    })
+  })
+})
+
+describe('PsdView commit guard', () => {
+  it('reports PSD draft commits to the parent navigation guard until they land', async () => {
+    const onDirtyChange = vi.fn()
+    let releaseCommit: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => {
+      releaseCommit = resolve
+    })
+    mutationApi.patchLive2DDocument.mockImplementationOnce(
+      (documentId: string, state: Record<string, unknown>, rowVersion: number) =>
+        gate.then(() => {
+          const submittedItems = state['items']
+          if (Array.isArray(submittedItems)) items = submittedItems as Live2DLayerDocumentItem[]
+          currentRowVersion = rowVersion + 1
+          currentContentHash = `hash-${String(currentRowVersion)}`
+          return {
+            ...layersDocument(),
+            id: documentId,
+            state,
+            rowVersion: currentRowVersion,
+            contentHash: currentContentHash
+          }
+        })
+    )
+    renderPage({ onDirtyChange })
+    await waitForPage()
+    await waitFor(() => {
+      expect(onDirtyChange).toHaveBeenCalledWith(false)
+    })
+    selectLayer()
+
+    fireEvent.click(screen.getByRole('button', { name: '锁定图层 脸' }))
+
+    await waitFor(() => {
+      expect(onDirtyChange).toHaveBeenLastCalledWith(true)
+    })
+    releaseCommit?.()
+    await waitFor(() => {
+      expect(onDirtyChange).toHaveBeenLastCalledWith(false)
+    })
+  })
+})
+
+describe('PsdView keyboard reorder', () => {
+  it('moves layers toward the top by increasing their state index and commits each step', async () => {
+    renderPage()
+    await waitForPage()
+
+    const row = screen.getByTestId('layer-row-face')
+
+    fireEvent.keyDown(row, { key: 'ArrowUp', altKey: true })
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    expect(mutationApi.patchLive2DDocument.mock.calls[0]![3]).toEqual([
+      { type: 'reorder_layer', layerId: 'face', toIndex: 2 }
+    ])
+    await waitFor(() => {
+      expect(usePsdStore.getState().dirty).toBe(false)
+    })
+    expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
+      'body',
+      'eyes',
+      'face',
+      'mouth'
+    ])
+
+    fireEvent.keyDown(row, { key: 'ArrowDown', altKey: true })
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(2)
+    })
+    expect(mutationApi.patchLive2DDocument.mock.calls[1]![3]).toEqual([
+      { type: 'reorder_layer', layerId: 'face', toIndex: 1 }
+    ])
+    await waitFor(() => {
+      expect(usePsdStore.getState().dirty).toBe(false)
+    })
+    expect(usePsdStore.getState().draft?.items.map((item) => item.id)).toEqual([
+      'body',
+      'face',
+      'eyes',
+      'mouth'
+    ])
+  })
+})
+
+describe('PsdView layer file commits', () => {
+  it('imports a PNG as a new layer without requiring a current layer', async () => {
+    renderPage()
+    await waitForPage()
+
+    selectFile(screen.getByLabelText('导入图层图片'), pngFile(8, 4))
+
+    await waitFor(() => {
+      expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
+    })
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    const imported = usePsdStore.getState().draft?.items.at(-1)
+    expect(imported).toMatchObject({
+      id: 'mask-asset',
+      name: 'pixels',
+      role: 'other',
+      bbox: [0, 0, 8, 4],
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      previewAssetId: 'mask-asset',
+      pixelAssetId: 'mask-asset',
+      locked: false
+    })
+    expect(mutationApi.patchLive2DDocument.mock.calls[0]![3]).toEqual([
+      { type: 'add_layer', layer: imported }
+    ])
+    await waitFor(() => {
+      expect(usePsdStore.getState().dirty).toBe(false)
+    })
+    expect(screen.getByRole('button', { name: '选择图层 pixels' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('replaces a layer with a PNG whose dimensions match the layer bbox', async () => {
+    renderPage()
+    await waitForPage()
+    selectLayer()
+
+    selectFile(screen.getByLabelText('替换当前图层像素'), pngFile(8, 4))
+
+    await waitFor(() => {
+      expect(studioApi.uploadAsset).toHaveBeenCalledTimes(1)
+    })
+    expect(studioApi.uploadAsset.mock.calls[0]![0]).toBeInstanceOf(File)
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    const face = usePsdStore.getState().draft?.items.find((item) => item.id === 'face')
+    expect(face).toMatchObject({
+      pixelAssetId: 'mask-asset',
+      previewAssetId: 'mask-asset'
+    })
+    expect(mutationApi.patchLive2DDocument.mock.calls[0]![3]).toEqual([
+      {
+        type: 'replace_layer_pixels',
+        layerId: 'face',
+        assetId: 'mask-asset',
+        previewAssetId: 'mask-asset',
+        width: 8,
+        height: 4
+      }
+    ])
+    await waitFor(() => {
+      expect(usePsdStore.getState().dirty).toBe(false)
+    })
+  })
+})
+
+describe('PsdView local visibility preview', () => {
+  it('toggles visibility as a local preview without writing the document', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '隐藏图层 脸' }))
+
+    const row = screen.getByTestId('layer-row-face')
+    expect(row).toHaveAttribute('data-state-hidden', 'true')
+    expect(within(row).getByRole('button', { name: '显示图层 脸' })).toBeInTheDocument()
+    expect(mutationApi.patchLive2DDocument).not.toHaveBeenCalled()
+    expect(usePsdStore.getState().dirty).toBe(false)
+    expect(usePsdStore.getState().draft?.items.find((item) => item.id === 'face')?.visible).toBe(true)
+
+    await user.click(within(row).getByRole('button', { name: '显示图层 脸' }))
+    expect(row).toHaveAttribute('data-state-hidden', 'false')
+    expect(within(row).getByRole('button', { name: '隐藏图层 脸' })).toBeInTheDocument()
+    expect(mutationApi.patchLive2DDocument).not.toHaveBeenCalled()
+  })
+
+  it('keeps the assistant usable after a preview visibility toggle', async () => {
+    const user = userEvent.setup()
+    chatApi.sessionId = null
+    renderPage()
+    await waitForPage()
+
+    await user.click(screen.getByRole('button', { name: '隐藏图层 脸' }))
+    fireEvent.change(screen.getByLabelText('优化意图'), { target: { value: '让脸更柔和' } })
+    const submit = screen.getByRole('button', { name: '开始 AI 优化' })
+    await waitFor(() => {
+      expect(submit).toBeEnabled()
+    })
+    await user.click(submit)
+    await waitFor(() => {
+      expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith(
+        'doc-layers',
+        expect.objectContaining({ expectedDocumentRowVersion: 4 })
+      )
+    })
+  })
+})
+
+describe('PsdView layer deletion', () => {
+  it('deletes a layer from its row context menu and commits the removal', async () => {
+    const user = userEvent.setup()
+    renderPage()
+    await waitForPage()
+
+    fireEvent.contextMenu(screen.getByTestId('layer-row-mouth'), { clientX: 40, clientY: 60 })
+    const menu = await screen.findByRole('menu', { name: '图层操作' })
+    expect(menu).toBeVisible()
+    const remove = within(menu).getByRole('menuitem', { name: '删除图层' })
+    expect(remove).toHaveAttribute('data-tone', 'danger')
+    await user.click(remove)
+
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    const [documentId, state, rowVersion, operations] = mutationApi.patchLive2DDocument.mock.calls[0]!
+    expect(documentId).toBe('doc-layers')
+    expect(rowVersion).toBe(4)
+    expect(operations).toEqual([{ type: 'remove_layer', layerId: 'mouth' }])
+    expect((state as { items: Live2DLayerDocumentItem[] }).items.map((item) => item.id)).toEqual([
+      'body',
+      'face',
+      'eyes'
+    ])
+    await waitFor(() => {
+      expect(screen.queryByTestId('layer-row-mouth')).not.toBeInTheDocument()
+      expect(screen.queryByRole('menu', { name: '图层操作' })).not.toBeInTheDocument()
+    })
+  })
+})
+
+describe('PsdView layer deletion guards', () => {
+  it('disables deletion for a locked layer and explains why', async () => {
+    items = defaultItems().map((item) => (item.id === 'face' ? { ...item, locked: true } : item))
+    renderPage()
+    await waitForPage()
+
+    fireEvent.contextMenu(screen.getByTestId('layer-row-face'), { clientX: 40, clientY: 60 })
+    const menu = await screen.findByRole('menu', { name: '图层操作' })
+    const remove = within(menu).getByRole('menuitem', { name: /删除图层/ })
+    expect(remove).toBeDisabled()
+    expect(within(menu).getByText('先解锁图层')).toBeInTheDocument()
+    expect(mutationApi.patchLive2DDocument).not.toHaveBeenCalled()
+  })
+
+  it('cleans layer state references when deleting a hidden base layer', async () => {
+    const user = userEvent.setup()
+    layerStates = [
+      {
+        id: 'eyes.closed',
+        label: '闭眼',
+        showLayerIds: ['eyes'],
+        hideLayerIds: ['mouth'],
+        source: 'auto',
+        editRunId: 'run-1'
+      }
+    ]
+    renderPage()
+    await waitForPage()
+
+    fireEvent.contextMenu(screen.getByTestId('layer-row-mouth'), { clientX: 40, clientY: 60 })
+    await screen.findByRole('menu', { name: '图层操作' })
+    await user.click(screen.getByRole('menuitem', { name: '删除图层' }))
+
+    await waitFor(() => {
+      expect(mutationApi.patchLive2DDocument).toHaveBeenCalledTimes(1)
+    })
+    const submitted = mutationApi.patchLive2DDocument.mock.calls[0]![1] as {
+      layerStates?: Array<{ showLayerIds: string[]; hideLayerIds: string[] }>
+    }
+    expect(submitted.layerStates?.[0]).toMatchObject({ showLayerIds: ['eyes'], hideLayerIds: [] })
+  })
+})
+
+describe('PsdView layer state overlay', () => {
+  it('renders the state switch as a floating overlay inside the canvas frame', async () => {
+    renderPage()
+    await waitForPage()
+
+    const frame = screen.getByTestId('psd-canvas-frame')
+    const switcher = screen.getByTestId('layer-state-switch')
+    expect(switcher.parentElement).toBe(frame)
+    expect(within(frame).getByTestId('psd-canvas')).toBeInTheDocument()
+    expect(within(switcher).getByRole('button', { name: '中性' })).toBeInTheDocument()
   })
 })

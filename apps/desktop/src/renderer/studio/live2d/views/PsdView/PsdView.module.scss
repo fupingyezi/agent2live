@@ -50,6 +50,15 @@
   flex: 1 1 auto;
 }
 
+.canvasFrame {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 .canvasCard [data-testid='psd-view-toolbar'] {
   border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
 }
@@ -367,17 +376,12 @@
   opacity: 0.4;
 }
 
-.layerVisibilityDot {
-  width: 8px;
-  height: 8px;
-  color: var(--a2l-color-text-muted);
-  background: transparent;
-  border: var(--a2l-border-width) solid currentColor;
-  border-radius: 50%;
+.layerGlyph[data-size][data-visible='true'] {
+  color: var(--a2l-color-text-secondary);
 }
 
-.layerVisibilityDot[data-visible='true'] {
-  background: currentColor;
+.layerGlyph[data-size][data-visible='false'] {
+  color: var(--a2l-color-border-separator);
 }
 
 .layerLockIcon {
@@ -791,13 +795,21 @@
 }
 
 .layerStateSwitch {
+  position: absolute;
+  top: var(--a2l-space-2);
+  left: var(--a2l-space-2);
+  z-index: 2;
   display: flex;
-  flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: center;
+  flex-direction: column;
   gap: var(--a2l-space-1);
-  padding: var(--a2l-space-1) var(--a2l-space-2);
-  border-bottom: var(--a2l-border-width) solid var(--a2l-color-border);
+  width: max-content;
+  min-width: 72px;
+  max-width: 180px;
+  padding: var(--a2l-space-1);
+  background: var(--a2l-color-surface);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-card-sm);
+  box-shadow: var(--a2l-shadow-popover);
 }
 
 .layerStateButton[data-variant] {
