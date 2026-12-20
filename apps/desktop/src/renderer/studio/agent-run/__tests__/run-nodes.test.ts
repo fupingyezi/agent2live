@@ -9,7 +9,8 @@ function durable(kind: string, payload: unknown, emittedAt: number): AgentRunStr
   return {
     kind: 'durable',
     event: {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `event_${String(seq)}`,
       runId: 'run_1',
       parentRunId: null,
@@ -222,6 +223,28 @@ describe('projectRunNodes budget and stage details', () => {
       phase: 'failed',
       detail: '2 个子任务（1 完成 / 1 失败）'
     })
+  })
+})
+
+describe('projectRunNodes child settlement', () => {
+  it('leaves child settlement notices to the chat transcript', () => {
+    const nodes = projectRunNodes([
+      durable(
+        'child.settled',
+        {
+          kind: 'child.settled',
+          slotId: 'analyze.one',
+          childRunId: 'run_child',
+          status: 'completed',
+          text: '子任务 analyze.one：completed',
+          resultHash: null,
+          errorCode: null
+        },
+        20
+      )
+    ])
+
+    expect(nodes).toEqual([])
   })
 })
 

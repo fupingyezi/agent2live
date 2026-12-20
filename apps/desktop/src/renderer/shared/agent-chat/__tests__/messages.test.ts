@@ -59,18 +59,20 @@ describe('agentMessageDisplays', () => {
     expect(displays.map((display) => display.text)).toEqual(['柔化脸部叠层', '角色板提示词已生成（5 字）。'])
   })
 
-  it('collapses repeated step context into one bubble pair', () => {
+  it('dedupes by message id and keeps only the final assistant per run', () => {
     const displays = agentMessageDisplays(
       [
         message({ id: 'msg_1', text: 'intent=让脸更柔和' }),
         message({ id: 'msg_2', role: 'assistant', text: '{"evidence":{"summary":"柔化脸部叠层"}}' }),
-        message({ id: 'msg_3', text: 'intent=让脸更柔和' }),
+        message({ id: 'msg_1', text: 'intent=让脸更柔和' }),
         message({ id: 'msg_4', role: 'assistant', text: '{"evidence":{"summary":"柔化脸部叠层"}}' })
       ],
       { intentKey: 'intent' }
     )
 
+    // 相同 id 的用户消息只出现一次；assistant 按 run 只留最后一条。
     expect(displays.map((display) => display.text)).toEqual(['让脸更柔和', '柔化脸部叠层'])
+    expect(displays.map((display) => display.id)).toEqual(['msg_1', 'msg_4'])
   })
 
   it('keeps only the final assistant result from one run', () => {
@@ -342,7 +344,7 @@ describe('dialogueMessageDisplays', () => {
 })
 
 describe('dialogueMessageDisplays run grouping', () => {
-  it('keeps one user-visible pair per run and only the final assistant reply', () => {
+  it('dedupes by message id and keeps only the final assistant reply per run', () => {
     const displays = dialogueMessageDisplays([
       message({ id: 'msg_user_1', text: petContext('你好') }),
       message({
@@ -364,8 +366,9 @@ describe('dialogueMessageDisplays run grouping', () => {
       })
     ])
 
-    expect(displays.map((display) => display.id)).toEqual(['msg_user_1', 'msg_final'])
-    expect(displays.map((display) => display.text)).toEqual(['你好', '你好呀。'])
+    // 不同 id 的用户消息都保留（不再按正文误吞）；assistant 按 run 只留最后一条。
+    expect(displays.map((display) => display.id)).toEqual(['msg_user_1', 'msg_user_2', 'msg_final'])
+    expect(displays.map((display) => display.text)).toEqual(['你好', '你好', '你好呀。'])
   })
 
   it('sanitizes dialogue text before display', () => {

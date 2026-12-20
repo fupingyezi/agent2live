@@ -10,6 +10,13 @@ import {
   type ImageProvider
 } from '@agent2live/providers'
 
+/** 测试可通过环境变量延迟 mock 响应，用于覆盖运行中的交互时序。 */
+function mockDelayMs(): number {
+  const raw = process.env.AGENT2LIVE_MOCK_DELAY_MS
+  const value = raw === undefined ? Number.NaN : Number(raw)
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
 export class ProviderRegistry {
   constructor(
     private readonly connections: ProviderConnectionService,
@@ -19,7 +26,7 @@ export class ProviderRegistry {
   async chat(connectionId: string, selection: ProviderModelSelection): Promise<ChatProvider> {
     const row = this.connections.getRow(connectionId)
     if (!row.enabled) throw new AppError('PROVIDER_NOT_CONFIGURED', { connectionId })
-    if (selection.adapter === 'mock') return createMockArtProvider().chat
+    if (selection.adapter === 'mock') return createMockArtProvider({ delayMs: mockDelayMs() }).chat
     if (selection.adapter !== 'openai-compatible') {
       throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'chat' })
     }
@@ -36,7 +43,7 @@ export class ProviderRegistry {
   async image(connectionId: string, selection: ProviderModelSelection): Promise<ImageProvider> {
     const row = this.connections.getRow(connectionId)
     if (!row.enabled) throw new AppError('PROVIDER_NOT_CONFIGURED', { connectionId })
-    if (selection.adapter === 'mock') return createMockArtProvider().image
+    if (selection.adapter === 'mock') return createMockArtProvider({ delayMs: mockDelayMs() }).image
     if (selection.adapter !== 'seedream') {
       throw new AppError('PROVIDER_CAPABILITY_UNSUPPORTED', { capability: 'image' })
     }

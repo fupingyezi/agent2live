@@ -62,7 +62,8 @@ function makeState() {
     send: vi.fn(),
     busy: false,
     error: null,
-    run: { events: [], status: 'idle', run: undefined, error: null }
+    run: { events: [], status: 'idle', run: undefined, error: null },
+    settled: false
   }
 }
 

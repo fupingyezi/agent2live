@@ -65,6 +65,7 @@ export interface LaunchStudioOptions {
   dataDir?: string
   keepData?: boolean
   openPet?: boolean
+  env?: Record<string, string>
 }
 
 export async function launchStudio(
@@ -81,7 +82,8 @@ export async function launchStudio(
         ...process.env,
         AGENT2LIVE_DATA_DIR: dataDir,
         AGENT2LIVE_E2E: '1',
-        ...(options.openPet === true ? { AGENT2LIVE_OPEN_PET: '1' } : {})
+        ...(options.openPet === true ? { AGENT2LIVE_OPEN_PET: '1' } : {}),
+        ...(options.env ?? {})
       }
     })
     const page = await studioPage(app)

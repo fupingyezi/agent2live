@@ -4,6 +4,7 @@ import { Banner, Button, ChatMessage, Icon } from '@agent2live/ui-kit'
 import {
   AgentChat,
   AgentModelSelect,
+  agentMessageAuthorProps,
   MessageActions,
   dialogueMessageDisplays,
   type AgentMessageDisplay,
@@ -37,9 +38,9 @@ const MessageList: React.FC<MessageListProps> = ({ displays, run }) => (
         <ChatMessage
           key={message.id}
           align={message.role === 'user' ? 'end' : 'start'}
-          {...(message.role === 'assistant' ? { author: '助手' } : {})}
+          {...agentMessageAuthorProps(message.role, '助手')}
           actions={
-            message.role === 'user' ? (
+            message.role === 'system' ? null : message.role === 'user' ? (
               <MessageActions role="user" text={message.text} onResend={(text) => void run.send(text)} />
             ) : (
               <MessageActions

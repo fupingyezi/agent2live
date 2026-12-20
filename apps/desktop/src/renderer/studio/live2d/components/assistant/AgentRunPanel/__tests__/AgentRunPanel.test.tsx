@@ -69,7 +69,8 @@ function durableEvent(seq: number, kind: string, payload: unknown): AgentRunStre
   return {
     kind: 'durable',
     event: {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `event_${seq}`,
       runId: 'run_1',
       parentRunId: null,

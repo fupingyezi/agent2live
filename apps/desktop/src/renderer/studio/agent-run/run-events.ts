@@ -323,6 +323,9 @@ export function normalizeRunEvents(items: readonly AgentRunStreamItem[]): RunEve
           at
         })
         break
+      case 'child.settled':
+        // 子任务结算消息由会话消息 fold 投影展示，运行轨迹不重复生成节点。
+        break
       case 'external_agent.summary':
         events.push({
           type: 'external-summary',

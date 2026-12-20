@@ -6,7 +6,8 @@ function durable(seq: number, kind: string, payload: Record<string, unknown>): A
   return {
     kind: 'durable',
     event: {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `evt_${String(seq)}`,
       runId: 'run_1',
       parentRunId: null,

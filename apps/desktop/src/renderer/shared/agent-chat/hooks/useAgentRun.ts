@@ -8,6 +8,7 @@ import {
   SSE_BACKOFF_MS,
   streamAgentRun,
   type AgentRunDto,
+  type AgentRunEventCursor,
   type AgentRunStreamItem
 } from '../api'
 
@@ -82,7 +83,15 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       return
     }
 
-    let lastSeq = 0
+    // 游标水位：lastSeq = N 表示 seq <= N 的事件已可靠进入 events 状态，
+    // lastHash 对应链上最后一条已提交事件；从 query cache 恢复，重挂载不回到 0。
+    const cursorKey = queryKeys.agentRunCursor(runId)
+    const storedCursor = queryClient.getQueryData<AgentRunEventCursor>(cursorKey)
+    let cursor: AgentRunEventCursor =
+      storedCursor !== undefined && storedCursor.runId === runId
+        ? storedCursor
+        : { runId, lastSeq: 0, lastHash: null }
+    let queuedCursor: AgentRunEventCursor | null = null
     let finished = false
     let frame: number | null = null
     let pending: AgentRunStreamItem[] = []
@@ -94,10 +103,22 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       if (pending.length === 0) return
       const batch = pending
       pending = []
+      const nextCursor = queuedCursor
+      queuedCursor = null
+      // 数据提交与水位推进同批次：先写 events，再推进并持久化游标。
       setEvents((current) => [...current, ...batch])
+      if (nextCursor !== null) {
+        cursor = nextCursor
+        queryClient.setQueryData(cursorKey, cursor)
+      }
     }
 
     const queue = (item: AgentRunStreamItem): void => {
+      // 已确认入水位的帧直接丢弃，避免重连/历史回放导致重复渲染。
+      if (item.kind === 'durable' && item.event.seq <= cursor.lastSeq) return
+      if (item.kind === 'durable') {
+        queuedCursor = { runId, lastSeq: item.event.seq, lastHash: item.event.eventHash }
+      }
       pending.push(item)
       if (frame === null) frame = requestAnimationFrame(flush)
     }
@@ -113,7 +134,6 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       }
       setStatus((current) => (current === 'finished' ? current : 'streaming'))
       queue(item)
-      if (item.kind === 'durable') lastSeq = item.event.seq
       if (STATUS_EVENT_KINDS.has(item.event.kind)) {
         void queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(runId) })
       }
@@ -123,12 +143,19 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       try {
         const history = await getAgentRunHistory(runId, 0, controller.signal)
         if (controller.signal.aborted) return
-        if (history.length > 0) {
-          setEvents(history.map((event) => ({ kind: 'durable', event })))
-          lastSeq = history.at(-1)?.seq ?? 0
+        // history 是完整快照：以快照尾重建水位，避免信任过期游标；数据与水位同批次写入。
+        const last = history.at(-1)
+        const base: AgentRunEventCursor = {
+          runId,
+          lastSeq: last?.seq ?? 0,
+          lastHash: last?.eventHash ?? null
         }
+        setEvents(history.map((event) => ({ kind: 'durable', event })))
+        cursor = base
+        queuedCursor = null
+        queryClient.setQueryData(cursorKey, base)
       } catch {
-        // 历史快照失败时仍从 0 走 SSE 重放，不能因此丢失已有运行记录。
+        // 历史快照失败时从已恢复的游标续，而不是归零重放。
       }
       await consume()
     }
@@ -139,7 +166,7 @@ export function useAgentRun(runId: string | null | undefined): UseAgentRunResult
       while (!controller.signal.aborted) {
         setStatus(attempt === 0 ? 'connecting' : 'reconnecting')
         try {
-          await streamAgentRun(runId, lastSeq, handleItem, controller.signal)
+          await streamAgentRun(runId, cursor.lastSeq, handleItem, controller.signal)
           if (finished || controller.signal.aborted) return
           lastError = new Error('agent run stream ended before the terminal frame')
         } catch (reason) {

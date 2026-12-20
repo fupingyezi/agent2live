@@ -18,7 +18,8 @@ vi.mock('../api', () => ({
   SSE_BACKOFF_MS: [1000],
   streamAgentRun: api.streamAgentRun,
   queryKeys: {
-    agentRun: (id: string) => ['agent-runs', id]
+    agentRun: (id: string) => ['agent-runs', id],
+    agentRunCursor: (id: string) => ['agent-runs', id, 'cursor']
   }
 }))
 
@@ -48,12 +49,42 @@ function makeRun(status: AgentRunDto['status']): AgentRunDto {
   }
 }
 
-function renderRun() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function createClient(): QueryClient {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+}
+
+function renderRun(client: QueryClient = createClient()) {
   const wrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   )
-  return renderHook(() => useAgentRun('run_1'), { wrapper })
+  const rendered = renderHook(() => useAgentRun('run_1'), { wrapper })
+  return { ...rendered, client }
+}
+
+function historyEvent(seq: number): {
+  schemaVersion: 'agent-chunk/2'
+  eventId: string
+  runId: string
+  parentRunId: null
+  seq: number
+  kind: string
+  emittedAt: number
+  eventHash: string
+  payload: unknown
+  surfaceOp: 'none'
+} {
+  return {
+    schemaVersion: 'agent-chunk/2',
+    eventId: `event_${String(seq)}`,
+    runId: 'run_1',
+    parentRunId: null,
+    seq,
+    kind: 'status',
+    emittedAt: seq,
+    eventHash: (seq === 1 ? 'h' : 'i').repeat(64),
+    payload: { kind: 'status', phase: 'thinking' },
+    surfaceOp: 'none'
+  }
 }
 
 describe('useAgentRun', () => {
@@ -121,30 +152,7 @@ describe('useAgentRun', () => {
   })
 
   it('loads durable history before subscribing from the last historical sequence', async () => {
-    const history = [
-      {
-        schemaVersion: 'agent-chunk/1' as const,
-        eventId: 'event_1',
-        runId: 'run_1',
-        parentRunId: null,
-        seq: 1,
-        kind: 'operation.started' as const,
-        emittedAt: 1,
-        eventHash: 'h'.repeat(64),
-        payload: { kind: 'operation.started' }
-      },
-      {
-        schemaVersion: 'agent-chunk/1' as const,
-        eventId: 'event_2',
-        runId: 'run_1',
-        parentRunId: null,
-        seq: 2,
-        kind: 'operation.finished' as const,
-        emittedAt: 2,
-        eventHash: 'i'.repeat(64),
-        payload: { kind: 'operation.finished' }
-      }
-    ]
+    const history = [historyEvent(1), historyEvent(2)]
     api.getAgentRun.mockResolvedValue(makeRun('completed'))
     api.getAgentRunHistory.mockResolvedValue(history)
     api.streamAgentRun.mockImplementation(
@@ -154,10 +162,61 @@ describe('useAgentRun', () => {
       }
     )
 
-    const { result } = renderRun()
+    const { result, client } = renderRun()
 
     await waitFor(() => expect(result.current.events).toHaveLength(2))
     expect(result.current.events.map((item) => item.kind)).toEqual(['durable', 'durable'])
     expect(result.current.status).toBe('finished')
+    expect(client.getQueryData(['agent-runs', 'run_1', 'cursor'])).toEqual({
+      runId: 'run_1',
+      lastSeq: 2,
+      lastHash: 'i'.repeat(64)
+    })
+  })
+
+  it('resumes from the persisted cursor when history fails', async () => {
+    const client = createClient()
+    client.setQueryData(['agent-runs', 'run_1', 'cursor'], {
+      runId: 'run_1',
+      lastSeq: 4,
+      lastHash: 'c'.repeat(64)
+    })
+    api.getAgentRun.mockResolvedValue(makeRun('running'))
+    api.getAgentRunHistory.mockRejectedValue(new Error('history unavailable'))
+    let requestedAfter: number | null = null
+    api.streamAgentRun.mockImplementation(async (_runId: string, after: number) => {
+      requestedAfter = after
+      await new Promise<void>(() => undefined)
+    })
+
+    renderRun(client)
+
+    await waitFor(() => expect(requestedAfter).toBe(4))
+  })
+
+  it('restores the cursor on remount instead of replaying from zero', async () => {
+    const client = createClient()
+    api.getAgentRun.mockResolvedValue(makeRun('completed'))
+    api.getAgentRunHistory
+      .mockResolvedValueOnce([historyEvent(1), historyEvent(2)])
+      .mockRejectedValue(new Error('history unavailable'))
+    const requestedAfters: number[] = []
+    api.streamAgentRun.mockImplementation(async (_runId: string, after: number) => {
+      requestedAfters.push(after)
+      await new Promise<void>(() => undefined)
+    })
+
+    const first = renderRun(client)
+    await waitFor(() => expect(requestedAfters).toEqual([2]))
+    expect(client.getQueryData(['agent-runs', 'run_1', 'cursor'])).toEqual({
+      runId: 'run_1',
+      lastSeq: 2,
+      lastHash: 'i'.repeat(64)
+    })
+    first.unmount()
+
+    const second = renderRun(client)
+    await waitFor(() => expect(requestedAfters).toEqual([2, 2]))
+    second.unmount()
   })
 })

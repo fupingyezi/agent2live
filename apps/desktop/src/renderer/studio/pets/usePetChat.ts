@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   PET_CHAT_SCOPE_KIND,
@@ -28,10 +28,22 @@ export function usePetChat(id: string) {
     enabled: id.length > 0
   })
   const [runId, setRunId] = useState<string | null>(null)
+  const [settledRunId, setSettledRunId] = useState<string | null>(null)
+  const settledRef = useRef<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const run = useAgentRun(runId)
   const refresh = chat.refresh
+
+  // 切换会话时中止旧 run 订阅：runId 与 sessionId 是两套状态，不清理会让旧 run 的流式回答落到新会话。
+  const selectSession = useCallback(
+    (sessionId: string) => {
+      setRunId(null)
+      setSettledRunId(null)
+      chat.selectSession(sessionId)
+    },
+    [chat]
+  )
 
   const send = useCallback(
     async (message: string): Promise<void> => {
@@ -39,6 +51,8 @@ export function usePetChat(id: string) {
       if (text.length === 0 || busy) return
       setBusy(true)
       setError(null)
+      setRunId(null)
+      setSettledRunId(null)
       try {
         const input: StartPetChatInput = {
           message: text,
@@ -62,18 +76,21 @@ export function usePetChat(id: string) {
   useEffect(() => {
     if (runId === null) return
     if (run.status !== 'finished' && run.status !== 'error') return
-    setRunId(null)
-    void refresh()
+    if (settledRef.current === runId) return
+    settledRef.current = runId
+    // 终态后先完成持久化消息刷新，再把展示交回会话历史，避免流式回答与历史消息同时消失。
+    void refresh().finally(() => setSettledRunId(runId))
   }, [refresh, run.status, runId])
 
   return {
     petQuery,
     pet: petQuery.data,
     personaName: runtimeQuery.data?.personaName ?? null,
-    chat,
+    chat: { ...chat, selectSession },
     send,
     busy,
     error,
-    run
+    run,
+    settled: runId !== null && settledRunId === runId
   }
 }

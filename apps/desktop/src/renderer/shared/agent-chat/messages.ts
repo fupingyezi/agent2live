@@ -7,9 +7,19 @@ import {
 import { sanitizeAgentContent } from './content'
 import { agentMessageText } from './message-contract'
 
+/** 气泡作者名：用户消息不显示作者，助手用调用方名称，子任务结算固定显示为子任务。 */
+export function agentMessageAuthorProps(
+  role: AgentMessageDisplay['role'],
+  assistantAuthor: string
+): { author?: string } {
+  if (role === 'assistant') return { author: assistantAuthor }
+  if (role === 'system') return { author: '子任务' }
+  return {}
+}
+
 export interface AgentMessageDisplay {
   id: string
-  role: 'user' | 'assistant'
+  role: 'user' | 'assistant' | 'system'
   text: string
 }
 
@@ -83,6 +93,12 @@ function assistantSummaryText(text: string): string | null {
   return '已返回结果。'
 }
 
+function settledText(message: Extract<AgentSessionMessage, { role: 'system' }>): string | null {
+  if (message.kind !== 'subagent-settled') return null
+  const value = sanitizeAgentContent(message.text)
+  return value.length > 0 ? value : null
+}
+
 function taskTextOf(options: AgentMessageDisplayOptions): MessageTextOf {
   return (message) => {
     if (message.role === 'user') {
@@ -90,6 +106,7 @@ function taskTextOf(options: AgentMessageDisplayOptions): MessageTextOf {
       return userIntentText(message.text, options.intentKey)
     }
     if (message.role === 'assistant') return assistantSummaryText(message.text)
+    if (message.role === 'system') return settledText(message)
     return null
   }
 }
@@ -104,6 +121,7 @@ function dialogueTextOf(message: AgentSessionMessage): string | null {
     return sanitized.length > 0 ? sanitized : null
   }
   if (message.role === 'assistant') return agentMessageText(message.text)
+  if (message.role === 'system') return settledText(message)
   return null
 }
 
@@ -114,16 +132,14 @@ function visibleEntries(
   fallbackIntent?: string | null
 ): AgentMessageEntry[] {
   const entries: AgentMessageEntry[] = []
-  const seenByRun = new Map<string, Map<'user' | 'assistant', string>>()
+  const seenIds = new Set<string>()
   for (const [sourceIndex, message] of messages.entries()) {
-    if (message.role !== 'user' && message.role !== 'assistant') continue
+    if (message.role !== 'user' && message.role !== 'assistant' && message.role !== 'system') continue
     const text = textOf(message)
     if (text === null) continue
-    // 同一运行内相同角色的相同正文只保留第一条，避免旧记录或重复投影产生重复气泡。
-    const seen = seenByRun.get(message.runId) ?? new Map<'user' | 'assistant', string>()
-    if (seen.get(message.role) === text) continue
-    seen.set(message.role, text)
-    seenByRun.set(message.runId, seen)
+    // 身份来自写入时固化的 messageId；不再按正文或位置推断，避免内容相同被误吞。
+    if (seenIds.has(message.id)) continue
+    seenIds.add(message.id)
     entries.push({ id: message.id, role: message.role, text, runId: message.runId, sourceIndex })
   }
   const finalAssistantByRun = new Map<string, number>()
@@ -131,7 +147,7 @@ function visibleEntries(
     if (entry.role === 'assistant') finalAssistantByRun.set(entry.runId ?? '', entry.sourceIndex)
   }
   const visible = entries.filter(
-    (entry) => entry.role === 'user' || finalAssistantByRun.get(entry.runId ?? '') === entry.sourceIndex
+    (entry) => entry.role !== 'assistant' || finalAssistantByRun.get(entry.runId ?? '') === entry.sourceIndex
   )
   const fallback = fallbackIntent?.trim()
   if (fallback !== undefined && fallback.length > 0 && !visible.some((entry) => entry.role === 'user')) {

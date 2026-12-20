@@ -4,7 +4,7 @@ import { AgentRunEventReader, streamAgentRun, type AgentRunStreamItem } from '..
 
 function durableFrame(seq: number): SseFrame {
   const event = {
-    schemaVersion: 'agent-chunk/1',
+    schemaVersion: 'agent-chunk/2',
     eventId: `evt_${seq}`,
     runId: 'arun_1',
     parentRunId: null,
@@ -12,7 +12,8 @@ function durableFrame(seq: number): SseFrame {
     kind: 'assistant.message',
     emittedAt: 1_760_000_000_000 + seq,
     eventHash: 'a'.repeat(64),
-    payload: { text: `step ${seq}` }
+    payload: { text: `step ${seq}` },
+    surfaceOp: 'none'
   }
   return { id: String(seq), event: event.kind, data: JSON.stringify(event) }
 }
@@ -55,6 +56,36 @@ describe('AgentRunEventReader', () => {
     expect(reader.lastSeq).toBe(3)
   })
 
+  it('accepts v2 durable frames with surface metadata', () => {
+    const reader = new AgentRunEventReader()
+    const event = {
+      schemaVersion: 'agent-chunk/2',
+      eventId: 'evt_1',
+      runId: 'arun_1',
+      parentRunId: null,
+      seq: 1,
+      kind: 'user.message',
+      emittedAt: 1_760_000_000_000,
+      eventHash: 'a'.repeat(64),
+      payload: { kind: 'user.message' },
+      surfaceOp: 'append',
+      messageId: 'amsg_1',
+      source: { kind: 'user-input' }
+    }
+    const items = reader.push({ id: '1', event: 'user.message', data: JSON.stringify(event) })
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      kind: 'durable',
+      event: {
+        schemaVersion: 'agent-chunk/2',
+        seq: 1,
+        surfaceOp: 'append',
+        messageId: 'amsg_1',
+        source: { kind: 'user-input' }
+      }
+    })
+  })
+
   it('yields live frames without advancing the replay cursor', () => {
     const reader = new AgentRunEventReader()
     reader.push(durableFrame(1))
@@ -84,6 +115,24 @@ describe('AgentRunEventReader', () => {
         id: '1',
         event: 'assistant.message',
         data: JSON.stringify({ schemaVersion: 'agent-chunk/2', seq: 1 })
+      })
+    ).toEqual([])
+    expect(
+      reader.push({
+        id: '1',
+        event: 'assistant.message',
+        data: JSON.stringify({
+          schemaVersion: 'agent-chunk/1',
+          eventId: 'evt_1',
+          runId: 'arun_1',
+          parentRunId: null,
+          seq: 1,
+          kind: 'assistant.message',
+          emittedAt: 1,
+          eventHash: 'a'.repeat(64),
+          payload: {},
+          surfaceOp: 'none'
+        })
       })
     ).toEqual([])
     expect(reader.push(finishedFrame('running'))).toEqual([])

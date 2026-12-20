@@ -50,10 +50,12 @@ import {
 import {
   AgentChat,
   AgentModelSelect,
+  agentMessageAuthorProps,
   agentMessageDisplays,
   MessageActions,
   useAgentSessions
 } from '@renderer/shared'
+import type { AgentMessageDisplay } from '@renderer/shared'
 import { AGENT_ENTRYPOINTS } from '../../agent-entrypoints'
 import { AgentRunPanel } from '../../components/assistant'
 import {
@@ -267,6 +269,25 @@ const Badge: React.FC<BadgeProps> = ({ tone, children }) => (
     {children}
   </span>
 )
+
+/** 子任务结算提示只读展示，不提供复制、重发与重试操作。 */
+function preparationMessageActions(
+  message: AgentMessageDisplay,
+  retryTarget: AgentMessageDisplay | undefined,
+  start: (intent: string) => void
+): React.ReactNode {
+  if (message.role === 'system') return null
+  if (message.role === 'user') {
+    return <MessageActions role="user" text={message.text} onResend={start} />
+  }
+  return (
+    <MessageActions
+      role="assistant"
+      text={message.text}
+      {...(retryTarget === undefined ? {} : { onRetry: () => start(retryTarget.text) })}
+    />
+  )
+}
 
 export const PreparationView: React.FC<PreparationViewProps> = ({
   versionId,
@@ -1046,24 +1067,8 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 <ChatMessage
                   key={message.id}
                   align={message.role === 'user' ? 'end' : 'start'}
-                  {...(message.role === 'assistant' ? { author: '助手' } : {})}
-                  actions={
-                    message.role === 'user' ? (
-                      <MessageActions
-                        role="user"
-                        text={message.text}
-                        onResend={(text) => startPrompt(text)}
-                      />
-                    ) : (
-                      <MessageActions
-                        role="assistant"
-                        text={message.text}
-                        {...(retryTarget === undefined
-                          ? {}
-                          : { onRetry: () => startPrompt(retryTarget.text) })}
-                      />
-                    )
-                  }
+                  {...agentMessageAuthorProps(message.role, '助手')}
+                  actions={preparationMessageActions(message, retryTarget, startPrompt)}
                 >
                   {message.text}
                 </ChatMessage>

@@ -216,6 +216,34 @@ describe('useAgentSessions', () => {
     })
   })
 
+  it('keeps settled subagent notices while hiding system prompt messages', async () => {
+    sessionApi.getAgentSession.mockResolvedValue(
+      sessionView({
+        messages: [
+          { id: 'sys:run_1', role: 'system', text: '系统提示', at: 1, runId: 'run_1' },
+          { id: 'amsg_user', role: 'user', source: 'input', text: '你好', at: 2, runId: 'run_1' },
+          {
+            id: 'amsg_settled',
+            role: 'system',
+            kind: 'subagent-settled',
+            text: '子任务 a：completed',
+            at: 3,
+            runId: 'run_1'
+          }
+        ]
+      })
+    )
+    const { result } = renderController()
+
+    act(() => {
+      result.current.selectSession('ases_1')
+    })
+
+    await waitFor(() => {
+      expect(result.current.messages.map((message) => message.id)).toEqual(['amsg_user', 'amsg_settled'])
+    })
+  })
+
   it('renames and archives sessions through the history actions', async () => {
     const { result } = renderController()
 

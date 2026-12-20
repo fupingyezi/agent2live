@@ -69,6 +69,15 @@ function sameSelection(left: AgentModelSelection | null, right: AgentModelSelect
   return selectionKey(left) === selectionKey(right)
 }
 
+/** 会话可见消息：对话正文与子任务结算说明；系统提示词不进入对话流。 */
+function isDisplayableSessionMessage(message: AgentSessionMessage): boolean {
+  return (
+    message.role === 'user' ||
+    message.role === 'assistant' ||
+    (message.role === 'system' && message.kind === 'subagent-settled')
+  )
+}
+
 /** 会话、草稿与模型共用一套状态；首次发送前不落库，发送后由服务端会话接管。 */
 export function useAgentSessions(scope: AgentSessionScope): AgentSessionsController {
   const queryClient = useQueryClient()
@@ -338,10 +347,7 @@ export function useAgentSessions(scope: AgentSessionScope): AgentSessionsControl
     [schedulePersist]
   )
 
-  const messages =
-    sessionQuery.data?.messages.filter(
-      (message) => message.role === 'user' || message.role === 'assistant'
-    ) ?? []
+  const messages = sessionQuery.data?.messages.filter(isDisplayableSessionMessage) ?? []
 
   return {
     sessions: sessionsQuery.data ?? [],

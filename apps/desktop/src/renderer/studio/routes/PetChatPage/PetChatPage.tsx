@@ -21,7 +21,7 @@ interface PetChatViewProps {
 
 const PetChatView: React.FC<PetChatViewProps> = ({ id, state }) => {
   const navigate = useNavigate()
-  const { pet, personaName, chat, send, busy, error, run } = state
+  const { pet, personaName, chat, send, busy, error, run, settled } = state
   const displays = dialogueMessageDisplays(chat.messages)
   const connection = chat.providers.find((candidate) => candidate.id === chat.model?.connectionId)
   const model = connection?.models.find((candidate) => candidate.id === chat.model?.modelId)
@@ -30,7 +30,8 @@ const PetChatView: React.FC<PetChatViewProps> = ({ id, state }) => {
       ? '未配置模型'
       : `${connectionDisplayName(connection)} · ${model.name ?? model.id}`
   const streaming = run.status === 'connecting' || run.status === 'streaming' || run.status === 'reconnecting'
-  const answer = replyTextFromRunEvents(run.events)
+  // 终态后持久化消息刷新完成才隐藏流式回答，与桌宠完整对话面板保持同一交接时序。
+  const answer = settled ? '' : replyTextFromRunEvents(run.events)
   const submitDisabled = chat.draft.trim().length === 0 || busy || streaming
 
   if (pet === undefined) return null
@@ -97,10 +98,11 @@ const PetChatView: React.FC<PetChatViewProps> = ({ id, state }) => {
               key={message.id}
               align={message.role === 'user' ? 'end' : 'start'}
               {...(message.role === 'assistant' ? { author: '助手' } : {})}
+              {...(message.role === 'system' ? { author: '子任务' } : {})}
               actions={
                 message.role === 'user' ? (
                   <MessageActions role="user" text={message.text} onResend={(text) => void send(text)} />
-                ) : (
+                ) : message.role === 'system' ? null : (
                   <MessageActions
                     role="assistant"
                     text={message.text}

@@ -20,6 +20,7 @@ export type { AgentRunStreamStatus, UseAgentRunResult } from './hooks'
 
 /** 把会话消息投影成可读的对话文本；当前运行的回答交由运行面板承接。 */
 export {
+  agentMessageAuthorProps,
   agentMessageDisplays,
   dialogueMessageDisplays,
   placeRunCandidates,
@@ -62,6 +63,7 @@ export {
 } from './api'
 export type {
   AgentRunDto,
+  AgentRunEventCursor,
   AgentRunEventEnvelope,
   AgentRunLiveEvent,
   AgentRunStreamItem,

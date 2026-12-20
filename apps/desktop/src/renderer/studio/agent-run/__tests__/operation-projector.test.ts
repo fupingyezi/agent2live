@@ -10,7 +10,8 @@ function durable(kind: string, payload: unknown, emittedAt = 10): AgentRunStream
   return {
     kind: 'durable',
     event: {
-      schemaVersion: 'agent-chunk/1',
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
       eventId: `event_${String(seq)}`,
       runId: 'run_1',
       parentRunId: null,

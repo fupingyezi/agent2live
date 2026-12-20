@@ -1,6 +1,7 @@
 import {
   AGENT_RUN_STATUSES,
   isTerminalRunStatus,
+  type AgentEventSource,
   type AgentRunStatus,
   type AgentSessionDto,
   type AgentSessionState,
@@ -40,7 +41,8 @@ export function withSignal(signal?: AbortSignal): { signal?: AbortSignal } {
 
 export const queryKeys = {
   providers: ['providers'] as const,
-  agentRun: (id: string) => ['agent-runs', id] as const
+  agentRun: (id: string) => ['agent-runs', id] as const,
+  agentRunCursor: (id: string) => ['agent-runs', id, 'cursor'] as const
 } as const
 
 export const agentChatKeys = {
@@ -176,7 +178,7 @@ export function findDefaultVisionSelection(
 }
 
 export interface AgentRunEventEnvelope {
-  schemaVersion: 'agent-chunk/1'
+  schemaVersion: 'agent-chunk/2'
   eventId: string
   runId: string
   parentRunId: string | null
@@ -185,6 +187,17 @@ export interface AgentRunEventEnvelope {
   emittedAt: number
   eventHash: string
   payload: unknown
+  surfaceOp: 'append' | 'replace' | 'none'
+  sourceEventSeqs?: number[]
+  messageId?: string
+  source?: AgentEventSource
+}
+
+/** 持久化运行事件消费水位：lastSeq 与 lastHash 已确认写入 query cache 的投影快照。 */
+export interface AgentRunEventCursor {
+  runId: string
+  lastSeq: number
+  lastHash: string | null
 }
 
 export interface AgentRunLiveEvent {
@@ -225,8 +238,35 @@ function isRunStatus(value: unknown): value is AgentRunStatus {
   return typeof value === 'string' && (AGENT_RUN_STATUSES as readonly string[]).includes(value)
 }
 
+function surfaceOpOf(value: unknown): AgentRunEventEnvelope['surfaceOp'] | null {
+  return value === 'append' || value === 'replace' || value === 'none' ? value : null
+}
+
+function messageIdOf(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function optionalSurfaceMetaOf(
+  value: Record<string, unknown>
+): Pick<AgentRunEventEnvelope, 'sourceEventSeqs' | 'source'> {
+  const sourceEventSeqs =
+    Array.isArray(value.sourceEventSeqs) &&
+    value.sourceEventSeqs.every((seq) => typeof seq === 'number' && Number.isSafeInteger(seq) && seq > 0)
+      ? (value.sourceEventSeqs as number[])
+      : undefined
+  const sourceKind = isRecord(value.source) ? value.source.kind : null
+  const source =
+    sourceKind === 'user-input' || sourceKind === 'agent-message' || sourceKind === 'subagent-settled'
+      ? (value.source as AgentEventSource)
+      : undefined
+  return {
+    ...(sourceEventSeqs === undefined ? {} : { sourceEventSeqs }),
+    ...(source === undefined ? {} : { source })
+  }
+}
+
 function durableEvent(value: unknown, lastSeq: number): AgentRunEventEnvelope | null {
-  if (!isRecord(value) || value.schemaVersion !== 'agent-chunk/1') return null
+  if (!isRecord(value) || value.schemaVersion !== 'agent-chunk/2') return null
   if (typeof value.eventId !== 'string' || value.eventId.length === 0) return null
   if (typeof value.runId !== 'string' || value.runId.length === 0) return null
   if (typeof value.seq !== 'number' || !Number.isSafeInteger(value.seq) || value.seq <= lastSeq) return null
@@ -234,8 +274,12 @@ function durableEvent(value: unknown, lastSeq: number): AgentRunEventEnvelope | 
   if (typeof value.emittedAt !== 'number' || !Number.isFinite(value.emittedAt)) return null
   if (typeof value.eventHash !== 'string' || value.eventHash.length === 0) return null
   if (value.parentRunId !== null && typeof value.parentRunId !== 'string') return null
+  const surfaceOp = surfaceOpOf(value.surfaceOp)
+  if (surfaceOp === null) return null
+  const messageId = messageIdOf(value.messageId)
+  if (surfaceOp !== 'none' && messageId === null) return null
   return {
-    schemaVersion: 'agent-chunk/1',
+    schemaVersion: 'agent-chunk/2',
     eventId: value.eventId,
     runId: value.runId,
     parentRunId: value.parentRunId,
@@ -243,7 +287,10 @@ function durableEvent(value: unknown, lastSeq: number): AgentRunEventEnvelope | 
     kind: value.kind,
     emittedAt: value.emittedAt,
     eventHash: value.eventHash,
-    payload: value.payload
+    payload: value.payload,
+    surfaceOp,
+    ...(messageId === null ? {} : { messageId }),
+    ...optionalSurfaceMetaOf(value)
   }
 }
 
