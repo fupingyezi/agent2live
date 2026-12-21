@@ -1,16 +1,23 @@
 import React from 'react'
 import { CircleCheck, CircleX, Info, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { Button } from '../../actions/Button'
 import { renderPortal } from '../../../internal/portal'
 import { cx } from '../../../internal/polymorphic'
 import styles from './Notification.module.scss'
 
 export type NotificationTone = 'info' | 'success' | 'warning' | 'danger'
 
+export interface NotificationAction {
+  label: string
+  onClick(): void
+}
+
 export interface NotificationInput {
   tone?: NotificationTone
   title: string
   message?: string
   durationMs?: number
+  action?: NotificationAction
 }
 
 interface NotificationRecord extends NotificationInput {
@@ -41,7 +48,46 @@ const NOTIFICATION_EXIT_MS = 180
 
 function notificationDuration(notification: NotificationRecord): number {
   if (notification.durationMs !== undefined) return notification.durationMs
+  if (notification.action !== undefined) return 8_000
   return notification.tone === 'danger' || notification.tone === 'warning' ? 3_200 : 2_200
+}
+
+interface NotificationActionButtonProps {
+  notification: NotificationRecord
+  onDismiss(id: string): void
+}
+
+/** 通知内的可选动作按钮；点击后执行动作并收起当前通知。 */
+const NotificationActionButton: React.FC<NotificationActionButtonProps> = ({ notification, onDismiss }) => {
+  const action = notification.action
+  if (action === undefined) return null
+  return (
+    <Button
+      className={styles.action}
+      size="sm"
+      variant="quiet"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={() => {
+        action.onClick()
+        onDismiss(notification.id)
+      }}
+    >
+      {action.label}
+    </Button>
+  )
+}
+
+/** 悬停或聚焦时暂停计时；关闭中的通知不再重复触发。 */
+function useAutoDismiss(
+  notification: NotificationRecord,
+  paused: boolean,
+  onDismiss: (id: string) => void
+): void {
+  React.useEffect(() => {
+    if (notification.closing || paused) return
+    const timer = window.setTimeout(() => onDismiss(notification.id), notificationDuration(notification))
+    return () => window.clearTimeout(timer)
+  }, [notification, onDismiss, paused])
 }
 
 const NotificationItem: React.FC<{
@@ -57,11 +103,7 @@ const NotificationItem: React.FC<{
   const pointerIdRef = React.useRef<number | null>(null)
   const Icon = TONE_ICONS[notification.tone]
 
-  React.useEffect(() => {
-    if (notification.closing || paused) return
-    const timer = window.setTimeout(() => onDismiss(notification.id), notificationDuration(notification))
-    return () => window.clearTimeout(timer)
-  }, [notification, onDismiss, paused])
+  useAutoDismiss(notification, paused, onDismiss)
 
   const finishDrag = (event: React.PointerEvent<HTMLElement>): void => {
     if (pointerIdRef.current !== event.pointerId || dragStartYRef.current === null) return
@@ -148,6 +190,7 @@ const NotificationItem: React.FC<{
             </>
           ) : null}
         </span>
+        <NotificationActionButton notification={notification} onDismiss={onDismiss} />
       </article>
     </div>
   )

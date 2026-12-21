@@ -19,6 +19,7 @@ export type { BannerProps, BannerTone } from './Banner'
 /** 管理顶部全局通知队列、关闭与无障碍播报。 */
 export { NotificationProvider, useNotification } from './Notification'
 export type {
+  NotificationAction,
   NotificationContextValue,
   NotificationInput,
   NotificationProviderProps,

@@ -5,7 +5,7 @@ import type { Live2DDocumentDto, Live2DEditRunDto, ModelBuildDto } from '../../.
 import {
   boundRigState,
   buildCanvasTransform,
-  buildFailureMessage,
+  buildFailureNotice,
   buildProgressState,
   buildSourceLabel,
   buildStartBlockReason,
@@ -845,7 +845,7 @@ describe('rigLayerRootCause', () => {
   })
 })
 
-describe('buildFailureMessage', () => {
+describe('buildFailureNotice', () => {
   it('explains a failed rebuild while the previous model stays previewable', () => {
     const failed = build({
       status: 'failed',
@@ -855,14 +855,15 @@ describe('buildFailureMessage', () => {
         failure: { reason: 'psd2live_dir_missing' }
       }
     })
-    expect(buildFailureMessage(failed)).toBe(
-      '最近一次模型构建失败：内置 PSD2Live 暂时不可用，请重试。当前预览仍是上一次成功构建的模型。'
-    )
+    expect(buildFailureNotice(failed)).toEqual({
+      title: '最近一次模型构建失败',
+      message: '内置 PSD2Live 暂时不可用，请重试。'
+    })
   })
 
   it('stays silent for successful and pending builds', () => {
-    expect(buildFailureMessage(build())).toBeNull()
-    expect(buildFailureMessage(build({ status: 'running' }))).toBeNull()
-    expect(buildFailureMessage(null)).toBeNull()
+    expect(buildFailureNotice(build())).toBeNull()
+    expect(buildFailureNotice(build({ status: 'running' }))).toBeNull()
+    expect(buildFailureNotice(null)).toBeNull()
   })
 })

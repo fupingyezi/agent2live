@@ -510,7 +510,7 @@ describe('LayerView', () => {
 
     await user.click(screen.getByRole('button', { name: '取消上传' }))
 
-    expect(await screen.findByText('上传已取消，图层未变化。')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: '通知' })).toHaveTextContent(/上传已取消.*图层未变化/)
     expect(uploadSignal.current).not.toBeNull()
     expect(uploadSignal.current?.aborted).toBe(true)
     expect(mutationApi.acceptEditRun).not.toHaveBeenCalled()

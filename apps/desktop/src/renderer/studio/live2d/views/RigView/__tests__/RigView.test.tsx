@@ -922,7 +922,9 @@ it('retries the managed service and requires a saved project before starting the
     .mockResolvedValueOnce({ available: true, requiresProject: true, reason: null })
   const user = userEvent.setup()
   renderPage()
-  const retry = await screen.findByRole('button', { name: '重试' })
+  const region = await screen.findByRole('region', { name: '通知' })
+  expect(within(region).getByRole('alert')).toHaveTextContent('内置绑定服务不可用')
+  const retry = within(region).getByRole('button', { name: '重试' })
   const generate = () => screen.getByRole('button', { name: '从当前图层生成绑定工程' })
   expect(generate()).toBeDisabled()
   await user.click(retry)
@@ -964,6 +966,38 @@ it('keeps the candidate available and never builds if acceptance fails', async (
   await waitFor(() => expect(submit).toBeEnabled())
   expect(mutationApi.startModelBuild).not.toHaveBeenCalled()
   expect(screen.getByText('接受改动')).toBeEnabled()
+})
+
+it('announces the latest build failure as a notification instead of an inline block', async () => {
+  builds = [
+    build({
+      status: 'failed',
+      stageValidation: {
+        schemaVersion: 'live2d-build-failure/1',
+        code: 'LIVE2D_BINDER_UNAVAILABLE',
+        failure: { reason: 'psd2live_dir_missing' }
+      }
+    })
+  ]
+  renderPage()
+  await waitForPage()
+
+  const region = await screen.findByRole('region', { name: '通知' })
+  const alert = within(region).getByRole('alert')
+  expect(alert).toHaveTextContent('最近一次模型构建失败')
+  expect(alert).toHaveTextContent('内置 PSD2Live 暂时不可用，请重试')
+  expect(screen.queryByTestId('rig-build-failure')).not.toBeInTheDocument()
+})
+
+it('reports a candidate list read failure through a notification instead of the chat dock', async () => {
+  queryApi.listRigAgentRuns.mockRejectedValue(new Error('读取失败'))
+  renderPage()
+  await waitForPage()
+
+  const region = await screen.findByRole('region', { name: '通知' })
+  expect(within(region).getByRole('status')).toHaveTextContent('改动读取失败')
+  expect(within(region).getByRole('button', { name: '刷新改动' })).toBeInTheDocument()
+  expect(document.querySelector('[data-chat-dock] [role="alert"]')).toBeNull()
 })
 
 it('restores pending review on reopening without selecting a historical chat or resending intent', async () => {

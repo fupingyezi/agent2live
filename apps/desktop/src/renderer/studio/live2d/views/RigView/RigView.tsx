@@ -2,7 +2,7 @@ import React from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link2, Unlink } from 'lucide-react'
-import { ActionBar, Button, InlineNotice, ProgressBar, useNotification } from '@agent2live/ui-kit'
+import { ActionBar, Button, ProgressBar, useNotification } from '@agent2live/ui-kit'
 import { newIdempotencyKey } from '@studio/api'
 import { useJob } from '@studio/hooks'
 import { failureText, StudioError, StudioLoading, WorkbenchLayout } from '@studio/components'
@@ -28,7 +28,7 @@ import { readLayerDocumentStatus } from '../../layer-document-status'
 import { live2dHref } from '../../view-state'
 import {
   buildCanvasTransform,
-  buildFailureMessage,
+  buildFailureNotice,
   buildStartBlockReason,
   defaultBuildId,
   isPreviewableBuild,
@@ -123,7 +123,7 @@ export const RigView: React.FC<RigViewProps> = ({
   const layerContentHash = layerDocument?.contentHash ?? null
 
   const builds = buildsQuery.data ?? []
-  const latestBuildFailure = buildFailureMessage(builds[0] ?? null)
+  useBuildFailureNotice(builds[0] ?? null)
   const selectedBuild = React.useMemo<ModelBuildDto | null>(() => {
     if (builds.length === 0) return null
     if (selectedBuildId !== null) {
@@ -172,6 +172,7 @@ export const RigView: React.FC<RigViewProps> = ({
     externalImport,
     !!rigState?.psd2live
   )
+  useBindingServiceNotice(service)
   const bindingAssistantText = bindingMessage(
     service,
     bindingNotice,
@@ -566,12 +567,6 @@ export const RigView: React.FC<RigViewProps> = ({
 
           <RigUpdateProgress updating={updating} updateProgress={updateProgress} />
 
-          {latestBuildFailure !== null ? (
-            <div className={styles.failureBlock} data-testid="rig-build-failure">
-              <InlineNotice tone="danger">{latestBuildFailure}</InlineNotice>
-            </div>
-          ) : null}
-
           <RigStateBanner
             state={bindingNotice}
             canUpdateBinding={canUpdateBinding}
@@ -608,6 +603,21 @@ export const RigView: React.FC<RigViewProps> = ({
   )
 }
 
+/** 最近一次构建失败通过全局通知提示一次，避免在预览画布下方插入提示块挤压布局。 */
+function useBuildFailureNotice(build: ModelBuildDto | null): void {
+  const { notify } = useNotification()
+  const notice = buildFailureNotice(build)
+  const failureKey = notice === null || build === null ? null : `${build.id}:${notice.message}`
+  const reportedRef = React.useRef<string | null>(null)
+
+  React.useEffect(() => {
+    if (notice === null || failureKey === null) return
+    if (reportedRef.current === failureKey) return
+    reportedRef.current = failureKey
+    notify({ tone: 'danger', ...notice })
+  }, [failureKey, notice, notify])
+}
+
 function useBindingService(enabled: boolean, externalImport: boolean, hasProject: boolean) {
   const capabilities = useQuery({
     queryKey: ['live2d', 'rig-capabilities'],
@@ -625,12 +635,35 @@ function useBindingService(enabled: boolean, externalImport: boolean, hasProject
     unavailable,
     reason: capabilities.data?.reason,
     retry: capabilities.refetch,
+    updatedAt: capabilities.errorUpdatedAt + capabilities.dataUpdatedAt,
     blocked: externalImport || unavailable || !!legacyProject || capabilities.isPending,
     hasProject
   }
 }
 
 type BindingService = ReturnType<typeof useBindingService>
+
+/** 内置绑定服务不可用只通过全局通知提示并提供就地重试，不在助手卡片上方插入提示条。 */
+function useBindingServiceNotice(service: BindingService): void {
+  const { notify } = useNotification()
+  const reportedRef = React.useRef<string | null>(null)
+
+  React.useEffect(() => {
+    if (!service.unavailable || service.externalImport) {
+      reportedRef.current = null
+      return
+    }
+    const noticeKey = `${service.reason ?? ''}:${String(service.updatedAt)}`
+    if (reportedRef.current === noticeKey) return
+    reportedRef.current = noticeKey
+    notify({
+      tone: 'danger',
+      title: '内置绑定服务不可用',
+      message: service.reason === 'tool_missing' ? '缺少编辑工具，请检查安装后重试。' : '启动失败，请重试。',
+      action: { label: '重试', onClick: () => void service.retry() }
+    })
+  }, [notify, service])
+}
 
 function bindingMessage(
   service: BindingService,
@@ -664,14 +697,6 @@ const BindingControls: React.FC<BindingControlsProps> = ({
 }) => {
   return (
     <>
-      {service.unavailable && !service.externalImport ? (
-        <InlineNotice tone="danger">
-          内置绑定服务{service.reason === 'tool_missing' ? '缺少编辑工具' : '启动失败'}。
-          <Button variant="quiet" size="sm" onClick={() => void service.retry()}>
-            重试
-          </Button>
-        </InlineNotice>
-      ) : null}
       {service.legacyProject && !hasNotice ? (
         <Button size="sm" variant="secondary" disabled={!canUpdateBinding} onClick={markBound}>
           从当前图层生成绑定工程

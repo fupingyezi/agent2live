@@ -1,5 +1,13 @@
 import React from 'react'
-import { Button, InlineNotice, ProgressBar, Spinner, Thumbnail, Toggle } from '@agent2live/ui-kit'
+import {
+  Button,
+  InlineNotice,
+  ProgressBar,
+  Spinner,
+  Thumbnail,
+  Toggle,
+  useNotification
+} from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import type { Live2DEditRunDto } from '../../../api/types'
 import {
@@ -111,6 +119,22 @@ const LayerStack: React.FC<LayerStackProps> = ({ layers, alt }) => {
   )
 }
 
+/** 不可读的候选只通过全局通知说明一次，画布保持固定布局。 */
+function useUnreadableCandidateNotice(candidateId: string | null): void {
+  const { notify } = useNotification()
+  const reportedRef = React.useRef<string | null>(null)
+
+  React.useEffect(() => {
+    if (candidateId === null) {
+      reportedRef.current = null
+      return
+    }
+    if (reportedRef.current === candidateId) return
+    reportedRef.current = candidateId
+    notify({ tone: 'warning', title: '方案内容无法读取', message: '不能生成合成预览。' })
+  }, [candidateId, notify])
+}
+
 /** 中心画布只投影当前候选；阶段文案、进度和缺省操作都在同一视口内，避免布局跳动。 */
 export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
   candidate,
@@ -126,6 +150,7 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
 }) => {
   const state = candidate === null ? null : candidateLayerState(candidate)
   const previews = candidate === null ? null : layerCandidatePreviews(candidate)
+  useUnreadableCandidateNotice(candidate !== null && previews === null ? candidate.id : null)
   const layers = previews?.layers ?? []
   const singleLayer = layers.find((layer) => layer.id === selectedLayerId) ?? layers[0] ?? null
   const active = running || phase === 'uploading' || phase === 'decomposing'
@@ -194,10 +219,6 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
             </div>
           ) : null}
         </div>
-      ) : null}
-
-      {candidate !== null && previews === null ? (
-        <InlineNotice tone="warning">方案内容无法读取，不能生成合成预览。</InlineNotice>
       ) : null}
 
       <div className={styles.frame} data-testid="layer-review-frame" data-mode={mode}>

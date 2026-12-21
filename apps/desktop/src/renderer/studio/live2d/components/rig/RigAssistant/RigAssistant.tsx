@@ -213,7 +213,12 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     scopeId: document.id
   })
 
-  const { candidatesQuery, reviewNotice } = useRigCandidates(document.id, runId, runStatus)
+  const { candidatesQuery, reviewFailed, reviewIsError, reviewWaiting, reviewRefresh } = useRigCandidates(
+    document.id,
+    runId,
+    runStatus
+  )
+  useReviewFailureNotice(document.id, runId, reviewFailed, reviewIsError, reviewRefresh)
 
   React.useEffect(() => {
     setTargetPartIds((current) => current.filter((id) => state.parts.some((part) => part.id === id)))
@@ -445,7 +450,13 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           onSend: submitSteer,
           onStop: stopRun
         }}
-        dock={reviewNotice}
+        dock={
+          reviewWaiting && !reviewFailed ? (
+            <p role="status" className={styles.muted}>
+              正在准备绑定预览，尚未应用。
+            </p>
+          ) : null
+        }
         headerStatus={<StatusPill label={statusBadge.label} tone={statusBadge.tone} />}
         composerReferences={chips}
         modelSelect={() => (
@@ -564,13 +575,13 @@ function useRigCandidates(documentId: string, runId: string | null, status: Agen
     return () => clearTimeout(timer)
   }, [waiting, runId])
   const failed = candidatesQuery.isError || (waiting && expired === runId)
-  const reviewNotice = rigReviewNotice(
-    failed,
-    candidatesQuery.isError,
-    waiting,
-    () => void candidatesQuery.refetch()
-  )
-  return { candidatesQuery, reviewNotice }
+  return {
+    candidatesQuery,
+    reviewFailed: failed,
+    reviewIsError: candidatesQuery.isError,
+    reviewWaiting: waiting,
+    reviewRefresh: () => void candidatesQuery.refetch()
+  }
 }
 
 interface RigPreviewPairsProps {
@@ -607,19 +618,32 @@ function hasRigEdits(output: AgentRunDto['output'] | undefined) {
   return parsed.success && parsed.data.operations.length > 0
 }
 
-function rigReviewNotice(failed: boolean, isError: boolean, waiting: boolean, refresh: () => void) {
-  return failed ? (
-    <InlineNotice tone="warning">
-      {isError ? '改动读取失败。' : '没有取得可接受的预览，绑定尚未改变。'}
-      <Button size="sm" variant="quiet" onClick={refresh}>
-        刷新改动
-      </Button>
-    </InlineNotice>
-  ) : waiting ? (
-    <p role="status" className={styles.muted}>
-      正在准备绑定预览，尚未应用。
-    </p>
-  ) : null
+/** 候选读取失败只通过全局通知提示一次，避免对话底栏插入提示条挤压对话流。 */
+function useReviewFailureNotice(
+  documentId: string,
+  runId: string | null,
+  failed: boolean,
+  isError: boolean,
+  refresh: () => void
+): void {
+  const { notify } = useNotification()
+  const reportedRef = React.useRef<string | null>(null)
+
+  React.useEffect(() => {
+    if (!failed) {
+      reportedRef.current = null
+      return
+    }
+    const failureKey = `${documentId}:${runId ?? ''}:${isError ? 'error' : 'missing'}`
+    if (reportedRef.current === failureKey) return
+    reportedRef.current = failureKey
+    notify({
+      tone: 'warning',
+      title: isError ? '改动读取失败' : '没有取得可接受的预览',
+      message: isError ? '绑定尚未改变，请稍后重试。' : '绑定尚未改变，可重新发起助手。',
+      action: { label: '刷新改动', onClick: refresh }
+    })
+  }, [documentId, failed, isError, notify, refresh, runId])
 }
 
 // Reopening the workbench starts with no selected chat. Surface pending edits for

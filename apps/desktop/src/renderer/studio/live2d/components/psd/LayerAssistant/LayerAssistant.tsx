@@ -567,6 +567,22 @@ function layerMessageActions(
   )
 }
 
+/** 候选读取失败只通过全局通知提示一次，不在对话底栏插入会改变高度的提示条。 */
+function useCandidatesErrorNotice(isError: boolean): void {
+  const { notify } = useNotification()
+  const reportedRef = React.useRef(false)
+
+  React.useEffect(() => {
+    if (!isError) {
+      reportedRef.current = false
+      return
+    }
+    if (reportedRef.current) return
+    reportedRef.current = true
+    notify({ tone: 'danger', title: '改动读取失败', message: '请稍后重试。' })
+  }, [isError, notify])
+}
+
 export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   document,
   state,
@@ -603,6 +619,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     queryFn: ({ signal }) => listLayerAgentRuns(document.id, signal),
     refetchInterval: runStatus !== null && !isTerminalRunStatus(runStatus) ? 2000 : false
   })
+  useCandidatesErrorNotice(candidatesQuery.isError)
 
   const allCandidates = candidatesQuery.data ?? []
   const sessionRunIds = React.useMemo(
@@ -845,9 +862,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         onSend: submitSteer,
         onStop: stopRun
       }}
-      dock={
-        candidatesQuery.isError ? <InlineNotice tone="danger">改动读取失败，请稍后重试。</InlineNotice> : null
-      }
       composerReferences={
         <>
           <Button

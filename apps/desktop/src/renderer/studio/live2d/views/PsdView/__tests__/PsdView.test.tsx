@@ -524,6 +524,16 @@ async function waitForPage(): Promise<void> {
 }
 
 describe('PsdView', () => {
+  it('reports a candidate read failure through a notification instead of the chat dock', async () => {
+    queryApi.listLayerAgentRuns.mockRejectedValue(new Error('读取失败'))
+    renderPage()
+    await waitForPage()
+
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('改动读取失败')
+    expect(screen.getByTestId('psd-page').querySelector('[role="alert"]')).toBeNull()
+  })
+
   it('enables undo from the server operation history', async () => {
     const user = userEvent.setup()
     renderPage()

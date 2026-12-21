@@ -114,6 +114,11 @@ export interface RigBuildProgress {
   evidence: RigBuildEvidence
 }
 
+export interface RigBuildFailureNotice {
+  title: string
+  message: string
+}
+
 export interface RigBuildStartInput {
   versionStage: string | null
   layerState: Live2DLayerDocumentState | null
@@ -759,11 +764,14 @@ const BINDER_FAILURE_LABELS: Record<string, string> = {
 }
 
 /** 旧构建仍可预览时，最近一次构建失败必须显式说明，避免用户误以为重建已生效。 */
-export function buildFailureMessage(build: ModelBuildDto | null): string | null {
+export function buildFailureNotice(build: ModelBuildDto | null): RigBuildFailureNotice | null {
   if (build === null || (build.status !== 'failed' && build.status !== 'unknown_outcome')) return null
   const code = buildProgressState(build).evidence.code
   const reason = code === null ? '构建未完成' : (BINDER_FAILURE_LABELS[code] ?? `构建失败：${code}`)
-  return `最近一次模型构建失败：${reason}。当前预览仍是上一次成功构建的模型。`
+  return {
+    title: '最近一次模型构建失败',
+    message: `${reason}。`
+  }
 }
 
 export function buildCanvasTransform(layerState: Live2DLayerDocumentState): Record<string, unknown> {

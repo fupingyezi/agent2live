@@ -2,7 +2,7 @@ import React from 'react'
 import { Link, Navigate, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Boxes, ChevronLeft } from 'lucide-react'
-import { Button, EmptyState, Icon, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
+import { Button, EmptyState, Icon, InlineNotice, useNotification, type EmptyProps } from '@agent2live/ui-kit'
 import { getArtProject, getCharacter, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
 import { StudioError, StudioLoading } from '@studio/components'
 import {
@@ -83,6 +83,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { notify } = useNotification()
   const view = parseLive2DViewState(searchParams)
   const projectId = view.projectId
   const id = characterId ?? ''
@@ -90,8 +91,6 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
   const [sourceModalOpen, setSourceModalOpen] = React.useState(false)
   const [sourceModalError, setSourceModalError] = React.useState<string | null>(null)
   const [existingSourceVersionId, setExistingSourceVersionId] = React.useState<string | null>(null)
-  const [switchError, setSwitchError] = React.useState<string | null>(null)
-  const [entryError, setEntryError] = React.useState<string | null>(null)
   // 导航保护读取 ref：确认放弃后只放行这一次跳转，失败时脏标记仍然有效。
   // 准备页与 PSD 页各自维护草稿，任一未保存都不能静默切页。
   const preparationDirtyRef = React.useRef(false)
@@ -267,7 +266,6 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       void queryClient.invalidateQueries({ queryKey: live2dKeys.project(project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.version(input.versionId) })
-      setSwitchError(null)
       resetSourceModal()
       allowNavigationRef.current = true
       navigate(
@@ -283,7 +281,11 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       allowNavigationRef.current = false
       const message = sourceSwitchErrorMessage(error)
       setSourceModalError(message)
-      setSwitchError(message)
+      notify({
+        tone: 'danger',
+        title: '切换版本失败',
+        ...(message === null ? {} : { message })
+      })
     }
   })
 
@@ -308,7 +310,6 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       queryClient.setQueryData(live2dKeys.version(result.version.id), result.version)
       void queryClient.invalidateQueries({ queryKey: live2dKeys.project(result.project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(result.project.id) })
-      setSwitchError(null)
       resetSourceModal()
       allowNavigationRef.current = true
       navigate(
@@ -330,7 +331,11 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       }
       const message = sourceSwitchErrorMessage(error)
       setSourceModalError(message)
-      setSwitchError(message)
+      notify({
+        tone: 'danger',
+        title: '创建 Live2D 版本失败',
+        ...(message === null ? {} : { message })
+      })
     }
   })
 
@@ -341,7 +346,6 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       void queryClient.invalidateQueries({ queryKey: live2dKeys.projects(project.artProjectId) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.project(project.id) })
       void queryClient.invalidateQueries({ queryKey: live2dKeys.versions(project.id) })
-      setEntryError(null)
       navigate(
         live2dHref({
           characterId: id,
@@ -352,7 +356,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
       )
     },
     onError: (error) => {
-      setEntryError(sourceSwitchErrorMessage(error))
+      const message = sourceSwitchErrorMessage(error)
+      notify({
+        tone: 'danger',
+        title: '创建 Live2D 项目失败',
+        ...(message === null ? {} : { message })
+      })
     }
   })
 
@@ -464,11 +473,6 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
                     )
                   }
                 />
-                {switchError ? (
-                  <div>
-                    <InlineNotice tone="danger">{switchError}</InlineNotice>
-                  </div>
-                ) : null}
               </>
             )}
             <SourceVersionModal
@@ -539,11 +543,6 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             <InlineNotice tone="warning">
               入口指定的立绘不是当前活动版本；创建时以活动立绘建立版本，可在“切换来源立绘”创建指定版本。
             </InlineNotice>
-          ) : null}
-          {entryError ? (
-            <div>
-              <InlineNotice tone="danger">{entryError}</InlineNotice>
-            </div>
           ) : null}
         </>
       )
@@ -737,11 +736,6 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
         onOpenVersion={openVersion}
         onSwitchSource={openSourceModal}
       >
-        {switchError ? (
-          <div>
-            <InlineNotice tone="danger">{switchError}</InlineNotice>
-          </div>
-        ) : null}
         {view.stage === 'prepare' ? (
           <PreparationView
             key={version.id}

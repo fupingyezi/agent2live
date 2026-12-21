@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, FileDropZone, InlineNotice, ProgressBar } from '@agent2live/ui-kit'
+import { Button, FileDropZone, ProgressBar, useNotification } from '@agent2live/ui-kit'
 import { failureText } from '@studio/components'
 import { formatBytes } from '@studio/format'
 import styles from '../layer-components.module.scss'
@@ -33,25 +33,31 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
   showHeading = true,
   onUpload
 }) => {
+  const { notify } = useNotification()
   const [file, setFile] = React.useState<File | null>(null)
   const [validation, setValidation] = React.useState<string | null>(null)
-  const [uploadError, setUploadError] = React.useState<string | null>(null)
   const [uploading, setUploading] = React.useState(false)
-  const [canceled, setCanceled] = React.useState(false)
-  const [started, setStarted] = React.useState(false)
   const controllerRef = React.useRef<AbortController | null>(null)
+  const reportedErrorRef = React.useRef<string | null>(null)
 
   React.useEffect(() => {
     return () => controllerRef.current?.abort()
   }, [])
 
+  React.useEffect(() => {
+    if (error === null) {
+      reportedErrorRef.current = null
+      return
+    }
+    if (reportedErrorRef.current === error) return
+    reportedErrorRef.current = error
+    notify({ tone: 'danger', title: 'PSD 导入失败', message: error })
+  }, [error, notify])
+
   const selectFiles = (files: File[]): void => {
     const candidate = files[0] ?? null
     if (!candidate) return
     const problem = validatePsdFile(candidate)
-    setCanceled(false)
-    setStarted(false)
-    setUploadError(null)
     if (problem) {
       setFile(null)
       setValidation(problem)
@@ -66,18 +72,15 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
     const controller = new AbortController()
     controllerRef.current = controller
     setUploading(true)
-    setUploadError(null)
-    setCanceled(false)
-    setStarted(false)
     void onUpload(file, controller.signal)
       .then(() => {
         if (controller.signal.aborted) return
         setFile(null)
-        setStarted(true)
+        notify({ tone: 'info', title: 'PSD 已上传', message: '解析完成后可进入图层工作台。' })
       })
       .catch((reason: unknown) => {
         if (controller.signal.aborted) return
-        setUploadError(failureText(reason))
+        notify({ tone: 'danger', title: 'PSD 上传失败', message: failureText(reason) })
       })
       .finally(() => {
         if (controllerRef.current !== controller) return
@@ -90,7 +93,7 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
     controllerRef.current?.abort()
     controllerRef.current = null
     setUploading(false)
-    setCanceled(true)
+    notify({ tone: 'info', title: '上传已取消', message: '图层未变化。' })
   }
 
   return (
@@ -122,8 +125,6 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
           {validation}
         </p>
       ) : null}
-      {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
-      {uploadError ? <InlineNotice tone="danger">{uploadError}</InlineNotice> : null}
       {file ? (
         <p className={styles.muted}>
           已选择：{file.name}（{formatBytes(file.size)}）
@@ -141,9 +142,6 @@ export const PsdImportControl: React.FC<PsdImportControlProps> = ({
           </div>
         </div>
       ) : null}
-
-      {canceled ? <InlineNotice tone="info">上传已取消，图层未变化。</InlineNotice> : null}
-      {started ? <InlineNotice tone="info">PSD 已上传，解析完成后可进入图层工作台。</InlineNotice> : null}
 
       <div className={styles.editorActions}>
         <Button variant="secondary" disabled={!file || uploading || disabled} onClick={startUpload}>

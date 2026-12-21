@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
+import { NotificationProvider } from '@agent2live/ui-kit'
 import type { Live2DEditRunDto } from '../../../../api/types'
 import type { LayerViewPhase } from '../../../../views/LayerView/layer-view'
 import { LayerReviewCanvas, type LayerReviewCanvasProps } from '../LayerReviewCanvas'
@@ -109,9 +109,17 @@ function canvasProps(overrides: Partial<LayerReviewCanvasProps> = {}): LayerRevi
   }
 }
 
+function renderCanvas(props: LayerReviewCanvasProps) {
+  return render(
+    <NotificationProvider>
+      <LayerReviewCanvas {...props} />
+    </NotificationProvider>
+  )
+}
+
 describe('LayerReviewCanvas', () => {
   it('uses 分层结果 as the card title without repeating the layer count', () => {
-    render(<LayerReviewCanvas {...canvasProps()} />)
+    renderCanvas(canvasProps())
 
     expect(screen.getByTestId('layer-review-header')).toHaveAttribute('data-state', 'preview_ready')
     expect(screen.getByRole('heading', { level: 2, name: '分层结果' })).toBeInTheDocument()
@@ -124,14 +132,14 @@ describe('LayerReviewCanvas', () => {
   ]
 
   it.each(statusPhases)('renders the %s phase with a short status title', (phase, title) => {
-    render(<LayerReviewCanvas {...canvasProps({ phase, candidate: null })} />)
+    renderCanvas(canvasProps({ phase, candidate: null }))
 
     expect(screen.getByTestId('layer-review-canvas')).toHaveAttribute('data-phase', phase)
     expect(screen.getByRole('heading', { level: 3, name: title })).toBeInTheDocument()
   })
 
   it('composites the layer previews instead of trusting a flattened composite image', () => {
-    const { container } = render(<LayerReviewCanvas {...canvasProps()} />)
+    const { container } = renderCanvas(canvasProps())
 
     const stack = screen.getByRole('img', { name: '图层方案合成预览' })
     expect(stack).toBeInTheDocument()
@@ -142,7 +150,7 @@ describe('LayerReviewCanvas', () => {
   it('keeps the selected preview mode accessible and the artboard geometry stable', () => {
     const onModeChange = vi.fn()
     const props = canvasProps({ onModeChange })
-    const { rerender } = render(<LayerReviewCanvas {...props} />)
+    const { rerender } = renderCanvas(props)
 
     const compositeFrame = screen.getByTestId('layer-review-frame')
     expect(compositeFrame).toHaveAttribute('data-mode', 'composite')
@@ -151,7 +159,11 @@ describe('LayerReviewCanvas', () => {
     expect(screen.getByTestId('layer-mode-composite')).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByTestId('layer-mode-single')).toHaveAttribute('aria-pressed', 'false')
 
-    rerender(<LayerReviewCanvas {...props} mode="single" selectedLayerId="layer_face" />)
+    rerender(
+      <NotificationProvider>
+        <LayerReviewCanvas {...props} mode="single" selectedLayerId="layer_face" />
+      </NotificationProvider>
+    )
     const singleFrame = screen.getByTestId('layer-review-frame')
     expect(singleFrame).toHaveAttribute('data-mode', 'single')
     expect(screen.getByTestId('layer-review-artboard').style.aspectRatio).toBe(
@@ -167,11 +179,7 @@ describe('LayerReviewCanvas', () => {
   it('offers preparation and PSD import in the empty phase', () => {
     const onOpenPreparation = vi.fn()
     const onImportPsd = vi.fn()
-    render(
-      <LayerReviewCanvas
-        {...canvasProps({ phase: 'empty', candidate: null, onOpenPreparation, onImportPsd })}
-      />
-    )
+    renderCanvas(canvasProps({ phase: 'empty', candidate: null, onOpenPreparation, onImportPsd }))
 
     expect(screen.getByTestId('layer-review-placeholder')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '去完成立绘准备' }))
@@ -181,14 +189,12 @@ describe('LayerReviewCanvas', () => {
   })
 
   it('explains a failed decomposition without offering a canvas action', () => {
-    render(
-      <LayerReviewCanvas
-        {...canvasProps({
-          phase: 'failed',
-          candidate: null,
-          failureCode: 'LIVE2D_DECOMPOSE_UNAVAILABLE'
-        })}
-      />
+    renderCanvas(
+      canvasProps({
+        phase: 'failed',
+        candidate: null,
+        failureCode: 'LIVE2D_DECOMPOSE_UNAVAILABLE'
+      })
     )
 
     expect(screen.getByText('分解服务不可用：连接超时，未返回图层。可重试或导入 PSD。')).toBeInTheDocument()
@@ -197,15 +203,13 @@ describe('LayerReviewCanvas', () => {
   })
 
   it('shows an indeterminate progress panel with decomposition steps instead of a fake percentage', () => {
-    render(
-      <LayerReviewCanvas
-        {...canvasProps({
-          phase: 'decomposing',
-          candidate: null,
-          running: true,
-          sourceAssetId: 'asset_source'
-        })}
-      />
+    renderCanvas(
+      canvasProps({
+        phase: 'decomposing',
+        candidate: null,
+        running: true,
+        sourceAssetId: 'asset_source'
+      })
     )
 
     expect(screen.getByTestId('layer-review-progress')).toBeInTheDocument()
@@ -218,14 +222,14 @@ describe('LayerReviewCanvas', () => {
     expect(screen.getByAltText('来源立绘预览')).toBeInTheDocument()
   })
 
-  it('reports unreadable candidate content instead of guessing a preview', () => {
-    render(
-      <LayerReviewCanvas
-        {...canvasProps({ phase: 'blocked', candidate: candidate({ candidateState: null }) })}
-      />
-    )
+  it('reports unreadable candidate content through a notification instead of shifting the canvas', () => {
+    renderCanvas(canvasProps({ phase: 'blocked', candidate: candidate({ candidateState: null }) }))
 
     expect(screen.getByTestId('layer-review-placeholder')).toBeInTheDocument()
-    expect(screen.getByText('方案内容无法读取，不能生成合成预览。')).toBeInTheDocument()
+    const region = screen.getByRole('region', { name: '通知' })
+    const notice = within(region).getByRole('status')
+    expect(notice).toHaveTextContent('方案内容无法读取')
+    expect(notice).toHaveTextContent('不能生成合成预览。')
+    expect(screen.queryByText('方案内容无法读取，不能生成合成预览。')).not.toBeInTheDocument()
   })
 })

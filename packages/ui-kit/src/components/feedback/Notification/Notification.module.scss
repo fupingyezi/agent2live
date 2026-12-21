@@ -4,7 +4,8 @@
   right: auto;
   bottom: auto;
   left: 50%;
-  width: min(320px, calc(100vw - var(--a2l-space-8)));
+  width: max-content;
+  max-width: calc(100vw - var(--a2l-space-8));
   max-height: calc(100dvh - var(--a2l-space-8));
   padding: 0;
   margin: 0;
@@ -92,6 +93,9 @@
 .copy {
   display: block;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--a2l-color-text-secondary);
   font-size: var(--a2l-text-body-sm-size);
   line-height: var(--a2l-text-body-sm-line);
@@ -110,8 +114,11 @@
 
 .message {
   display: inline;
-  overflow-wrap: anywhere;
   color: var(--a2l-color-text-muted);
+}
+
+.action {
+  flex: 0 0 auto;
 }
 
 @keyframes notification-in {

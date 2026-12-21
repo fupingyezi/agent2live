@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -235,6 +235,19 @@ describe('Live2DRoutes entry resolution', () => {
       expect(mutationApi.createLive2DProject).toHaveBeenCalledWith('artp_1', {})
     })
     expect(await screen.findByTestId('live2d-shell')).toHaveAttribute('data-project-id', 'l2d_1')
+  })
+
+  it('reports a failed project creation through a notification instead of an inline notice', async () => {
+    const user = userEvent.setup()
+    mutationApi.createLive2DProject.mockRejectedValueOnce(new Error('创建失败'))
+    renderRoute('/characters/chr_1/live2d?artProject=artp_1&artVersion=art_1')
+
+    expect(await screen.findByTestId('live2d-entry-create')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: '创建 Live2D 项目' }))
+
+    const region = await screen.findByRole('region', { name: '通知' })
+    expect(within(region).getByRole('alert')).toHaveTextContent('创建失败')
+    expect(screen.getByTestId('live2d-entry-create').querySelector('[role="alert"]')).toBeNull()
   })
 
   it('does not offer creation when the art project has no active art version', async () => {
