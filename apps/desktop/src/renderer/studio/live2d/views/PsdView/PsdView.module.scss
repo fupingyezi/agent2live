@@ -725,28 +725,33 @@
   font-size: var(--a2l-text-body-sm-size);
 }
 
-/* 折叠区沿用 Disclosure 外观，仅压平为行内说明文字。 */
-.overallCompare {
-  margin: 0;
-  background: transparent;
-  border: 0;
+.candidatePreviewModal[open] {
+  width: min(920px, calc(100vw - 48px));
+  max-width: calc(100vw - 48px);
+  max-height: min(88vh, 840px);
 }
 
-.overallCompare > button {
+.candidatePreviewBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-3);
   min-height: 0;
-  padding: 0;
-  color: var(--a2l-color-text-secondary);
-  background: transparent;
-  font-size: var(--a2l-text-caption-size);
+  overflow: auto;
 }
 
-.overallCompare > button:hover {
-  background: transparent;
+.candidatePreviewBody .previewFrame {
+  height: 300px;
+  background: var(--a2l-color-surface-subtle);
+  border-radius: var(--a2l-radius-sm);
 }
 
-.overallCompare > div {
-  padding: 0;
-  background: transparent;
+.candidatePreviewBody .comparisonThumbs > * {
+  width: 140px;
+  flex: 0 0 140px;
+}
+
+.candidatePreviewBody .locateRow {
+  max-width: 240px;
 }
 
 .candidateActions {

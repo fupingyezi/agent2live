@@ -605,20 +605,28 @@ describe('PsdView', () => {
     const card = await screen.findByTestId('layer-candidate-cand-1')
     expect(screen.getByText('让脸更柔和')).toBeInTheDocument()
     expect(within(card).getByText('柔化脸部叠层')).toBeInTheDocument()
-    const overall = within(card).getByText('整体效果').closest('button')
-    expect(overall).not.toBeNull()
-    expect(overall).toHaveAttribute('aria-expanded', 'false')
-    await user.click(within(card).getByText('整体效果'))
-    expect(overall).toHaveAttribute('aria-expanded', 'true')
-    expect(within(card).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
-    expect(within(card).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
+    expect(within(card).queryByTestId('layer-comparison')).not.toBeInTheDocument()
+    expect(within(card).queryByRole('img', { name: '修改前' })).not.toBeInTheDocument()
+    expect(within(card).queryByText('整体效果')).not.toBeInTheDocument()
     expect(within(card).queryByText('校验通过')).not.toBeInTheDocument()
     expect(within(card).queryByText('校验未通过')).not.toBeInTheDocument()
     expect(within(card).queryByLabelText('改动校验')).not.toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '预览' })).toBeEnabled()
     expect(within(card).getByRole('button', { name: '接受改动' })).toBeEnabled()
-    expect(within(card).getByRole('button', { name: '微调' })).toBeEnabled()
+    expect(within(card).queryByRole('button', { name: '微调' })).not.toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '拒绝改动' })).toBeEnabled()
+
+    await user.click(within(card).getByRole('button', { name: '预览' }))
+    const previewDialog = await screen.findByRole('dialog', { name: '改动预览' })
+    expect(within(previewDialog).getByRole('img', { name: '修改前' })).toHaveAttribute(
+      'src',
+      'blob:asset-before'
+    )
+    expect(within(previewDialog).getByRole('img', { name: '修改后' })).toHaveAttribute(
+      'src',
+      'blob:asset-after'
+    )
+    expect(within(previewDialog).getByTestId('layer-comparison')).toBeInTheDocument()
 
     const actionBar = screen.getByTestId('workbench-actions')
     expect(within(actionBar).getByRole('button', { name: '丢弃' })).toBeEnabled()
@@ -703,7 +711,8 @@ describe('PsdView', () => {
     })
   })
 
-  it('compares the original layer with the split product layers', async () => {
+  it('compares the original layer with the split product layers in the preview dialog', async () => {
+    const user = userEvent.setup()
     const skirt: Live2DLayerDocumentItem = {
       ...layerItem({ id: 'skirt', role: 'clothes', name: '裙', bbox: [8, 26, 24, 32] }),
       previewAssetId: 'preview-skirt'
@@ -732,7 +741,10 @@ describe('PsdView', () => {
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    const comparison = within(card).getByTestId('layer-comparison')
+    expect(within(card).queryByTestId('layer-comparison')).not.toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: '预览' }))
+    const dialog = await screen.findByRole('dialog', { name: '改动预览' })
+    const comparison = within(dialog).getByTestId('layer-comparison')
     expect(within(comparison).getByRole('img', { name: '原图层 · 裙' })).toHaveAttribute(
       'src',
       'blob:preview-skirt'
@@ -748,6 +760,7 @@ describe('PsdView', () => {
   })
 
   it('omits the layer preview when a candidate has no product layers', async () => {
+    const user = userEvent.setup()
     const skirt: Live2DLayerDocumentItem = {
       ...layerItem({ id: 'skirt', role: 'clothes', name: '裙', bbox: [8, 26, 24, 32] }),
       previewAssetId: 'preview-skirt'
@@ -764,8 +777,12 @@ describe('PsdView', () => {
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
     expect(within(card).queryByTestId('layer-comparison')).not.toBeInTheDocument()
-    expect(within(card).queryByText('没有产物图层')).not.toBeInTheDocument()
-    expect(within(card).queryByText('产物图层')).not.toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: '预览' }))
+    const dialog = await screen.findByRole('dialog', { name: '改动预览' })
+    expect(within(dialog).queryByTestId('layer-comparison')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('没有产物图层')).not.toBeInTheDocument()
+    expect(within(dialog).queryByText('产物图层')).not.toBeInTheDocument()
+    expect(within(dialog).getByText('暂无可预览的改动。')).toBeInTheDocument()
   })
 
   it('uploads the current selection mask and starts a layer agent run for the chosen targets', async () => {
@@ -1153,7 +1170,7 @@ describe('PsdView', () => {
     expect(screen.getByRole('button', { name: '套索' })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('previews a candidate from its review card', async () => {
+  it('opens the candidate preview from its review card without switching the canvas', async () => {
     const user = userEvent.setup()
     layerCandidates = [candidate()]
     renderPage()
@@ -1161,35 +1178,30 @@ describe('PsdView', () => {
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
     await user.click(within(card).getByRole('button', { name: '预览' }))
-    expect(screen.getByTestId('psd-candidate-canvas')).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog', { name: '改动预览' })
+    expect(within(dialog).getByRole('img', { name: '修改前' })).toHaveAttribute('src', 'blob:asset-before')
+    expect(within(dialog).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
+    expect(screen.queryByTestId('psd-candidate-canvas')).not.toBeInTheDocument()
   })
 
-  it('keeps stale evidence visible and replaces accept with regenerate guidance', async () => {
+  it('keeps stale evidence visible in the preview dialog and replaces accept with regenerate guidance', async () => {
+    const user = userEvent.setup()
     layerCandidates = [candidate({ status: 'stale' })]
     renderPage()
     await waitForPage()
 
     const card = await screen.findByTestId('layer-candidate-cand-1')
-    expect(within(card).getByRole('img', { name: '修改前' })).toBeInTheDocument()
-    expect(within(card).getByRole('img', { name: '修改后' })).toBeInTheDocument()
+    expect(within(card).queryByRole('img', { name: '修改前' })).not.toBeInTheDocument()
+    expect(within(card).queryByRole('img', { name: '修改后' })).not.toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: '接受改动' })).not.toBeInTheDocument()
     expect(within(card).getByText(/重新生成/)).toBeInTheDocument()
+    expect(within(card).queryByRole('button', { name: '微调' })).not.toBeInTheDocument()
     expect(within(card).queryByRole('button', { name: '继续微调' })).not.toBeInTheDocument()
     expect(within(card).getByRole('button', { name: '拒绝改动' })).toBeEnabled()
-  })
-
-  it('writes the candidate intent back into the assistant textarea when refining', async () => {
-    const user = userEvent.setup()
-    layerCandidates = [candidate({ intent: '只修眼白边缘' })]
-    renderPage()
-    await waitForPage()
-
-    const card = await screen.findByTestId('layer-candidate-cand-1')
-    await user.click(within(card).getByRole('button', { name: '微调' }))
-
-    expect(screen.getByLabelText('优化意图')).toHaveValue('只修眼白边缘')
-    expect(mutationApi.startLayerAgentRun).not.toHaveBeenCalled()
-    expect(mutationApi.acceptEditRun).not.toHaveBeenCalled()
+    await user.click(within(card).getByRole('button', { name: '预览' }))
+    const dialog = await screen.findByRole('dialog', { name: '改动预览' })
+    expect(within(dialog).getByRole('img', { name: '修改前' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('img', { name: '修改后' })).toBeInTheDocument()
   })
 
   it('allows accepting a candidate with out-of-target changes and hides validation notices', async () => {
@@ -1420,12 +1432,16 @@ describe('PsdView layer states', () => {
     const card = await screen.findByTestId(`layer-candidate-${pending.id}`)
     expect(within(card).getByRole('heading', { name: '闭眼' })).toBeInTheDocument()
     expect(within(card).getByText('生成闭眼层')).toBeInTheDocument()
-    expect(within(card).getByRole('img', { name: '当前（中性）' })).toHaveAttribute(
+    expect(within(card).queryByRole('img', { name: '当前（中性）' })).not.toBeInTheDocument()
+    expect(within(card).queryByRole('img', { name: '修改后' })).not.toBeInTheDocument()
+    await user.click(within(card).getByRole('button', { name: '预览' }))
+    const dialog = await screen.findByRole('dialog', { name: '闭眼' })
+    expect(within(dialog).getByRole('img', { name: '当前（中性）' })).toHaveAttribute(
       'src',
       'blob:asset-before'
     )
-    expect(within(card).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
-
+    expect(within(dialog).getByRole('img', { name: '修改后' })).toHaveAttribute('src', 'blob:asset-after')
+    await user.keyboard('{Escape}')
     await user.click(pendingButton)
     expect(screen.getByTestId('psd-candidate-canvas')).toBeInTheDocument()
     const accept = screen.getByTestId('psd-action-accept')

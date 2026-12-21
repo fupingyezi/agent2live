@@ -131,6 +131,10 @@ interface PreviewVisibilityState {
   toggle(layerId: string, visible: boolean): void
 }
 
+function pruneSelectedLayerIds(current: readonly string[], state: Live2DLayerDocumentState): string[] {
+  return current.filter((layerId) => state.items.some((item) => item.id === layerId))
+}
+
 /** 图层显隐是页面内预览状态：只影响画布与图层树显示，不写入文档。 */
 function usePreviewVisibility(state: Live2DLayerDocumentState | null): PreviewVisibilityState {
   const [visibility, setVisibility] = React.useState<ReadonlyMap<string, boolean>>(() => new Map())
@@ -379,14 +383,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     if (candidate !== null) setPreviewCandidate(null)
   }, [])
 
-  const handlePreviewCandidate = React.useCallback((candidate: Live2DEditRunDto): void => {
-    setActiveCandidate(candidate)
-    setPreviewCandidate(null)
-    setViewMode('candidate')
-    const info = layerStateCandidateInfo(candidate)
-    if (info?.kind === 'add_layer_state') setSelectedStateId(info.resultId)
-  }, [])
-
   const parsedState = layerDocument.status === 'ready' ? layerDocument.state : null
   const state = store.draft !== null && store.documentId === document?.id ? store.draft : parsedState
   const { visibility: previewVisibility, toggle: togglePreviewVisibility } = usePreviewVisibility(state)
@@ -412,9 +408,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   React.useEffect(() => {
     if (state === null) return
-    setSelectedLayerIds((current) =>
-      current.filter((layerId) => state.items.some((item) => item.id === layerId))
-    )
+    setSelectedLayerIds((current) => pruneSelectedLayerIds(current, state))
   }, [state])
 
   const operations: Live2DEditOperationDto[] = operationsQuery.data ?? []
@@ -757,7 +751,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           cutPath={cutPath}
           dirty={store.dirty}
           busy={actionBusy}
-          onPreviewCandidate={handlePreviewCandidate}
           onAcceptCandidate={acceptCandidate}
           onRejectCandidate={rejectCandidate}
           onActiveCandidateChange={handleActiveCandidateChange}

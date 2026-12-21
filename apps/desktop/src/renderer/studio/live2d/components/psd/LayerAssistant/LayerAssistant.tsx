@@ -1,14 +1,13 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, ChatMessage, Disclosure, InlineNotice, Thumbnail, useNotification } from '@agent2live/ui-kit'
+import { Button, ChatMessage, InlineNotice, useNotification } from '@agent2live/ui-kit'
 import {
   isTerminalRunStatus,
   type AgentRunStatus,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
 import { interruptAgentRun, queryKeys, steerAgentRun, uploadAsset } from '@studio/api'
-import { useAssetUrl } from '@studio/hooks'
 import { failureText } from '@studio/components'
 import { Image as ImageIcon, Layers, Scissors } from 'lucide-react'
 import {
@@ -18,7 +17,6 @@ import {
   projectAgentMessages,
   MessageActions,
   placeRunCandidates,
-  sanitizeAgentContent,
   useAgentSessions
 } from '@renderer/shared'
 import type { AgentMessageDisplay } from '@renderer/shared'
@@ -30,19 +28,21 @@ import { listLayerAgentRuns } from '../../../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
-  cssTokenColor,
   cutPathRequestOf,
   formatPixelCount,
   isLayerStateCandidate,
-  layerCandidateComparison,
   layerCandidateReview,
   layerStateCandidateInfo,
   maskPngBlob,
   selectionSummary,
-  type LayerCandidateComparison,
   type LayerCandidateReview,
   type PsdCutPathDraft
 } from '../../../views/PsdView/psd-view'
+import {
+  candidateEvidenceSummary,
+  candidatePreviewTitle,
+  LayerCandidatePreviewModal
+} from './LayerCandidatePreviewModal'
 import styles from '../../../views/PsdView/PsdView.module.scss'
 
 export interface LayerAssistantProps {
@@ -53,7 +53,6 @@ export interface LayerAssistantProps {
   cutPath: PsdCutPathDraft | null
   dirty: boolean
   busy: boolean
-  onPreviewCandidate(candidate: Live2DEditRunDto): void
   onAcceptCandidate(candidateId: string): void
   onRejectCandidate(candidateId: string): void
   onActiveCandidateChange(candidate: Live2DEditRunDto | null): void
@@ -62,29 +61,15 @@ export interface LayerAssistantProps {
   onClearCutPath?(): void
 }
 
-interface CandidatePreviewProps {
-  assetId: string | null
-  label: string
-}
-
 interface LayerCandidateCardProps {
   candidate: Live2DEditRunDto
   document: Live2DDocumentDto
-  currentState: Live2DLayerDocumentState
   busy: boolean
   dirty: boolean
   selected: boolean
   onPreview(candidate: Live2DEditRunDto): void
   onAccept(candidateId: string): void
   onReject(candidateId: string): void
-  onRefine(intent: string): void
-}
-
-function evidenceSummary(candidate: Live2DEditRunDto): string | null {
-  const summary = candidate.evidence.summary
-  if (typeof summary !== 'string') return null
-  const value = sanitizeAgentContent(summary)
-  return value.length > 0 ? value : null
 }
 
 /** 已处理或失败的候选不再占用对话流。 */
@@ -99,189 +84,6 @@ function reviewNotice(review: LayerCandidateReview): string | null {
   return `${review.blockReason}改动未保存。`
 }
 
-const CandidatePreview: React.FC<CandidatePreviewProps> = ({ assetId, label }) => {
-  const { url } = useAssetUrl(assetId)
-  return (
-    <figure className={styles.preview}>
-      <span className={styles.previewFrame}>
-        {url ? <Thumbnail src={url} alt={label} /> : <span className={styles.muted}>无预览</span>}
-      </span>
-      <figcaption className={styles.caption}>{label}</figcaption>
-    </figure>
-  )
-}
-
-/** 单个像素的 RGBA 差超过该值才算变化；低于它的差异多来自压缩噪声。 */
-const DIFF_CHANNEL_THRESHOLD = 24
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image()
-    image.onload = () => resolve(image)
-    image.onerror = () => reject(new Error('image load failed'))
-    image.src = url
-  })
-}
-
-/**
- * 在「修改后」上描出差异区域：只画边界不涂内部，用户能同时看到改了什么和改到哪。
- * 两张图由同一预览服务生成、尺寸一致；读取失败（如尺寸不符）时返回 null 由调用方回退。
- */
-async function markDifferences(beforeUrl: string, afterUrl: string): Promise<string | null> {
-  const [before, after] = await Promise.all([loadImage(beforeUrl), loadImage(afterUrl)])
-  const width = after.naturalWidth
-  const height = after.naturalHeight
-  if (width === 0 || height === 0) return null
-  if (before.naturalWidth !== width || before.naturalHeight !== height) return null
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const context = canvas.getContext('2d')
-  const scratch = document.createElement('canvas')
-  scratch.width = width
-  scratch.height = height
-  const scratchContext = scratch.getContext('2d')
-  if (!context || !scratchContext) return null
-  context.drawImage(after, 0, 0)
-  scratchContext.drawImage(before, 0, 0)
-  const afterPixels = context.getImageData(0, 0, width, height)
-  const beforePixels = scratchContext.getImageData(0, 0, width, height)
-  const differs = new Uint8Array(width * height)
-  for (let index = 0; index < differs.length; index += 1) {
-    const offset = index * 4
-    const delta =
-      Math.abs((afterPixels.data[offset] ?? 0) - (beforePixels.data[offset] ?? 0)) +
-      Math.abs((afterPixels.data[offset + 1] ?? 0) - (beforePixels.data[offset + 1] ?? 0)) +
-      Math.abs((afterPixels.data[offset + 2] ?? 0) - (beforePixels.data[offset + 2] ?? 0)) +
-      Math.abs((afterPixels.data[offset + 3] ?? 0) - (beforePixels.data[offset + 3] ?? 0))
-    if (delta > DIFF_CHANNEL_THRESHOLD) differs[index] = 1
-  }
-  context.fillStyle = cssTokenColor(document.documentElement, '--a2l-color-danger')
-  context.globalAlpha = 0.9
-  for (let y = 1; y < height - 1; y += 1) {
-    for (let x = 1; x < width - 1; x += 1) {
-      const index = y * width + x
-      if (differs[index] === 0) continue
-      const boundary =
-        differs[index - 1] === 0 ||
-        differs[index + 1] === 0 ||
-        differs[index - width] === 0 ||
-        differs[index + width] === 0
-      if (boundary) context.fillRect(x - 1, y - 1, 2, 2)
-    }
-  }
-  return canvas.toDataURL('image/png')
-}
-
-/** 差异描边叠在修改后图上；失败时直接显示原图，不额外提示。 */
-const DiffPreview: React.FC<{ beforeAssetId: string | null; afterAssetId: string | null }> = ({
-  beforeAssetId,
-  afterAssetId
-}) => {
-  const before = useAssetUrl(beforeAssetId)
-  const after = useAssetUrl(afterAssetId)
-  const [marked, setMarked] = React.useState<string | null>(null)
-  React.useEffect(() => {
-    setMarked(null)
-    if (before.url === null || after.url === null) return
-    let cancelled = false
-    void markDifferences(before.url, after.url)
-      .then((result) => {
-        if (!cancelled) setMarked(result)
-      })
-      .catch(() => {
-        if (!cancelled) setMarked(null)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [before.url, after.url])
-  const source = marked ?? after.url
-  return (
-    <figure className={styles.preview}>
-      <span className={styles.previewFrame}>
-        {source ? <Thumbnail src={source} alt="修改后" /> : <span className={styles.muted}>无预览</span>}
-      </span>
-      <figcaption className={styles.caption}>修改后</figcaption>
-    </figure>
-  )
-}
-
-/** 定位图来自候选证据；旧候选没有这个字段时整行不渲染。 */
-function locateAssetIdOf(candidate: Live2DEditRunDto): string | null {
-  const value = candidate.evidence.locateAssetId
-  return typeof value === 'string' && value.length > 0 ? value : null
-}
-
-interface CandidatePreviewAreaProps {
-  candidate: Live2DEditRunDto
-  comparison: LayerCandidateComparison | null
-  wholeCanvasPreview: boolean
-}
-
-const CandidatePreviewArea: React.FC<CandidatePreviewAreaProps> = ({
-  candidate,
-  comparison,
-  wholeCanvasPreview
-}) => {
-  if (comparison !== null && comparison.products.length > 0) {
-    return (
-      <>
-        <section className={styles.layerComparison} aria-label="图层对比" data-testid="layer-comparison">
-          <div className={styles.comparisonGroup}>
-            <span className={styles.comparisonHeading}>原图层</span>
-            <div className={styles.comparisonThumbs}>
-              {comparison.originals.map((thumb) => (
-                <CandidatePreview key={thumb.key} assetId={thumb.assetId} label={thumb.label} />
-              ))}
-            </div>
-          </div>
-          <span className={styles.comparisonArrow} aria-hidden="true">
-            →
-          </span>
-          <div className={styles.comparisonGroup}>
-            <span className={styles.comparisonHeading}>产物图层</span>
-            <div className={styles.comparisonThumbs}>
-              {comparison.products.map((thumb) => (
-                <CandidatePreview key={thumb.key} assetId={thumb.assetId} label={thumb.label} />
-              ))}
-            </div>
-          </div>
-        </section>
-        {comparison.removed.length === 0 ? null : (
-          <p className={styles.muted}>移除图层：{comparison.removed.join('、')}</p>
-        )}
-        <Disclosure summary="整体效果" className={styles.overallCompare!}>
-          <div className={styles.comparison}>
-            <CandidatePreview assetId={candidate.beforeAssetIds[0] ?? null} label="修改前" />
-            <DiffPreview
-              beforeAssetId={candidate.beforeAssetIds[0] ?? null}
-              afterAssetId={candidate.afterAssetIds[0] ?? null}
-            />
-          </div>
-        </Disclosure>
-      </>
-    )
-  }
-  if (comparison !== null || candidate.afterAssetIds[0] === undefined) return null
-  return (
-    <div className={styles.comparison}>
-      <CandidatePreview
-        assetId={candidate.beforeAssetIds[0] ?? null}
-        label={wholeCanvasPreview ? '当前（中性）' : '修改前'}
-      />
-      {wholeCanvasPreview ? (
-        <CandidatePreview assetId={candidate.afterAssetIds[0]} label="修改后" />
-      ) : (
-        <DiffPreview
-          beforeAssetId={candidate.beforeAssetIds[0] ?? null}
-          afterAssetId={candidate.afterAssetIds[0]}
-        />
-      )}
-    </div>
-  )
-}
-
 interface CandidateActionsProps {
   candidate: Live2DEditRunDto
   busy: boolean
@@ -290,7 +92,6 @@ interface CandidateActionsProps {
   onPreview(candidate: Live2DEditRunDto): void
   onAccept(candidateId: string): void
   onReject(candidateId: string): void
-  onRefine(intent: string): void
 }
 
 const CandidateActions: React.FC<CandidateActionsProps> = ({
@@ -300,42 +101,34 @@ const CandidateActions: React.FC<CandidateActionsProps> = ({
   acceptDisabled,
   onPreview,
   onAccept,
-  onReject,
-  onRefine
+  onReject
 }) => {
-  if (!acceptsDirectly && candidate.status === 'failed') return null
+  if (candidate.status === 'failed') return null
   return (
     <div className={styles.candidateActions}>
+      <Button size="sm" variant="quiet" disabled={busy} onClick={() => onPreview(candidate)}>
+        预览
+      </Button>
       {acceptsDirectly ? (
-        <>
-          <Button size="sm" variant="quiet" disabled={busy} onClick={() => onPreview(candidate)}>
-            预览
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            aria-label="接受改动"
-            disabled={acceptDisabled}
-            onClick={() => onAccept(candidate.id)}
-          >
-            接受
-          </Button>
-          <Button size="sm" variant="quiet" disabled={busy} onClick={() => onRefine(candidate.intent)}>
-            微调
-          </Button>
-        </>
-      ) : null}
-      {candidate.status === 'failed' ? null : (
         <Button
           size="sm"
-          variant="quiet"
-          aria-label="拒绝改动"
-          disabled={busy}
-          onClick={() => onReject(candidate.id)}
+          variant="primary"
+          aria-label="接受改动"
+          disabled={acceptDisabled}
+          onClick={() => onAccept(candidate.id)}
         >
-          拒绝
+          接受
         </Button>
-      )}
+      ) : null}
+      <Button
+        size="sm"
+        variant="quiet"
+        aria-label="拒绝改动"
+        disabled={busy}
+        onClick={() => onReject(candidate.id)}
+      >
+        拒绝
+      </Button>
     </div>
   )
 }
@@ -343,14 +136,12 @@ const CandidateActions: React.FC<CandidateActionsProps> = ({
 interface LayerCandidateCardsInput {
   items: readonly Live2DEditRunDto[] | undefined
   document: Live2DDocumentDto
-  currentState: Live2DLayerDocumentState
   busy: boolean
   dirty: boolean
   selectedCandidateId: string | null
   onPreview(candidate: Live2DEditRunDto): void
   onAccept(candidateId: string): void
   onReject(candidateId: string): void
-  onRefine(intent: string): void
 }
 
 function layerCandidateCards(input: LayerCandidateCardsInput): React.ReactNode {
@@ -362,14 +153,12 @@ function layerCandidateCards(input: LayerCandidateCardsInput): React.ReactNode {
           key={candidate.id}
           candidate={candidate}
           document={input.document}
-          currentState={input.currentState}
           busy={input.busy}
           dirty={input.dirty}
           selected={input.selectedCandidateId === candidate.id}
           onPreview={input.onPreview}
           onAccept={input.onAccept}
           onReject={input.onReject}
-          onRefine={input.onRefine}
         />
       ))}
     </>
@@ -383,22 +172,15 @@ function candidateRunId(candidate: Live2DEditRunDto): string {
 const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
   candidate,
   document,
-  currentState,
   busy,
   dirty,
   selected,
   onPreview,
   onAccept,
-  onReject,
-  onRefine
+  onReject
 }) => {
   const review = React.useMemo(() => layerCandidateReview(candidate, document), [candidate, document])
   const stateCandidate = React.useMemo(() => layerStateCandidateInfo(candidate), [candidate])
-  const wholeCanvasPreview = isLayerStateCandidate(candidate) || candidate.candidateOperations !== null
-  const comparison = React.useMemo(
-    () => (wholeCanvasPreview ? null : layerCandidateComparison(candidate, currentState)),
-    [candidate, currentState, wholeCanvasPreview]
-  )
   const failureReason =
     candidate.status === 'failed'
       ? (stateCandidate?.failureReason ??
@@ -406,17 +188,10 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
           ? candidate.evidence['failureReason']
           : null))
       : null
-  const summary = failureReason ?? evidenceSummary(candidate)
+  const summary = failureReason ?? candidateEvidenceSummary(candidate)
   const notice = failureReason !== null ? '该状态生成失败，可重新发起。' : reviewNotice(review)
   const acceptsDirectly = !review.stale && !review.blocked && candidate.status === 'preview_ready'
   const acceptDisabled = busy || dirty || !acceptsDirectly
-  const locateAssetId = locateAssetIdOf(candidate)
-  const title =
-    stateCandidate === null
-      ? '改动预览'
-      : stateCandidate.kind === 'add_layer_state'
-        ? '状态补层预览'
-        : '缺失图层预览'
 
   return (
     <article
@@ -424,22 +199,16 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
       data-testid={`layer-candidate-${candidate.id}`}
       data-status={candidate.status}
       data-selected={selected ? 'true' : 'false'}
-      data-proposal={wholeCanvasPreview ? 'layer-state' : 'layer-agent'}
+      data-proposal={
+        isLayerStateCandidate(candidate) || candidate.candidateOperations !== null
+          ? 'layer-state'
+          : 'layer-agent'
+      }
     >
       <header className={styles.candidateHeader} data-testid="edit-run-card">
-        <h3 className={styles.subTitle}>{stateCandidate?.label ?? title}</h3>
+        <h3 className={styles.subTitle}>{candidatePreviewTitle(candidate)}</h3>
       </header>
       <p className={styles.candidateSummary}>{summary ?? candidate.intent}</p>
-      <CandidatePreviewArea
-        candidate={candidate}
-        comparison={comparison}
-        wholeCanvasPreview={wholeCanvasPreview}
-      />
-      {locateAssetId === null ? null : (
-        <div className={styles.locateRow}>
-          <CandidatePreview assetId={locateAssetId} label="在原画上的位置" />
-        </div>
-      )}
       {notice !== null ? (
         <InlineNotice tone={review.stale || failureReason !== null ? 'warning' : 'danger'}>
           {notice}
@@ -453,7 +222,6 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
         onPreview={onPreview}
         onAccept={onAccept}
         onReject={onReject}
-        onRefine={onRefine}
       />
     </article>
   )
@@ -591,7 +359,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   cutPath,
   dirty,
   busy,
-  onPreviewCandidate,
   onAcceptCandidate,
   onRejectCandidate,
   onActiveCandidateChange,
@@ -607,6 +374,8 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const [runStatus, setRunStatus] = React.useState<AgentRunStatus | null>(null)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
   const [selectedCandidateId, setSelectedCandidateId] = React.useState<string | null>(null)
+  const [previewCandidate, setPreviewCandidate] = React.useState<Live2DEditRunDto | null>(null)
+  const [previewOpen, setPreviewOpen] = React.useState(false)
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
   const chat = useAgentSessions({
     entrypoint: AGENT_ENTRYPOINTS.psd,
@@ -673,11 +442,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     },
     [document.id, queryClient, refreshChat]
   )
-
-  const refine = (candidateIntent: string): void => {
-    chat.setDraft(candidateIntent)
-    intentRef.current?.focus()
-  }
 
   const start = (intentText = chat.draft): void => {
     const intent = intentText.trim()
@@ -769,7 +533,8 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
 
   const preview = (candidate: Live2DEditRunDto): void => {
     setSelectedCandidateId(candidate.id)
-    onPreviewCandidate(candidate)
+    setPreviewCandidate(candidate)
+    setPreviewOpen(true)
   }
 
   const selectionSummaryValue = selectionSummary(selection)
@@ -826,111 +591,117 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     layerCandidateCards({
       items,
       document,
-      currentState: state,
       busy: busy || busyAction !== null,
       dirty,
       selectedCandidateId: selectedCandidate?.id ?? null,
       onPreview: preview,
       onAccept: onAcceptCandidate,
-      onReject: onRejectCandidate,
-      onRefine: refine
+      onReject: onRejectCandidate
     })
   return (
-    <AgentChat
-      title="AI 图层助手"
-      className={styles.assistantPanel ?? ''}
-      sessions={chat.sessions}
-      currentSessionId={chat.currentSessionId}
-      draft={chat.draft}
-      submitDisabled={startDisabled}
-      inputLabel="优化意图"
-      placeholder="描述修改内容"
-      submitLabel={runActive ? '发送引导' : '开始 AI 优化'}
-      onDraftChange={chat.setDraft}
-      onNew={startNewSession}
-      onSelect={selectSession}
-      onSubmit={() => {
-        if (runActive) void submitSteer()
-        else start()
-      }}
-      onRenameSession={chat.renameSession}
-      onDeleteSession={chat.archiveSession}
-      onManageModels={() => navigate('/agents?tab=models')}
-      steer={{
-        enabled: runActive,
-        busy: busyAction !== null,
-        onSend: submitSteer,
-        onStop: stopRun
-      }}
-      composerReferences={
-        <>
-          <Button
-            size="sm"
-            variant="secondary"
-            data-testid="layer-state-action"
-            disabled={stateActionDisabled}
-            onClick={startState}
-          >
-            一键生成脸部表情
-          </Button>
-          <LayerAssistantChips
-            state={state}
-            targetLayers={targetLayers}
-            cutPath={cutPath}
-            selection={selection}
-            selectionPixels={selectionSummaryValue.pixels}
-            {...(onRemoveLayerSelection === undefined ? {} : { onRemoveLayerSelection })}
-            {...(onClearCutPath === undefined ? {} : { onClearCutPath })}
-            {...(onClearSelection === undefined ? {} : { onClearSelection })}
+    <>
+      <AgentChat
+        title="AI 图层助手"
+        className={styles.assistantPanel ?? ''}
+        sessions={chat.sessions}
+        currentSessionId={chat.currentSessionId}
+        draft={chat.draft}
+        submitDisabled={startDisabled}
+        inputLabel="优化意图"
+        placeholder="描述修改内容"
+        submitLabel={runActive ? '发送引导' : '开始 AI 优化'}
+        onDraftChange={chat.setDraft}
+        onNew={startNewSession}
+        onSelect={selectSession}
+        onSubmit={() => {
+          if (runActive) void submitSteer()
+          else start()
+        }}
+        onRenameSession={chat.renameSession}
+        onDeleteSession={chat.archiveSession}
+        onManageModels={() => navigate('/agents?tab=models')}
+        steer={{
+          enabled: runActive,
+          busy: busyAction !== null,
+          onSend: submitSteer,
+          onStop: stopRun
+        }}
+        composerReferences={
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="layer-state-action"
+              disabled={stateActionDisabled}
+              onClick={startState}
+            >
+              一键生成脸部表情
+            </Button>
+            <LayerAssistantChips
+              state={state}
+              targetLayers={targetLayers}
+              cutPath={cutPath}
+              selection={selection}
+              selectionPixels={selectionSummaryValue.pixels}
+              {...(onRemoveLayerSelection === undefined ? {} : { onRemoveLayerSelection })}
+              {...(onClearCutPath === undefined ? {} : { onClearCutPath })}
+              {...(onClearSelection === undefined ? {} : { onClearSelection })}
+            />
+          </>
+        }
+        {...(cutPathPending ? { composerHint: '点击画布选择前片一侧' } : {})}
+        modelSelect={() => (
+          <AgentModelSelect
+            providers={chat.providers}
+            value={chat.model}
+            disabled={busy || busyAction !== null}
+            onValueChange={chat.setModel}
+            onManage={() => navigate('/agents?tab=models')}
           />
-        </>
-      }
-      {...(cutPathPending ? { composerHint: '点击画布选择前片一侧' } : {})}
-      modelSelect={() => (
-        <AgentModelSelect
-          providers={chat.providers}
-          value={chat.model}
-          disabled={busy || busyAction !== null}
-          onValueChange={chat.setModel}
-          onManage={() => navigate('/agents?tab=models')}
-        />
-      )}
-      inputRef={intentRef}
-    >
-      {displays.map((message, index) => {
-        const retryTarget = displays
-          .slice(0, index)
-          .reverse()
-          .find((candidate) => candidate.role === 'user')
-        return (
-          <ChatMessage
-            key={message.id}
-            align={message.role === 'user' ? 'end' : 'start'}
-            {...agentMessageAuthorProps(message.role, '图层助手')}
-            after={cards(placement.byMessageId.get(message.id))}
-            actions={layerMessageActions(message, retryTarget, start)}
-          >
-            {message.text}
+        )}
+        inputRef={intentRef}
+      >
+        {displays.map((message, index) => {
+          const retryTarget = displays
+            .slice(0, index)
+            .reverse()
+            .find((candidate) => candidate.role === 'user')
+          return (
+            <ChatMessage
+              key={message.id}
+              align={message.role === 'user' ? 'end' : 'start'}
+              {...agentMessageAuthorProps(message.role, '图层助手')}
+              after={cards(placement.byMessageId.get(message.id))}
+              actions={layerMessageActions(message, retryTarget, start)}
+            >
+              {message.text}
+            </ChatMessage>
+          )
+        })}
+        {displays.length === 0 && assistantLine !== null ? (
+          <ChatMessage align="start" author="图层助手">
+            <span data-testid="layer-assistant-line">{assistantLine}</span>
           </ChatMessage>
-        )
-      })}
-      {displays.length === 0 && assistantLine !== null ? (
-        <ChatMessage align="start" author="图层助手">
-          <span data-testid="layer-assistant-line">{assistantLine}</span>
-        </ChatMessage>
-      ) : null}
-      {runId !== null ? (
-        <AgentRunPanel
-          runId={runId}
-          title="图层助手运行"
-          name="图层助手"
-          answer={runAnswer}
-          answerContent={cards(placement.currentRun)}
-          {...(answerActions === undefined ? {} : { answerActions })}
-          onRunStatusChange={handleRunStatusChange}
-        />
-      ) : null}
-      {cards(placement.unplaced)}
-    </AgentChat>
+        ) : null}
+        {runId !== null ? (
+          <AgentRunPanel
+            runId={runId}
+            title="图层助手运行"
+            name="图层助手"
+            answer={runAnswer}
+            answerContent={cards(placement.currentRun)}
+            {...(answerActions === undefined ? {} : { answerActions })}
+            onRunStatusChange={handleRunStatusChange}
+          />
+        ) : null}
+        {cards(placement.unplaced)}
+      </AgentChat>
+      <LayerCandidatePreviewModal
+        open={previewOpen}
+        candidate={previewCandidate}
+        currentState={state}
+        onClose={() => setPreviewOpen(false)}
+      />
+    </>
   )
 }
