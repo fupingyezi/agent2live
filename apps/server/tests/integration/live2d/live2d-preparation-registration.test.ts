@@ -379,6 +379,12 @@ function artworkDomainStub(): AgentDomainRegistration {
   }
 }
 
+const PREPARATION_TOOLS = ['artifact.read', 'web.search', 'web.fetch']
+
+function expectTools(definition: { allowedTools: readonly string[] }, tools: readonly string[]) {
+  expect(definition.allowedTools).toEqual([...tools])
+}
+
 describe('live2d preparation definitions', () => {
   it('validates the active and legacy definitions with unique identities', () => {
     const ids = live2dPreparationAgentDefinitions.map((definition) => definition.id)
@@ -399,12 +405,12 @@ describe('live2d preparation definitions', () => {
 
   it('registers a full-prompt model agent and a one-image generation workflow', () => {
     expect(live2dBoardPromptDefinition.kind).toBe('single')
-    expect(live2dBoardPromptDefinition.allowedTools).toEqual([])
+    expectTools(live2dBoardPromptDefinition, PREPARATION_TOOLS)
     expect(live2dBoardPromptDefinition.proposalSchema).toBe(LIVE2D_BOARD_PROMPT_SCHEMA)
     expect(live2dBoardPromptDefinition.projection).not.toBeNull()
 
     expect(live2dBoardGenerateDefinition.kind).toBe('workflow')
-    expect(live2dBoardGenerateDefinition.allowedTools).toEqual([LIVE2D_BOARD_GENERATE_TOOL_ID])
+    expectTools(live2dBoardGenerateDefinition, [LIVE2D_BOARD_GENERATE_TOOL_ID, ...PREPARATION_TOOLS])
     expect(live2dBoardGenerateDefinition.projection).not.toBeNull()
     expect(live2dBoardGenerateDefinition.toolWorkflow).toHaveLength(1)
     const step = live2dBoardGenerateDefinition.toolWorkflow?.[0]
@@ -431,17 +437,17 @@ describe('live2d preparation definitions', () => {
 
   it('keeps least-privilege tools, proposal schemas and bounded limits', () => {
     expect(live2dPreparationAuditScriptDefinition.kind).toBe('workflow')
-    expect(live2dPreparationAuditScriptDefinition.allowedTools).toEqual([IMAGE_INSPECT_TOOL_ID])
+    expectTools(live2dPreparationAuditScriptDefinition, [IMAGE_INSPECT_TOOL_ID, ...PREPARATION_TOOLS])
     expect(live2dPreparationAuditScriptDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA
     )
     expect(live2dPreparationAuditScriptDefinition.projection).toBeNull()
     expect(live2dPreparationAuditScriptDefinition.limits).toEqual({})
-
     expect(live2dPreparationAuditModelDefinition.kind).toBe('single')
-    expect(live2dPreparationAuditModelDefinition.allowedTools).toEqual([
+    expectTools(live2dPreparationAuditModelDefinition, [
       IMAGE_INSPECT_TOOL_ID,
-      IMAGE_OBSERVE_TOOL_ID
+      IMAGE_OBSERVE_TOOL_ID,
+      ...PREPARATION_TOOLS
     ])
     expect(live2dPreparationAuditModelDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA
@@ -452,13 +458,13 @@ describe('live2d preparation definitions', () => {
     expect(live2dPreparationAuditModelDefinition.projection).not.toBeNull()
 
     expect(live2dPreparationPlanDefinition.kind).toBe('single')
-    expect(live2dPreparationPlanDefinition.allowedTools).toEqual([])
+    expectTools(live2dPreparationPlanDefinition, PREPARATION_TOOLS)
     expect(live2dPreparationPlanDefinition.proposalSchema).toBe(LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA)
     expect(live2dPreparationPlanDefinition.limits).toEqual({})
     expect(live2dPreparationPlanDefinition.projection).not.toBeNull()
 
     expect(live2dPreparationReadyArtDefinition.kind).toBe('single')
-    expect(live2dPreparationReadyArtDefinition.allowedTools).toEqual([IMAGE_GENERATE_TOOL_ID])
+    expectTools(live2dPreparationReadyArtDefinition, [IMAGE_GENERATE_TOOL_ID, ...PREPARATION_TOOLS])
     expect(live2dPreparationReadyArtDefinition.proposalSchema).toBe(
       LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA
     )

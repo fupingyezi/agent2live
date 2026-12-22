@@ -208,7 +208,13 @@ describe('visionInputFromAgentRun', () => {
 describe('vision audit runtime ownership', () => {
   it('keeps the audit model limited to inspect and fixed crop observation', () => {
     const definition = live2dPreparationAuditModelDefinition
-    expect(definition.allowedTools).toEqual([IMAGE_INSPECT_TOOL_ID, IMAGE_OBSERVE_TOOL_ID])
+    expect(definition.allowedTools).toEqual([
+      IMAGE_INSPECT_TOOL_ID,
+      IMAGE_OBSERVE_TOOL_ID,
+      'artifact.read',
+      'web.search',
+      'web.fetch'
+    ])
     expect(definition.allowedTools).not.toContain(IMAGE_GENERATE_TOOL_ID)
     expect(definition.outputSchema).toBe(visionObservationSchema)
     expect(definition.proposalSchema).toBe(LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA)

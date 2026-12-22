@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { agentMessageOutputSchema, petMemoryKindSchema } from '@agent2live/contracts'
 import type { AgentDefinition, ContextSection } from '@agent2live/agent-runtime'
+import { CHAT_TOOLS, CHAT_TOOL_GUIDANCE, UTILITIES_SERVER_ID } from '../../application/tools/basic-tools'
 import { buildPetChatSections } from './prompt'
 
 /** 桌宠 Direct Chat：唯一对话定义，快捷聊天与完整对话共用。目录校验要求点分小写下划线命名。 */
@@ -36,11 +37,13 @@ export const petDirectChatContextSchema = z
 export type PetDirectChatContext = z.infer<typeof petDirectChatContextSchema>
 
 const DIRECT_CHAT_SYSTEM_PROMPT = [
+  CHAT_TOOL_GUIDANCE,
   'You are the desktop companion character described by the persona section.',
   'Stay in character. Answer as that character, in Simplified Chinese (zh-CN) unless the user writes another language.',
   'Use the long-term memory section only when it is relevant; never claim a memory that is not listed.',
   'The time and timezone section is authoritative for any relative date or time.',
-  'Keep replies short and natural for a desktop chat bubble; do not use markdown fences or tool calls.',
+  'Use available local tools when useful for time, arithmetic, units, colors or dimensions. Never invent a tool result.',
+  'Keep the final reply short and natural for a desktop chat bubble, without markdown fences.',
   'Return exactly one JSON object matching the message output contract.'
 ].join('\n')
 
@@ -50,13 +53,22 @@ export function petDirectChatProjection(snapshot: unknown): ContextSection[] {
   return buildPetChatSections(context)
 }
 
-/** 对话定义只输出消息，不声明任何工具；人格与时间由冻结上下文投影注入。 */
+/** 对话可查询本地只读工具，最终只输出消息；人格与时间由冻结上下文投影注入。 */
 export const petDirectChatDefinition: AgentDefinition = {
   id: PET_DIRECT_CHAT_ID,
   version: PET_AGENT_DEFINITION_VERSION,
   kind: 'single',
   systemPrompt: DIRECT_CHAT_SYSTEM_PROMPT,
-  allowedTools: [],
+  allowedTools: [...CHAT_TOOLS, 'memory.search', 'memory.get', 'memory.propose_update'],
+  mcpServers: [UTILITIES_SERVER_ID],
+  toolApprovalOverrides: {
+    'web.search': 'never',
+    'web.fetch': 'never',
+    'task.create': 'never',
+    'task.update': 'never',
+    'task.schedule': 'never',
+    'task.cancel': 'never'
+  },
   outputSchema: agentMessageOutputSchema,
   proposalSchema: 'pet-direct-chat/1',
   ambiguityHandling: 'fail_with_questions',

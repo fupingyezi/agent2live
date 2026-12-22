@@ -43,8 +43,46 @@ describe('createServices', () => {
     expect(services.agent.toolSource).not.toBeNull()
     // 没有自定义配置时仍注册内置来源。运行时缺失只影响它自己的连接状态。
     await expect(services.agent.syncToolSources()).resolves.toMatchObject([
-      { serverId: 'psd2live', status: 'unavailable' }
+      { serverId: 'psd2live', status: 'unavailable' },
+      { serverId: 'a2l-utilities', status: 'healthy', discovered: 3 }
     ])
+    const definitions = services.agent.listAgentDefinitions()
+    const tools = (id: string) => definitions.find((definition) => definition.id === id)?.allowedTools
+    const local = [
+      'clock.now',
+      'calc.eval',
+      'system.get_context',
+      'mcp.a2l-utilities.convert_unit@1',
+      'mcp.a2l-utilities.hex_to_rgb@1',
+      'mcp.a2l-utilities.fit_image@1'
+    ]
+    expect(tools('pet.direct_chat')).toEqual(
+      expect.arrayContaining([
+        ...local,
+        'memory.search',
+        'task.create',
+        'files.read',
+        'web.search',
+        'sandbox.execute_script'
+      ])
+    )
+    expect(tools('agent.debug.chat')).toEqual(expect.arrayContaining([...local, 'agent.ask_user']))
+    expect(tools('live2d.layers.optimize')).toContain('calc.eval')
+    expect(await services.extensions.list()).toContainEqual(
+      expect.objectContaining({
+        id: 'a2l-utilities',
+        source: 'builtin',
+        status: 'ready',
+        enabled: true,
+        readOnly: true,
+        toolCount: 3
+      })
+    )
+    expect(tools('pet.memory_extract')).toEqual([])
+    expect(tools('live2d.rig.optimize')).toEqual(
+      expect.arrayContaining(['calc.eval', 'mcp.a2l-utilities.fit_image@1'])
+    )
+    for (const id of local) expect(services.agent.sideEffectOf(id)).toBe('read')
     expect(await services.extensions.list()).toContainEqual(
       expect.objectContaining({
         id: 'psd2live',

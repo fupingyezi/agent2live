@@ -9,8 +9,8 @@ import { coreAgentDefinitions } from '../agent-definitions'
  * - 每个文件导出且只导出一份清单 `<域或功能区>AgentDefinitions`。
  * - 聚合只有两处：域级 `agent-definitions.ts` 汇总功能区，本文件汇总核心与各域。
  * - 域注册文件 `agent-domain.ts` 只负责 scope、工具与快照，不再导出定义。
- * - 工具同理留在域里：模型能调的叫 `agent-tools.ts`，宿主流程自己用的按角色命名
- *   （如 `layers/import-tools.ts`），不再有跨域的 `agent/tools/`。
+ * - 域内工具留在域里：模型能调的叫 `agent-tools.ts`，宿主流程自己用的按角色命名
+ *   （如 `layers/import-tools.ts`）；多个助手共用的内置工具放在 `application/tools/`。
  * - 分区内共用的常量（scope 种类）放在域级 `scope.ts`，工具常量留在各自文件。
  */
 

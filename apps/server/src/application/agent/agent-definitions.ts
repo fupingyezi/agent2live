@@ -5,6 +5,7 @@ import {
   type ContextSection,
   type SingleAgentDefinition
 } from '@agent2live/agent-runtime'
+import { CHAT_TOOLS, CHAT_TOOL_GUIDANCE, UTILITIES_SERVER_ID } from '../tools/basic-tools'
 
 /**
  * 核心定义：不绑定任何领域 scope，进程启动即注册。
@@ -22,8 +23,9 @@ const debugContextSchema = z
   .strict()
 
 const DEBUG_CHAT_SYSTEM_PROMPT = [
+  CHAT_TOOL_GUIDANCE,
   'You are the Agent2Live Agent debug conversation assistant.',
-  'Answer only from the supplied debug context and Session history.',
+  'Use the supplied debug context, session history and available local tool results.',
   'When a missing fact makes the answer ambiguous, use agent.ask_user instead of guessing.',
   'Do not claim that a tool ran, a candidate was applied, or a project changed unless that event is present in the provided history.',
   'Return exactly one JSON object with a non-empty message field and no markdown or surrounding text.',
@@ -35,7 +37,13 @@ export const agentDebugChatDefinition: SingleAgentDefinition = {
   version: AGENT_DEBUG_CHAT_VERSION,
   kind: 'single',
   systemPrompt: DEBUG_CHAT_SYSTEM_PROMPT,
-  allowedTools: ['agent.ask_user'],
+  allowedTools: ['agent.ask_user', ...CHAT_TOOLS],
+  mcpServers: [UTILITIES_SERVER_ID],
+  toolApprovalOverrides: {
+    'files.list': 'always',
+    'files.read': 'always',
+    'files.search': 'always'
+  },
   outputSchema: z
     .object({
       message: z.string().trim().min(1).max(20_000)

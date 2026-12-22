@@ -81,6 +81,7 @@ export interface PetChatServiceDeps {
   events: EventStore
   audit: AuditService
   pets: PetService
+  memoryEnabled?: () => boolean
   memories: PetMemoryService
   connections: ProviderConnectionService
   agent: Pick<AgentHarness, 'ensureSession' | 'createSession' | 'getSession' | 'createRun' | 'awaitTerminal'>
@@ -175,7 +176,7 @@ export class PetChatService {
 
   private async enqueueMemoryExtraction(runId: string, sessionId: string, petId: string): Promise<void> {
     const settled = await this.deps.agent.awaitTerminal(runId)
-    if (settled.status !== 'completed') return
+    if (settled.status !== 'completed' || this.deps.memoryEnabled?.() === false) return
     this.deps.jobs.enqueue({
       type: PET_MEMORY_EXTRACT_JOB_TYPE,
       payload: { petId, sessionId, runId },
@@ -184,6 +185,7 @@ export class PetChatService {
   }
 
   private retrieveMemories(petId: string, spaceId: string, message: string, ids: RequestIds): string[] {
+    if (this.deps.memoryEnabled?.() === false) return []
     try {
       return this.deps.memories.search(spaceId, message, { fixed: 2, total: 6 }).map((item) => {
         const source = item.sourceRef === null ? item.sourceKind : `${item.sourceKind}:${item.sourceRef}`
@@ -214,6 +216,8 @@ export class PetChatService {
          join persona_versions p on p.id = b.persona_version_id
          join pets pet
            on pet.id = b.pet_id and pet.model_type = b.model_type and pet.model_id = b.model_id
+         join memory_spaces ms on ms.id = b.memory_space_id and ms.pet_id = b.pet_id
+           and ms.model_id = b.model_id and ms.model_type = b.model_type
          where b.pet_id = ?
          order by b.updated_at desc, b.id desc
          limit 1`

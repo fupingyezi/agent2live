@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { parseSuggestionOutput } from '../suggestion'
+import { specFixture } from '../../../../../tests/fixtures/spec'
+import { parseSuggestionOutput, validateSuggestionOutput } from '../suggestion'
 
 function block(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -20,6 +21,16 @@ function block(overrides: Record<string, unknown> = {}): Record<string, unknown>
 }
 
 describe('parseSuggestionOutput', () => {
+  it('rejects source URLs embedded in drawing instructions', () => {
+    const output = parseSuggestionOutput(
+      JSON.stringify({
+        operations: [{ op: 'add', block: block({ text: '针织纹理 https://example.org/knit' }) }],
+        warnings: []
+      })
+    )
+    expect(() => validateSuggestionOutput(specFixture(), output)).toThrow(/suggestion/i)
+  })
+
   it('accepts a complete model judgement', () => {
     const output = parseSuggestionOutput(
       JSON.stringify({

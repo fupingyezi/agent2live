@@ -11,6 +11,10 @@ import { EventStore } from '../platform/events/store'
 import { apiJsonSerializer } from '../platform/http/api-json'
 import { toAppError } from '../platform/http/errors'
 import { isAllowedCorsOrigin } from '../platform/http/origin'
+import { registerFileGrantRoutes } from '../application/tools/file-grant-routes'
+import { registerWebRoutes } from '../application/tools/web-routes'
+import { registerUserTaskRoutes } from '../application/tools/user-task-routes'
+import { registerToolSettings } from '../application/tools/tool-settings'
 import { registerAgentRunRoutes } from '../application/agent/routes'
 import { registerAgentManagementRoutes } from '../application/agent/management-routes'
 import { createAgentObservability } from '../application/agent/observability'
@@ -163,9 +167,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   // exactly once and `request.parts()` stays decorated across route groups.
   const services = options.services
   if (services) {
-    registerDomainRoutes(app, services, {
-      exposeDefinitionDebug: options.exposeDefinitionDebug === true
-    })
+    registerDomainRoutes(app, services, options)
   }
 
   app.setNotFoundHandler((request, _reply) => {
@@ -223,10 +225,14 @@ function registerAgentApplicationRoutes(
 export function registerDomainRoutes(
   app: FastifyInstance,
   services: Services,
-  options: { exposeDefinitionDebug?: boolean } = {}
+  options: Pick<AppOptions, 'exposeDefinitionDebug' | 'db'> = {}
 ): void {
   app.register(async (scope) => {
     await registerMultipart(scope)
+    if (services.fileGrants && options.db) registerFileGrantRoutes(scope, services.fileGrants, options.db)
+    if (services.webResearch) registerWebRoutes(scope, services.webResearch)
+    if (services.userTasks) registerUserTaskRoutes(scope, services.userTasks)
+    if (services.toolSettings) registerToolSettings(scope, services.toolSettings)
     registerAgentApplicationRoutes(scope, services, options)
     registerSkillRoutes(scope, {
       skills: services.skills,

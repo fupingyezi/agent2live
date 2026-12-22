@@ -34,6 +34,7 @@ import {
 } from '@agent2live/agent-runtime'
 import { ProviderError } from '@agent2live/providers'
 import type { AgentDomainRegistration, AgentInvocationTracker } from '../../platform/agent/contracts'
+import { PET_BASIC_TOOLS } from '../tools/basic-tools'
 import { AppError } from '../../platform/errors'
 import type { AssetService } from '../../platform/services/assets'
 import type { AuditService } from '../../platform/services/audit'
@@ -230,6 +231,29 @@ const failureCode = (error: unknown): string => {
   return error instanceof Error ? error.name : 'UNKNOWN'
 }
 
+function replaceMcpHandles(current: ToolHandle[], next: ToolHandle[], serverIds?: readonly string[]) {
+  const retained = serverIds ? current.filter((handle) => !serverIds.includes(handle.id.split('.')[1]!)) : []
+  current.splice(0, current.length, ...retained, ...next)
+}
+
+function createToolGateway(
+  list: AgentToolGateway['list'],
+  source: ToolSourceService | null,
+  sync: (ids: readonly string[]) => Promise<ToolSourceSyncResult[]>,
+  ensureReady: () => Promise<void>
+): AgentToolGateway {
+  return {
+    list,
+    async ready(serverIds) {
+      // 内置来源按需发现，不等待其他引擎编译或用户导入的外部服务连接。
+      if (!serverIds?.length || !serverIds.every((id) => source?.isBuiltin?.(id))) return ensureReady()
+      const handles = list()
+      const missing = serverIds.filter((id) => !handles.some((handle) => handle.id.startsWith(`mcp.${id}.`)))
+      if (missing.length) await sync(missing)
+    }
+  }
+}
+
 export function createAgentRuntime(input: {
   db: Database.Database
   dataDir: string
@@ -258,6 +282,8 @@ export function createAgentRuntime(input: {
    * 宿主动态扩展工具；传入函数时每次编译工具集都会重新读取当前版本。
    * 只暴露当前版本，历史版本由 run-scoped registry 恢复。
    */
+  toolFilter?: HarnessDeps['toolFilter']
+  approvalPreviews?: Map<string, string>
   extraTools?: readonly ToolHandle[] | (() => readonly ToolHandle[])
 }): AgentRuntimeBundle {
   const domains = input.domains ?? []
@@ -270,16 +296,7 @@ export function createAgentRuntime(input: {
   const invocationIds = new Map<string, string>()
   const toolSource = input.toolSource ?? null
   // 运行期只有宿主注册的执行工具；启动同步会替换外部工具集合，句柄始终从同一列表派生。
-  const sandboxTools = createSandboxTools(input.sandbox)
-  const hostToolHandles: ToolHandle[] = [...sandboxTools]
-  const toolIds = new Set<string>([...sandboxTools.map((tool) => tool.id), ...HARNESS_INJECTED_TOOL_IDS])
-  for (const domain of domains) {
-    for (const tool of domain.tools) {
-      if (toolIds.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)
-      toolIds.add(tool.id)
-      hostToolHandles.push(tool)
-    }
-  }
+  const { hostToolHandles, toolIds } = hostTools(input.sandbox, domains)
   const extraToolsSource = input.extraTools
   const readExtraTools =
     typeof extraToolsSource === 'function'
@@ -307,24 +324,25 @@ export function createAgentRuntime(input: {
    * 同步持久化来源并重建外部工具集合。同步失败仍按数据库中的已批准记录注册，
    * 让上次进程留下的批准在来源暂时不可用时保持可解析；下一次同步再收敛状态。
    */
-  async function runToolSourceSync(): Promise<ToolSourceSyncResult[]> {
+  async function runToolSourceSync(serverIds?: readonly string[]): Promise<ToolSourceSyncResult[]> {
     if (!toolSource) return []
     let results: ToolSourceSyncResult[]
     try {
-      results = await toolSource.syncStored()
+      results = await toolSource.syncStored(serverIds)
     } catch (error) {
       console.error('mcp tool source sync failed', { code: failureCode(error) })
       results = []
     }
     const nextHandles: ToolHandle[] = []
     await registerApprovedMcpTools({
+      ...(serverIds ? { serverIds } : {}),
       toolSource,
       registry: { register: (handle) => nextHandles.push(handle) },
       clock: input.clock,
       artifacts,
       ...(input.audit === undefined ? {} : { audit: input.audit })
     })
-    externalToolHandles.splice(0, externalToolHandles.length, ...nextHandles)
+    replaceMcpHandles(externalToolHandles, nextHandles, serverIds)
     return results
   }
 
@@ -358,10 +376,12 @@ export function createAgentRuntime(input: {
       })
     return initialToolSourceReady
   }
-  const toolGateway: AgentToolGateway = {
-    list: listToolHandles,
-    ready: ensureToolSourcesReady
-  }
+  const toolGateway = createToolGateway(
+    listToolHandles,
+    toolSource,
+    runToolSourceSync,
+    ensureToolSourcesReady
+  )
 
   const TOOL_SOURCE_SYNC_SHUTDOWN_TIMEOUT_MS = 1_000
   let backgroundSync: Promise<void> | null = null
@@ -436,6 +456,8 @@ export function createAgentRuntime(input: {
     clock: input.clock,
     ids,
     toolGateway,
+    ...(input.toolFilter ? { toolFilter: input.toolFilter } : {}),
+    ...(input.approvalPreviews ? { approvalPreviews: input.approvalPreviews } : {}),
     ownerId,
     toolHooks: createHostToolHooks(input.logger),
     toolErrorNormalizer: normalizeAgentToolError,
@@ -505,4 +527,18 @@ export function createAgentRuntime(input: {
     listAgentDefinitions: () =>
       createAgentDefinitionDebugMetadata(definitions, sideEffectOf, externalToolHandles)
   }
+}
+
+function hostTools(sandbox: SandboxBackend, domains: readonly AgentDomainRegistration[]) {
+  const sandboxTools = createSandboxTools(sandbox)
+  const hostToolHandles: ToolHandle[] = [...sandboxTools, ...PET_BASIC_TOOLS.map(({ handle }) => handle)]
+  const toolIds = new Set<string>([...hostToolHandles.map((tool) => tool.id), ...HARNESS_INJECTED_TOOL_IDS])
+  for (const domain of domains) {
+    for (const tool of domain.tools) {
+      if (toolIds.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)
+      toolIds.add(tool.id)
+      hostToolHandles.push(tool)
+    }
+  }
+  return { hostToolHandles, toolIds }
 }

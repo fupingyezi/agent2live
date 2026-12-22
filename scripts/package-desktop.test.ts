@@ -61,6 +61,12 @@ describe('packaged bundled skill checks', () => {
     expect(() => checks.assertBundledSkillFiles(root)).toThrow(/PACKAGED_SKILL_VERSION_MISMATCH/)
   })
 
+  it('rejects a partially bundled sandbox tool pair', () => {
+    const root = copyRepoSkill()
+    writeManifest(root, { ...manifestOf(), allowedTools: ['sandbox.execute_script'] })
+    expect(() => checks.assertBundledSkillFiles(root)).toThrow(/PACKAGED_SKILL_TOOLS_MISMATCH/)
+  })
+
   it('fails when declared instruction or reference files are missing', () => {
     const root = copyRepoSkill()
     rmSync(join(root, skillId, 'SKILL.md'))

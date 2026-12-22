@@ -40,7 +40,7 @@ function seedAgentRun(db: Database.Database, id: string): void {
        (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id, status,
         input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
         output_json, error_code, created_at, finished_at)
-     values (?, ?, null, 'test.definition', '1.0.0', 'test', ?, 'running', 'input', '{}', null, null, ?, null, null, 1, null)`
+     values (?, ?, null, 'test.definition', '1.0.0', 'test', ?, 'running', 'input', '{"input":{"sourceArtAssetId":"ast_in"}}', null, null, ?, null, null, 1, null)`
   ).run(id, `ases_seed_${id}`, id, `idem_${id}`)
 }
 
@@ -1194,4 +1194,16 @@ describe('MacSandboxManager failure diagnostics', () => {
     })
     expect(rowFor(db)).toMatchObject({ status: 'failed', exit_code: 2 })
   })
+})
+
+it('rejects an asset outside the frozen run before staging', async () => {
+  const { manager } = setup({ spawnImpl: fakeSpawn({ exitCode: 0 }) })
+  const result = await manager.run({
+    runId: 'arun_1',
+    timeoutMs: 1000,
+    script: { language: 'javascript', source: 'void 0' },
+    inputs: [{ assetId: 'ast_other', name: 'other.png' }],
+    signal: new AbortController().signal
+  })
+  expect(result).toMatchObject({ ok: false, code: 'SANDBOX_INPUT_INVALID' })
 })

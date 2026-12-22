@@ -79,6 +79,22 @@ describe('prompt suggestion output', () => {
     const output = parseSuggestionOutput(JSON.stringify({ operations: [], warnings: ['当前描述已符合要求'] }))
     expect(validateSuggestionOutput(base, output).blocks).toEqual(base.blocks)
   })
+})
+
+describe('prompt suggestion boundaries', () => {
+  it('keeps source metadata out of model JSON and links out of new drawing text', () => {
+    const url = 'https://example.org/服饰'
+    expect(() => parseSuggestionOutput(JSON.stringify({ operations: [], webSources: [{ url }] }))).toThrow()
+    const style = base.blocks.find((block) => block.id === 'style.rendering')!
+    for (const operation of [
+      { ...addOperation, block: { ...addOperation.block, text: `纱裙，参考${url}` } },
+      { op: 'replace', blockId: style.id, before: style.text, after: '纱裙，HTTPS://example.org' }
+    ]) {
+      expect(() =>
+        validateSuggestionOutput(base, parseSuggestionOutput(JSON.stringify({ operations: [operation] })))
+      ).toThrow(expect.objectContaining({ code: 'PROMPT_SUGGESTION_INVALID_OUTPUT' }))
+    }
+  })
 
   it('rejects additions in the brief namespace', () => {
     const reserved = structuredClone(addOperation) as { block: { id: string } }

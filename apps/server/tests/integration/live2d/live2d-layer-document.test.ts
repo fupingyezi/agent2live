@@ -397,7 +397,7 @@ describe('live2d layer agent registration', () => {
       id: LIVE2D_LAYERS_IMPORT_PSD_ID,
       version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
       kind: 'workflow',
-      allowedTools: [LAYERS_IMPORT_PSD_TOOL_ID],
+      allowedTools: [LAYERS_IMPORT_PSD_TOOL_ID, 'artifact.read'],
       proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
       projection: null,
       limits: {}

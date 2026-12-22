@@ -54,6 +54,14 @@ export const LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA = 'live2d-preparation-plan/
 
 export const LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA = 'live2d-preparation-ready-art/1'
 
+/** 准备阶段统一授权产物回读与联网查证；文件读写不开放。 */
+const PREPARATION_EXTRA_TOOLS = ['artifact.read', 'web.search', 'web.fetch'] as const
+
+const RESEARCH_APPROVAL_OVERRIDES = {
+  'web.search': 'never',
+  'web.fetch': 'never'
+} as const
+
 const NOT_AVAILABLE = '(none)'
 
 const NOT_FROZEN = '(unfrozen)'
@@ -560,7 +568,8 @@ export const live2dPreparationAuditScriptDefinition: WorkflowAgentDefinition = {
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'workflow',
   systemPrompt: AUDIT_SCRIPT_SYSTEM_PROMPT,
-  allowedTools: [IMAGE_INSPECT_TOOL_ID],
+  allowedTools: [IMAGE_INSPECT_TOOL_ID, ...PREPARATION_EXTRA_TOOLS],
+  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
   outputSchema: scriptAuditResultSchema,
   proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   ambiguityHandling: 'fail_with_questions',
@@ -580,7 +589,8 @@ export const live2dPreparationAuditModelDefinition: SingleAgentDefinition = {
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
   systemPrompt: AUDIT_MODEL_SYSTEM_PROMPT,
-  allowedTools: [IMAGE_INSPECT_TOOL_ID, IMAGE_OBSERVE_TOOL_ID],
+  allowedTools: [IMAGE_INSPECT_TOOL_ID, IMAGE_OBSERVE_TOOL_ID, ...PREPARATION_EXTRA_TOOLS],
+  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
   outputSchema: visionObservationSchema,
   proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
   ambiguityHandling: 'fail_with_questions',
@@ -598,7 +608,8 @@ export const live2dPreparationPlanDefinition: SingleAgentDefinition = {
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
   systemPrompt: PLAN_SYSTEM_PROMPT,
-  allowedTools: [],
+  allowedTools: [...PREPARATION_EXTRA_TOOLS],
+  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
   outputSchema: preparationPlanOutputSchema,
   proposalSchema: LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA,
   ambiguityHandling: 'fail_with_questions',
@@ -616,7 +627,8 @@ export const live2dPreparationReadyArtDefinition: SingleAgentDefinition = {
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
   systemPrompt: READY_ART_SYSTEM_PROMPT,
-  allowedTools: [IMAGE_GENERATE_TOOL_ID],
+  allowedTools: [IMAGE_GENERATE_TOOL_ID, ...PREPARATION_EXTRA_TOOLS],
+  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
   outputSchema: readyArtGenerationResultSchema,
   proposalSchema: LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA,
   ambiguityHandling: 'fail_with_questions',
@@ -634,7 +646,8 @@ export const live2dBoardPromptDefinition: SingleAgentDefinition = {
   version: LIVE2D_PREPARATION_DEFINITION_VERSION,
   kind: 'single',
   systemPrompt: BOARD_PROMPT_SYSTEM_PROMPT,
-  allowedTools: [],
+  allowedTools: [...PREPARATION_EXTRA_TOOLS],
+  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
   outputSchema: live2dBoardPromptSchema,
   outputGuard: boardPromptGuard,
   proposalSchema: LIVE2D_BOARD_PROMPT_SCHEMA,
@@ -658,7 +671,8 @@ export const live2dBoardGenerateDefinition: WorkflowAgentDefinition = {
   kind: 'workflow',
   systemPrompt:
     'Generate one single-character Live2D board main view and its reference images from the frozen prompt.',
-  allowedTools: [LIVE2D_BOARD_GENERATE_TOOL_ID],
+  allowedTools: [LIVE2D_BOARD_GENERATE_TOOL_ID, ...PREPARATION_EXTRA_TOOLS],
+  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
   outputSchema: live2dBoardGenerationSchema,
   proposalSchema: LIVE2D_BOARD_GENERATION_SCHEMA,
   ambiguityHandling: 'fail_with_questions',

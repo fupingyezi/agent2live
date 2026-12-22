@@ -454,7 +454,7 @@ export async function main(ctx) {
 
 describe('sandbox tool through the agent harness', () => {
   darwin(
-    'executes sandbox.execute_script under the default policy without approvals',
+    'executes sandbox.execute_script after preview and explicit approval',
     { timeout: 120_000 },
     async () => {
       const { db, manager } = setup({ seedParent: false })
@@ -502,7 +502,9 @@ export async function main(ctx) {
           return { text: '{"summary":"done"}', toolCalls: [], usage: null, providerRequestId: null }
         }
       }
+      const approvalPreviews = new Map<string, string>()
       const harness = createAgentHarness({
+        approvalPreviews,
         definitions: [definition],
         toolGateway: { list: () => [createSandboxExecuteTool(manager)] },
         providerGateways: gateway,
@@ -527,22 +529,12 @@ export async function main(ctx) {
           provider: { connectionId: 'conn_mock', modelId: 'mock-model' },
           idempotencyKey: 'k-sandbox-harness'
         })
-        const settled = await harness.awaitTerminal(run.id)
+        const settled = await approveAndWait(harness, approvalPreviews, scriptSource, run.id)
         expect(settled.status).toBe('completed')
         expect(settled.output).toMatchObject({ kind: 'proposal', payload: { summary: 'done' } })
         expect(steps).toBe(2)
 
-        const invocation = db
-          .prepare(
-            `select status, policy_rule from agent_tool_invocations
-             where run_id = ? and tool_id = 'sandbox.execute_script'`
-          )
-          .all(run.id)
-        expect(invocation).toEqual([{ status: 'succeeded', policy_rule: 'DEFAULT_ALLOW' }])
-        expect(
-          db.prepare('select count(*) as count from agent_approvals where run_id = ?').get(run.id)
-        ).toEqual({ count: 0 })
-
+        verifyApproval(db, run.id)
         const row = auditRow(db, run.id)
         expect(row).toMatchObject({
           backend: 'macos-sandbox-exec',
@@ -581,3 +573,32 @@ export async function main(ctx) {
     }
   )
 })
+
+async function approveAndWait(
+  harness: ReturnType<typeof createAgentHarness>,
+  approvalPreviews: Map<string, string>,
+  scriptSource: string,
+  runId: string
+) {
+  for (let i = 0; i < 200 && !approvalPreviews.size; i++)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  const [id, text] = [...approvalPreviews][0]!
+  expect(text).toContain(scriptSource)
+  await harness.decideApproval(id, 'approved')
+  const settled = await harness.awaitTerminal(runId)
+  expect(approvalPreviews.size).toBe(0)
+  return settled
+}
+
+function verifyApproval(db: Database.Database, runId: string) {
+  const invocation = db
+    .prepare(
+      `select status, policy_rule from agent_tool_invocations
+             where run_id = ? and tool_id = 'sandbox.execute_script'`
+    )
+    .all(runId)
+  expect(invocation).toEqual([{ status: 'succeeded', policy_rule: 'APPROVAL_ALWAYS' }])
+  expect(db.prepare('select count(*) as count from agent_approvals where run_id = ?').get(runId)).toEqual({
+    count: 1
+  })
+}

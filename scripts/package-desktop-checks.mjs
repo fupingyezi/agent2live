@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 export const BUNDLED_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const BUNDLED_SKILL_VERSION = '1.5.0'
+export const BUNDLED_SKILL_VERSION = '1.8.0'
 
 function fail(code, detail) {
   throw new Error(`${code}:${detail}`)
@@ -34,6 +34,12 @@ export function assertBundledSkillFiles(skillsRoot) {
   if (manifest.version !== BUNDLED_SKILL_VERSION) {
     fail('PACKAGED_SKILL_VERSION_MISMATCH', String(manifest.version ?? 'missing'))
   }
+  if (
+    !['sandbox.append_script', 'sandbox.execute_script'].every(
+      (id) => Array.isArray(manifest.allowedTools) && manifest.allowedTools.includes(id)
+    )
+  )
+    fail('PACKAGED_SKILL_TOOLS_MISMATCH', manifest.id)
   const entry = ['instructions.md', 'SKILL.md'].find((name) => existsSync(join(skillRoot, name)))
   if (entry === undefined) fail('PACKAGED_SKILL_FILES_MISSING', 'instructions.md')
   const declared = [

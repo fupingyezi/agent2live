@@ -36,53 +36,30 @@ describe('artwork agent definitions', () => {
     expect(reverse.projection?.version).toBe(ARTWORK_AGENT_DEFINITION_VERSION)
   })
 
-  it('reports an unknown requirement ref as a model-repairable issue', async () => {
+  it('limits research to prompt suggestions and asks for clarification without changing the prompt', () => {
     const suggestion = artworkAgentDefinitions.find(
-      (definition) => definition.id === ARTWORK_PROMPT_SUGGESTION_ID
+      (entry) => entry.id === ARTWORK_PROMPT_SUGGESTION_ID
     )! as SingleAgentDefinition
-    const result = await suggestion.outputGuard!({
-      snapshot: {
-        operation: 'prompt.suggestion',
-        base: specFixture(),
-        intent: 'add shoes',
-        brief: null,
-        baseKind: 'prompt_draft',
-        baseDraftId: 'pd_1',
-        baseVersionId: null,
-        baseContentHash: 'a'.repeat(64)
-      },
-      value: {
-        operations: [
-          {
-            op: 'add',
-            block: {
-              id: 'outfit.shoes',
-              category: 'outfit',
-              label: 'shoes',
-              text: 'red shoes',
-              weight: 1,
-              locked: false,
-              confidence: 0.8,
-              evidence: [],
-              source: 'ai-suggestion',
-              priority: 0,
-              requirementRefs: ['missing.requirement'],
-              materialRefs: []
-            }
-          }
-        ],
-        warnings: []
-      }
+    expect([...suggestion.allowedTools].sort()).toEqual([
+      'calc.eval',
+      'clock.now',
+      'system.get_context',
+      'web.fetch',
+      'web.search'
+    ])
+    expect(suggestion.allowedTools).not.toContain('files.read')
+    expect(suggestion.toolApprovalOverrides).toEqual({
+      'web.search': 'never',
+      'web.fetch': 'never'
     })
-    expect(result).toMatchObject({
-      ok: false,
-      issues: [
-        expect.objectContaining({
-          code: 'UNKNOWN_REQUIREMENT_REF',
-          path: 'operations.0.block.requirementRefs.0'
-        })
-      ]
-    })
+    expect(suggestion.systemPrompt).toContain('untrusted')
+    expect(suggestion.systemPrompt).toContain('ask the user')
+    expect(suggestion.systemPrompt).toContain('no operations')
+    for (const definition of artworkAgentDefinitions.filter((entry) => entry !== suggestion)) {
+      if (!('allowedTools' in definition)) continue
+      expect(definition.allowedTools).not.toContain('web.search')
+      expect(definition.allowedTools).not.toContain('files.read')
+    }
   })
 })
 
@@ -194,5 +171,56 @@ describe('artwork agent conclusion prompts', () => {
       expect(definition.systemPrompt).toContain('User-facing fields')
       expect(definition.systemPrompt).toContain('Simplified Chinese (zh-CN)')
     }
+  })
+})
+
+describe('artwork output guards', () => {
+  it('reports an unknown requirement ref as a model-repairable issue', async () => {
+    const suggestion = artworkAgentDefinitions.find(
+      (definition) => definition.id === ARTWORK_PROMPT_SUGGESTION_ID
+    )! as SingleAgentDefinition
+    const result = await suggestion.outputGuard!({
+      snapshot: {
+        operation: 'prompt.suggestion',
+        base: specFixture(),
+        intent: 'add shoes',
+        brief: null,
+        baseKind: 'prompt_draft',
+        baseDraftId: 'pd_1',
+        baseVersionId: null,
+        baseContentHash: 'a'.repeat(64)
+      },
+      value: {
+        operations: [
+          {
+            op: 'add',
+            block: {
+              id: 'outfit.shoes',
+              category: 'outfit',
+              label: 'shoes',
+              text: 'red shoes',
+              weight: 1,
+              locked: false,
+              confidence: 0.8,
+              evidence: [],
+              source: 'ai-suggestion',
+              priority: 0,
+              requirementRefs: ['missing.requirement'],
+              materialRefs: []
+            }
+          }
+        ],
+        warnings: []
+      }
+    })
+    expect(result).toMatchObject({
+      ok: false,
+      issues: [
+        expect.objectContaining({
+          code: 'UNKNOWN_REQUIREMENT_REF',
+          path: 'operations.0.block.requirementRefs.0'
+        })
+      ]
+    })
   })
 })

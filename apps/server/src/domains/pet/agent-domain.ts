@@ -5,6 +5,9 @@ export type { AgentDomainRegistration } from '../../platform/agent/contracts'
 import { AppError } from '../../platform/errors'
 import { petAgentDefinitions } from './agent-definitions'
 import type { PetService } from './pets'
+import type { AgentHarness } from '@agent2live/agent-runtime'
+import { createPetMemoryTools } from './agent-tools'
+import type { PetMemoryService } from './memory'
 
 interface BindingSnapshotRow {
   id: string
@@ -21,7 +24,10 @@ function currentBinding(db: Database.Database, petId: string): BindingSnapshotRo
               p.prompt_hash as prompt_hash, b.memory_space_id as memory_space_id
        from runtime_bindings b
        join persona_versions p on p.id = b.persona_version_id
-       where b.pet_id = ?
+       join pets pet on pet.id=b.pet_id and pet.model_id=b.model_id and pet.model_type=b.model_type
+       join memory_spaces ms on ms.id = b.memory_space_id and ms.pet_id = b.pet_id
+           and ms.model_id = b.model_id and ms.model_type = b.model_type
+         where b.pet_id = ?
        order by b.updated_at desc, b.id desc
        limit 1`
     )
@@ -36,6 +42,24 @@ function invalid(reason: string): AppError {
 export interface PetHostDomainDeps {
   db: Database.Database
   pets: PetService
+  memories?: PetMemoryService
+  getSession?: AgentHarness['getSession']
+}
+
+function memoryTools(deps: PetHostDomainDeps) {
+  const { db } = deps
+  return deps.memories && deps.getSession
+    ? createPetMemoryTools(deps.memories, deps.getSession, (snapshot) => {
+        const binding = currentBinding(db, snapshot.petId)
+        return (
+          deps.pets.get(snapshot.petId).enabled &&
+          binding?.id === snapshot.runtimeBindingId &&
+          binding.memory_space_id === snapshot.memorySpaceId &&
+          binding.persona_version_id === snapshot.personaVersionId &&
+          binding.prompt_hash === snapshot.personaPromptHash
+        )
+      })
+    : []
 }
 
 /**
@@ -48,7 +72,7 @@ export function createPetHostDomain(deps: PetHostDomainDeps): AgentDomainRegistr
   return {
     scopeKind: PET_CHAT_SCOPE_KIND,
     definitions: petAgentDefinitions,
-    tools: [],
+    tools: memoryTools(deps),
     extractUserMessage(context) {
       const message = context.message
       return typeof message === 'string' && message.trim().length > 0 ? message : null

@@ -2,6 +2,8 @@ import type Database from 'better-sqlite3'
 import {
   promptSpecSchema,
   promptSuggestionOutputSchema,
+  type WebSource,
+  type FileSource,
   type PromptSpecV2,
   type PromptSuggestionDto,
   type PromptSuggestionOutput,
@@ -44,6 +46,8 @@ interface PromptSuggestionRow {
 }
 
 export interface PromptSuggestionDeps {
+  webResearch: { sources(runId: string): WebSource[] }
+  fileGrants: { sources(runId: string): FileSource[] }
   db: Database.Database
   clock: Clock
   projects: ProjectService
@@ -281,11 +285,17 @@ export class PromptSuggestionService {
       )
       .get(agentRunId) as PromptSuggestionRow | undefined
     if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'promptSuggestion' })
+    return this.toDto(row)
+  }
+
+  private toDto(row: PromptSuggestionRow): PromptSuggestionDto {
     const stored = this.parseStoredOutput(row)
     return {
       id: row.id,
       artProjectId: row.art_project_id,
       agentRunId: row.agent_run_id,
+      webSources: this.deps.webResearch.sources(row.agent_run_id),
+      fileSources: this.deps.fileGrants.sources(row.agent_run_id),
       baseKind: row.base_kind,
       baseVersionId: row.base_version_id,
       baseDraftId: row.base_draft_id,
@@ -353,26 +363,7 @@ export class PromptSuggestionService {
       )
       .get(suggestionId) as PromptSuggestionRow | undefined
     if (!row) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'promptSuggestion' })
-    const stored = this.parseStoredOutput(row)
-    return {
-      id: row.id,
-      artProjectId: row.art_project_id,
-      agentRunId: row.agent_run_id,
-      baseKind: row.base_kind,
-      baseVersionId: row.base_version_id,
-      baseDraftId: row.base_draft_id,
-      baseDraftRevision: row.base_draft_revision,
-      baseDraftRowVersion: row.base_draft_row_version,
-      baseContentHash: row.base_content_hash,
-      operations: stored.operations,
-      warnings: stored.warnings,
-      intent: row.intent,
-      status: row.status,
-      acceptedDraftId: row.accepted_draft_id,
-      acceptedDraftRevision: row.accepted_draft_revision,
-      createdAt: row.created_at,
-      resolvedAt: row.resolved_at
-    }
+    return this.toDto(row)
   }
 
   private currentHash(row: PromptSuggestionDto): string {

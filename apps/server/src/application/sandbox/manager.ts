@@ -139,6 +139,8 @@ interface ChildOutcome {
 }
 
 export interface SandboxManagerDeps {
+  fileGrants?: import('../../platform/services/file-grants').FileGrantService
+  allowFiles?: (definitionId: string) => boolean
   dataDir: string
   db: Database.Database
   clock: Clock
@@ -795,11 +797,64 @@ async function collectSandboxGarbage(dataDir: string): Promise<void> {
   }
 }
 
-function stageInputFiles(
-  assets: SandboxManagerDeps['assets'],
-  files: SandboxInputFile[],
+function authorizedAsset(value: unknown, id: string): boolean {
+  if (typeof value !== 'object' || !value) return false
+  return Object.entries(value).some(([key, item]) =>
+    ['previewAssetId', 'pixelAssetId', 'assetId'].includes(key) ? item === id : authorizedAsset(item, id)
+  )
+}
+
+/** 仅信任宿主写入的运行快照与当前会话授权，不从模型参数推导所属范围。 */
+async function readInput(deps: SandboxManagerDeps, input: SandboxRunInput, file: SandboxInputFile) {
+  const run = deps.db
+    .prepare(
+      "select session_id,scope_kind,scope_id,definition_id,context_json from agent_runs where id=? and status='running'"
+    )
+    .get(input.runId) as
+    | {
+        session_id: string
+        scope_kind: string
+        scope_id: string
+        definition_id: string
+        context_json: string
+      }
+    | undefined
+  if (!run) throw new Error('inactive run')
+  if ('rootId' in file) {
+    if (!deps.fileGrants || !deps.allowFiles?.(run.definition_id)) throw new Error('file disabled')
+    return Buffer.from(
+      await deps.fileGrants.readText(
+        {
+          definitionId: run.definition_id,
+          sessionId: run.session_id,
+          scope: { kind: run.scope_kind, id: run.scope_id },
+          signal: input.signal
+        },
+        file.rootId,
+        file.path
+      )
+    )
+  }
+  const { input: snapshot } = JSON.parse(run.context_json)
+  if (
+    !file.assetId ||
+    !(
+      snapshot?.sourceArtAssetId === file.assetId ||
+      snapshot?.selectionMaskAssetId === file.assetId ||
+      authorizedAsset(snapshot?.documents?.layers, file.assetId) ||
+      authorizedAsset(snapshot?.boardReferenceAssets, file.assetId)
+    )
+  )
+    throw new Error('unauthorized asset')
+  return deps.assets.openContent(file.assetId).bytes
+}
+
+async function stageInputFiles(
+  deps: SandboxManagerDeps,
+  input: SandboxRunInput,
   inputDir: string
-): InputHash[] {
+): Promise<InputHash[]> {
+  const files = input.inputs
   const seen = new Set<string>()
   const hashes: InputHash[] = []
   for (const file of files) {
@@ -809,7 +864,7 @@ function stageInputFiles(
     seen.add(file.name)
     let bytes: Buffer
     try {
-      bytes = assets.openContent(file.assetId).bytes
+      bytes = await readInput(deps, input, file)
     } catch {
       throw new SandboxFailure('SANDBOX_INPUT_INVALID', 'input_asset', 'failed')
     }
@@ -1082,7 +1137,7 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
         throw new SandboxFailure('SANDBOX_PROFILE_INVALID', 'profile', 'failed')
       }
       writeFileSync(join(canonicalRoot, 'profile.sbpl'), profile)
-      inputHashes = stageInputFiles(deps.assets, input.inputs, dirs.input)
+      inputHashes = await stageInputFiles(deps, input, dirs.input)
       const scriptName = input.script.language === 'typescript' ? 'main.ts' : 'main.js'
       const entry = join(dirs.script, scriptName)
       writeFileSync(entry, input.script.source)

@@ -10,6 +10,7 @@ import { systemClock } from './platform/services/clock'
 import { createServices } from './app/container'
 import { StaticSecretResolver, type SecretResolver } from './platform/services/secret-resolver'
 import { installBundledSkills } from './application/skills/bundled'
+import { receiveFileGrant } from './application/tools/file-grant-routes'
 
 interface ParentPort {
   postMessage(message: unknown): void
@@ -23,6 +24,17 @@ const secrets: SecretResolver = parentPort
       onMessage: (listener) => parentPort.on('message', (event) => listener(event.data))
     } satisfies BrokerPort)
   : new StaticSecretResolver(new Map())
+
+function listenForFileGrants(
+  db: ReturnType<typeof openDatabase>,
+  fileGrants: ReturnType<typeof createServices>['fileGrants']
+): void {
+  parentPort?.on('message', ({ data }) => {
+    void receiveFileGrant(db, fileGrants, data).then((response) => {
+      if (response) parentPort.postMessage(response)
+    })
+  })
+}
 
 async function main(): Promise<void> {
   const config = loadConfig()
@@ -43,6 +55,7 @@ async function main(): Promise<void> {
       secrets,
       workerId: 'sidecar'
     })
+    listenForFileGrants(db, services.fileGrants)
     // 监听前完成中断扫描：不可安全恢复的运行必须在服务接受请求前收敛，扫描失败直接终止启动。
     await services.agent.sweep()
     // 崩溃后租约可能仍显示存活：首次扫描跳过它们，由 TTL 周期的补扫在过期后收敛。
@@ -68,6 +81,7 @@ async function main(): Promise<void> {
 
     // Publish the endpoint before consuming the persistent queue so the renderer can connect first.
     services.jobs.start()
+    services.userTasks.start(services.jobs)
     // 外部工具来源连接可能较慢：就绪后再后台同步，注册完成前创建的运行只看到宿主工具。
     services.agent.startToolSourceSync()
 
@@ -79,6 +93,7 @@ async function main(): Promise<void> {
       removeEndpointFile(endpointFile)
       stopLeaseSweep()
       try {
+        running.userTasks.stop()
         await running.jobs.stop()
         // Agent 循环持有存储写入：先中止并等它们退出，再关闭外部工具子进程、HTTP 与 SQLite。
         await running.agent.harness.close()

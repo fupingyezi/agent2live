@@ -8,6 +8,28 @@ import {
   type PetExtensionKind,
   type PetResourceStatus
 } from '@agent2live/contracts'
+import { toolSpecOf, toolSpecOfHandle } from '@agent2live/agent-runtime'
+import { PET_BASIC_TOOLS, UTILITIES_SERVER_ID } from '../tools/basic-tools'
+
+function builtinTools(): PetExtensionItem[] {
+  return PET_BASIC_TOOLS.map(({ name, handle }) => {
+    const spec = toolSpecOfHandle(handle)!
+    return {
+      id: handle.id,
+      name,
+      description: spec.description,
+      version: handle.version,
+      contentHash: hashCanonical({ version: handle.version, ...toolSpecOf(spec) }),
+      extensionKind: 'tool',
+      source: 'builtin',
+      status: 'ready',
+      enabled: true,
+      readOnly: true,
+      approval: spec.approval,
+      rowVersion: 1
+    }
+  })
+}
 
 interface CatalogOptions {
   db: Database.Database
@@ -79,6 +101,12 @@ function mcpStatus(status: McpConnectionStatus): PetResourceStatus {
     case 'failed':
       return 'unavailable'
   }
+}
+
+function mcpDescription(row: McpServerRow): string {
+  return row.source === 'builtin' && row.id === UTILITIES_SERVER_ID
+    ? '单位换算、颜色转换、图片尺寸计算'
+    : 'MCP 服务'
 }
 
 function mcpContentHash(row: McpServerRow): string {
@@ -170,7 +198,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
         extensionKind: 'mcp',
         source: row.source,
         name: row.name,
-        description: 'MCP 服务',
+        description: mcpDescription(row),
         transport: row.transport,
         connectionStatus: row.connection_status,
         toolCount: row.tool_count,
@@ -225,7 +253,7 @@ export function createPetExtensionCatalog(options: CatalogOptions): PetExtension
   }
 
   async function list(): Promise<PetExtensionItem[]> {
-    return [...customTools(), ...mcpServers(), ...skills()]
+    return [...builtinTools(), ...customTools(), ...mcpServers(), ...skills()]
   }
 
   return {

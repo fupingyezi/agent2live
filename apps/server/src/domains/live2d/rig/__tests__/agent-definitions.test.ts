@@ -38,7 +38,7 @@ describe('live2d rig optimize definition', () => {
     expect(validateAgentDefinition(live2dRigOptimizeDefinition)).toEqual([])
     expect(live2dRigOptimizeDefinition.allowedTools).toEqual([...RIG_OPTIMIZE_TOOL_IDS])
     expect(live2dRigOptimizeDefinition.allowedTools).toContain(RIG_VALIDATE_TOOL_ID)
-    expect(live2dRigOptimizeDefinition.mcpServers).toEqual(['psd2live'])
+    expect(live2dRigOptimizeDefinition.mcpServers).toEqual(['psd2live', 'a2l-utilities'])
     expect('pipeline' in live2dRigOptimizeDefinition).toBe(false)
     expect('allowedChildren' in live2dRigOptimizeDefinition).toBe(false)
     expect(live2dRigAgentDefinitions.map((definition) => definition.id)).toEqual([LIVE2D_RIG_OPTIMIZE_ID])

@@ -14,6 +14,7 @@ import {
   type ContextSection,
   type SingleAgentDefinition
 } from '@agent2live/agent-runtime'
+import { CALCULATOR_ID, UTILITIES_SERVER_ID } from '../../../application/tools/basic-tools'
 import { RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_READ_STATE_TOOL_ID } from './agent-tools'
 
 export const LIVE2D_RIG_OPTIMIZE_ID = 'live2d.rig.optimize'
@@ -21,6 +22,7 @@ export const LIVE2D_RIG_OPTIMIZE_ID = 'live2d.rig.optimize'
 export const LIVE2D_RIG_AGENT_DEFINITION_VERSION = '3.1.0'
 
 export const RIG_OPTIMIZE_TOOL_IDS = [
+  CALCULATOR_ID,
   RIG_READ_STATE_TOOL_ID,
   RIG_PREVIEW_PROPOSALS_TOOL_ID,
   RIG_VALIDATE_TOOL_ID,
@@ -208,7 +210,7 @@ export const live2dRigOptimizeDefinition: SingleAgentDefinition = {
   kind: 'single',
   systemPrompt: RIG_OPTIMIZE_SYSTEM_PROMPT,
   allowedTools: [...RIG_OPTIMIZE_TOOL_IDS],
-  mcpServers: ['psd2live'],
+  mcpServers: ['psd2live', UTILITIES_SERVER_ID],
   outputSchema: live2dRigAgentProposalSchema,
   proposalSchema: LIVE2D_RIG_AGENT_PROPOSAL_SCHEMA,
   ambiguityHandling: 'fail_with_questions',

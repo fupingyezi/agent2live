@@ -35,6 +35,7 @@ import {
   type ContextSection,
   type SingleAgentDefinition
 } from '@agent2live/agent-runtime'
+import { CALCULATOR_ID } from '../../../application/tools/basic-tools'
 import {
   LAYERS_DECOMPOSE_TOOL_ID,
   LAYERS_IMPORT_PSD_TOOL_ID,
@@ -66,11 +67,11 @@ export const LIVE2D_LAYERS_IMPORT_PSD_ID = 'live2d.layers.import_psd'
 export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
 
 /** 图层功能区定义共用同一个版本号，升级时整区一起走。 */
-export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '7.0.0'
+export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '7.2.0'
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.5.0'
+export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.8.0'
 
 export const LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA = LIVE2D_LAYER_DOCUMENT_SCHEMA
 
@@ -79,6 +80,7 @@ export const LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA = LIVE2D_LAYER_DECOMPOSITIO
 /** 图层优化 Agent 可用的工具集与打包 Skill 清单声明的工具逐项一致。 */
 /** 图层状态 Agent 可用的工具集：读取文档与角色板参考、预览校验与逐次审批的生图。 */
 export const LAYER_STATE_TOOL_IDS = [
+  'artifact.read',
   LAYER_DOCUMENT_READ_TOOL_ID,
   BOARD_LIST_TOOL_ID,
   BOARD_VIEW_TOOL_ID,
@@ -88,8 +90,12 @@ export const LAYER_STATE_TOOL_IDS = [
 ] as const
 
 export const LAYER_OPTIMIZE_TOOL_IDS = [
+  'sandbox.append_script',
+  'sandbox.execute_script',
+  CALCULATOR_ID,
   SKILL_READ_INSTRUCTIONS_TOOL_ID,
   SKILL_READ_REFERENCE_TOOL_ID,
+  'artifact.read',
   LAYER_DOCUMENT_READ_TOOL_ID,
   LAYER_SELECTION_INSPECT_TOOL_ID,
   LAYER_LOCATE_TOOL_ID,
@@ -578,7 +584,7 @@ export const live2dLayerImportPsdDefinition: AgentDefinition = {
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   kind: 'workflow',
   systemPrompt: IMPORT_PSD_SYSTEM_PROMPT,
-  allowedTools: [LAYERS_IMPORT_PSD_TOOL_ID],
+  allowedTools: [LAYERS_IMPORT_PSD_TOOL_ID, 'artifact.read'],
   outputSchema: live2dLayerDocumentStateSchema,
   proposalSchema: LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA,
   ambiguityHandling: 'fail_with_questions',
@@ -598,7 +604,7 @@ export const live2dLayerDecomposeDefinition: AgentDefinition = {
   version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   kind: 'workflow',
   systemPrompt: DECOMPOSE_SYSTEM_PROMPT,
-  allowedTools: [LAYERS_DECOMPOSE_TOOL_ID],
+  allowedTools: [LAYERS_DECOMPOSE_TOOL_ID, 'artifact.read'],
   outputSchema: live2dLayerDecompositionSchema,
   proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
   ambiguityHandling: 'fail_with_questions',

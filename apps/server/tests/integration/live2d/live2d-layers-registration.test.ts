@@ -168,7 +168,7 @@ describe('live2d layers decomposition registration', () => {
       id: LIVE2D_LAYERS_DECOMPOSE_ID,
       version: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
       kind: 'workflow',
-      allowedTools: [LAYERS_DECOMPOSE_TOOL_ID],
+      allowedTools: [LAYERS_DECOMPOSE_TOOL_ID, 'artifact.read'],
       proposalSchema: LIVE2D_LAYERS_DECOMPOSE_PROPOSAL_SCHEMA,
       projection: null,
       limits: {}

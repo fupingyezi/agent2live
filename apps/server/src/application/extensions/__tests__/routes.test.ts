@@ -213,3 +213,24 @@ describe('extension routes', () => {
     expect(app.db.prepare('select count(*) as count from mcp_servers').get()).toEqual({ count: 0 })
   })
 })
+
+it('exposes ready local tools and rejects writes to their settings', async () => {
+  app = await createTestApp()
+  const body = (await request('/api/v1/extensions/pet-resources')).json()
+  expect(body.tools.builtin.map((item: { id: string }) => item.id).sort()).toEqual([
+    'calc.eval',
+    'clock.now',
+    'system.get_context'
+  ])
+  for (const item of body.tools.builtin) {
+    expect(item).toMatchObject({ readOnly: true, enabled: true, approval: 'never', status: 'ready' })
+  }
+  const denied = await request('/api/v1/extensions/tools/calc.eval', {
+    method: 'PATCH',
+    payload: {
+      enabled: false,
+      contentHash: body.tools.builtin.find((item: { id: string }) => item.id === 'calc.eval').contentHash
+    }
+  })
+  expect(denied.json().error.code).toBe('PET_RESOURCE_SCOPE_DENIED')
+})

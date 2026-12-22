@@ -163,7 +163,7 @@ describe('live2d layer agent definitions', () => {
     expect(instructions).toContain('layer.validate')
     expect(instructions).toContain('evidence')
     expect(instructions).not.toContain('live2d-layer-script/3')
-    expect(instructions).not.toContain('sandbox.execute_script')
+    expect(instructions).toContain('sandbox.execute_script')
     const patchSchema = skillText('references/patch-schema.md')
     expect(patchSchema).toContain('operations')
     expect(patchSchema).toContain('replace_layer_pixels')
@@ -273,15 +273,19 @@ describe('live2d layer agent tools', () => {
 })
 
 describe('live2d layer operator registration', () => {
-  it('registers host operators and the validator without sandbox tools', async () => {
+  it('offers sandbox tools only to the optimizer alongside preview and validation', async () => {
     expect(live2dLayerOptimizeDefinition.allowedTools).toContain(LAYER_REFERENCE_TOOL_ID)
     expect(live2dLayerOptimizeDefinition.allowedTools).toContain(LAYER_INTERSECT_MASK_TOOL_ID)
     expect(live2dLayerOptimizeDefinition.allowedTools).toContain(LAYER_SPLIT_BY_COLOR_TOOL_ID)
     expect(live2dLayerOptimizeDefinition.allowedTools).toContain(LAYER_SPLIT_BY_OCCLUSION_TOOL_ID)
     expect(live2dLayerOptimizeDefinition.allowedTools).toContain(LAYER_SPLIT_BY_PATH_TOOL_ID)
     expect(live2dLayerOptimizeDefinition.allowedTools).toContain(LAYER_VALIDATE_TOOL_ID)
-    expect(live2dLayerOptimizeDefinition.allowedTools).not.toContain('sandbox.execute_script')
-    expect(live2dLayerOptimizeDefinition.allowedTools).not.toContain('sandbox.append_script')
+    expect(live2dLayerOptimizeDefinition.allowedTools).toContain('sandbox.execute_script')
+    expect(live2dLayerOptimizeDefinition.allowedTools).toContain('sandbox.append_script')
+    for (const definition of live2dLayerAgentDefinitions) {
+      if (definition.kind === 'pipeline' || definition.id === LIVE2D_LAYERS_OPTIMIZE_ID) continue
+      expect(definition.allowedTools.some((id) => id.startsWith('sandbox.'))).toBe(false)
+    }
 
     const ctx = await createTestApp()
     try {

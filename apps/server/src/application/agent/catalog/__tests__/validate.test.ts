@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { HARNESS_BUILTIN_TOOL_IDS, SKILL_TOOL_IDS, type AgentDefinition } from '@agent2live/agent-runtime'
 import { live2dAgentDefinitions } from '../../../../domains/live2d'
 import { artworkAgentDefinitions } from '../../../../domains/artwork'
+import { petAgentDefinitions } from '../../../../domains/pet'
 import { coreAgentDefinitions } from '../index'
 import { assertValidAgentCatalog, formatAgentCatalogIssues, validateAgentCatalog } from '../validate'
 
@@ -54,6 +55,22 @@ function child(id: string): AgentDefinition {
 /** 生产环境真实注册的工具 id：宿主工具加运行时内置工具。 */
 const PRODUCTION_TOOL_IDS = [
   ...HARNESS_BUILTIN_TOOL_IDS,
+  'files.list',
+  'files.search',
+  'files.read',
+  'web.search',
+  'web.fetch',
+  'memory.search',
+  'memory.get',
+  'memory.propose_update',
+  'task.create',
+  'task.list',
+  'task.update',
+  'task.schedule',
+  'task.cancel',
+  'calc.eval',
+  'clock.now',
+  'system.get_context',
   'sandbox.append_script',
   'sandbox.execute_script',
   'artwork.image.generate',
@@ -82,10 +99,17 @@ const PRODUCTION_TOOL_IDS = [
   'rig.validate'
 ]
 
+const PRODUCTION_DEFINITIONS = [
+  ...coreAgentDefinitions,
+  ...artworkAgentDefinitions,
+  ...live2dAgentDefinitions,
+  ...petAgentDefinitions
+]
+
 describe('validateAgentCatalog', () => {
   it('accepts the catalog that production actually registers', () => {
     const issues = validateAgentCatalog({
-      definitions: [...coreAgentDefinitions, ...artworkAgentDefinitions, ...live2dAgentDefinitions],
+      definitions: PRODUCTION_DEFINITIONS,
       toolIds: PRODUCTION_TOOL_IDS,
       skillToolIds: SKILL_TOOL_IDS
     })

@@ -37,6 +37,7 @@ export interface PetMemoryExtractResult {
 
 export interface PetMemoryExtractServiceDeps {
   agent: Pick<AgentHarness, 'getRun' | 'getSession' | 'ensureSession' | 'createRun' | 'awaitTerminal'>
+  memoryEnabled?: () => boolean
   memories: PetMemoryService
   events: EventStore
 }
@@ -70,24 +71,32 @@ function chatExchangeOf(
   return { messageId, userText, assistantText }
 }
 
+function assertSource(
+  payload: PetMemoryExtractPayload,
+  source: Awaited<ReturnType<AgentHarness['getRun']>>
+): asserts source is NonNullable<typeof source> {
+  if (
+    source === null ||
+    source.sessionId !== payload.sessionId ||
+    source.definitionId !== PET_DIRECT_CHAT_ID ||
+    source.scope.kind !== 'pet' ||
+    source.scope.id !== payload.petId ||
+    source.status !== 'completed'
+  ) {
+    throw new Error('source run does not belong to the pet chat session')
+  }
+}
+
 /** 抽取任务只消费已完成的 Direct Chat run；模型抽取失败不会回写聊天结果。 */
 export class PetMemoryExtractService {
   constructor(private readonly deps: PetMemoryExtractServiceDeps) {}
 
   async extract(payload: PetMemoryExtractPayload, signal: AbortSignal): Promise<PetMemoryExtractResult> {
+    if (this.deps.memoryEnabled?.() === false) return { created: 0 }
     const ids: RequestIds = { requestId: newId('request'), traceId: newId('trace') }
     try {
       const source = await this.deps.agent.getRun(payload.runId)
-      if (
-        source === null ||
-        source.sessionId !== payload.sessionId ||
-        source.definitionId !== PET_DIRECT_CHAT_ID ||
-        source.scope.kind !== 'pet' ||
-        source.scope.id !== payload.petId ||
-        source.status !== 'completed'
-      ) {
-        throw new Error('source run does not belong to the pet chat session')
-      }
+      assertSource(payload, source)
       const session = await this.deps.agent.getSession(payload.sessionId)
       if (session === null || session.scope?.kind !== 'pet' || session.scope.id !== payload.petId) {
         throw new Error('source session does not belong to the pet')
@@ -133,11 +142,13 @@ export class PetMemoryExtractService {
         throw new Error('memory extraction run did not return a proposal')
       }
       const output = petMemoryExtractOutputSchema.parse(settled.output.payload)
+      if (this.deps.memoryEnabled?.() === false) return { created: 0 }
       let created = 0
       for (const candidate of output.candidates) {
         this.deps.memories.createCandidate(
           payload.petId,
           {
+            expectedSpaceId: sourceContext.memorySpaceId,
             kind: candidate.kind,
             content: candidate.content,
             sourceKind: 'chat',

@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { buildApp } from '../../../src/app/app'
-import { EventStore } from '../../../src/platform/events/store'
 import { createServices } from '../../../src/app/container'
 import { StaticSecretResolver } from '../../../src/platform/services/secret-resolver'
 import { createTestDatabase } from '../../helpers/app'
@@ -21,6 +20,7 @@ const SERVICE_KEYS = [
   'extensions',
   'externalAgents',
   'externalTasks',
+  'fileGrants',
   'forks',
   'generations',
   'idempotency',
@@ -66,21 +66,35 @@ const SERVICE_KEYS = [
   'skills',
   'submissions',
   'suggestions',
+  'toolSettings',
+  'userTasks',
   'versions',
+  'webResearch',
   'withEvents'
+] as const
+
+const assistantRoutes = [
+  ['GET', '/api/v1/agent-tool-settings'],
+  ['PATCH', '/api/v1/agent-tool-settings'],
+  ['GET', '/api/v1/agent-tool-reviews'],
+  ['GET', '/api/v1/extensions/web-research'],
+  ['GET', '/api/v1/file-grants'],
+  ['GET', '/api/v1/user-tasks/:kind/:id'],
+  ['GET', '/api/v1/agent-runs/:runId/web-sources'],
+  ['PATCH', '/api/v1/extensions/web-research'],
+  ['DELETE', '/api/v1/file-grants/:rootId']
 ] as const
 
 describe('phase 1 production wiring', () => {
   it('constructs the complete container and registers every public route', async () => {
     const fixture = createTestDatabase()
-    const events = new EventStore(fixture.db, () => fixture.clock.now())
+    const events = fixture.eventStore
     const services = createServices({
       db: fixture.db,
       dataDir: fixture.dataDir,
       events,
       clock: fixture.clock,
-      secrets: new StaticSecretResolver(new Map()),
-      workerId: 'wiring-test'
+      secrets: new StaticSecretResolver(new Map())
     })
     const app = buildApp({
       token: 'test-token-0123456789',
@@ -211,6 +225,7 @@ describe('phase 1 production wiring', () => {
         ['GET', '/api/v1/characters/:id/backups'],
         ['GET', '/api/v1/backups/:backupId'],
         ['GET', '/api/v1/backups/:backupId/download'],
+        ...assistantRoutes,
         ['POST', '/api/v1/agent-runs'],
         ['GET', '/api/v1/agent-runs/:id'],
         ['POST', '/api/v1/agent-runs/:id/interrupt'],

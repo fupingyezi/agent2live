@@ -65,6 +65,8 @@ import { createFileArtifactStore } from '../application/agent/artifacts'
 import { PET_BUILTIN_AGENTS } from '../application/agent/builtins'
 import { createExternalAgentService, type ExternalAgentService } from '../application/agent/external-agents'
 import { createExternalTaskSourceAdapters } from '../application/agent/external-task-sources'
+import { PET_BASIC_TOOL_IDS } from '../application/tools/basic-tools'
+import { utilitiesSource } from '../application/tools/utilities'
 import { createMcpClientFactory } from '../application/mcp/client'
 import {
   createToolSourceService,
@@ -73,6 +75,12 @@ import {
 } from '../application/mcp/tool-server'
 import { createDiskSkillStore, type DiskSkillStore } from '../application/skills/store'
 import { createSkillInstaller, type SkillInstaller } from '../application/skills/installer'
+import { FileGrantService } from '../platform/services/file-grants'
+import { createFileTools } from '../application/tools/files'
+import { createWebResearch } from '../application/tools/web'
+import { createToolSettings } from '../application/tools/tool-settings'
+import { UserTaskService, USER_TASK_JOB_TYPE } from '../application/tools/user-tasks'
+import { createUserTaskTools } from '../application/tools/user-task-tools'
 import { createMacSandboxManager } from '../application/sandbox/manager'
 import { createExtensionManagementService, type ExtensionManagementService } from '../application/extensions'
 import { createCustomToolService, type CustomToolService } from '../application/extensions/custom-tools'
@@ -152,6 +160,7 @@ import {
   createPetHostDomain,
   createPetMemoryExtractJob,
   ExternalTaskService,
+  type ExternalTaskServiceDeps,
   PetChatService,
   PetLaunchService,
   PetMemoryExtractService,
@@ -229,6 +238,10 @@ export interface ServiceDeps {
 }
 
 export interface Services {
+  fileGrants: FileGrantService
+  webResearch: ReturnType<typeof createWebResearch>
+  userTasks: UserTaskService
+  toolSettings: ReturnType<typeof createToolSettings>
   blobs: BlobStore
   assets: AssetService
   audit: AuditService
@@ -323,6 +336,57 @@ function isPsdRejection(error: unknown): boolean {
   return typeof code === 'string' && PSD_FAILURE_CODES.has(code)
 }
 
+function validateDomains(
+  agentDomains: Parameters<typeof collectAgentDefinitions>[0],
+  moreTools: readonly { id: string }[]
+) {
+  return assertValidAgentCatalog({
+    definitions: collectAgentDefinitions(agentDomains),
+    toolIds: [
+      SANDBOX_APPEND_SCRIPT_TOOL_ID,
+      SANDBOX_EXECUTE_TOOL_ID,
+      ...HARNESS_BUILTIN_TOOL_IDS,
+      ...PET_BASIC_TOOL_IDS,
+      ...moreTools.map((tool) => tool.id),
+      ...agentDomains.flatMap((domain) => domain.tools.map((tool) => tool.id))
+    ],
+    skillToolIds: SKILL_TOOL_IDS
+  })
+}
+
+function createAssistantServices(
+  deps: ServiceDeps,
+  toolSource: ReturnType<typeof createMcpServices>['toolSource'],
+  sandbox: SandboxBackend,
+  fileGrants: FileGrantService,
+  permissions: PermissionPolicyService,
+  idempotency: IdempotencyService
+) {
+  const { db, clock } = deps
+  const webResearch = createWebResearch({ db, toolSource })
+  const userTasks = new UserTaskService({ db, clock, idempotency })
+  const toolSettings = createToolSettings({
+    db,
+    files: fileGrants,
+    web: webResearch,
+    sandbox,
+    permission: (key) => permissions.decisionOf(key)
+  })
+  const moreTools = [...createFileTools(fileGrants), ...webResearch.tools, ...createUserTaskTools(userTasks)]
+  return { webResearch, userTasks, toolSettings, moreTools }
+}
+
+function createExternalTasks(deps: ExternalTaskServiceDeps): ExternalTaskService {
+  const externalTasks = new ExternalTaskService(deps)
+  for (const adapter of createExternalTaskSourceAdapters()) {
+    const status = adapter.status()
+    if (!status.available && status.reasonCode !== null) {
+      externalTasks.markSourceUnavailable(status.source, status.reasonCode)
+    }
+  }
+  return externalTasks
+}
+
 export function createServices(deps: ServiceDeps): Services {
   const { db, clock, events, secrets } = deps
   // 伪 Binder 与伪预览共享同一开关：两者都在构建/绑定执行时读取黄金模型与本地图片。
@@ -375,9 +439,12 @@ export function createServices(deps: ServiceDeps): Services {
   const artifacts = createFileArtifactStore({ dataDir: deps.dataDir, clock })
   const ids = { next: (kind: Parameters<typeof newId>[0]) => newId(kind) }
   // 沙箱管理器与运行时共享同一 artifact 存储：证据 artifact 与运行快照落在同一内容寻址空间。
-  const sandbox =
+  const fileGrants = new FileGrantService()
+  const sandbox: SandboxBackend =
     deps.sandbox ??
     createMacSandboxManager({
+      fileGrants,
+      allowFiles: (id): boolean => toolSettings.enabled(id, 'files'),
       dataDir: deps.dataDir,
       db,
       clock,
@@ -608,11 +675,10 @@ export function createServices(deps: ServiceDeps): Services {
   })
   const live2dRigPreview: RigPreviewAdapter =
     deps.rigPreview ?? psd2live?.preview ?? createFakeRigPreview({ assets })
-  const { toolSourceLog, toolSource, extensions, mcpImports } = createMcpServices(
-    deps,
-    ids,
-    psd2live?.sources ?? []
-  )
+  const { toolSourceLog, toolSource, extensions, mcpImports } = createMcpServices(deps, ids, [
+    ...(psd2live?.sources ?? []),
+    utilitiesSource
+  ])
   const live2dRigAgentTools = createRigAgentToolHandles({
     documents: live2dDocuments,
     assets,
@@ -657,20 +723,25 @@ export function createServices(deps: ServiceDeps): Services {
     characters,
     briefs
   })
-  const petDomain = createPetHostDomain({ db, pets })
+  const { webResearch, userTasks, toolSettings, moreTools } = createAssistantServices(
+    deps,
+    toolSource,
+    sandbox,
+    fileGrants,
+    permissions,
+    idempotency
+  )
+  const petMemories = new PetMemoryService({ db, clock, events, audit })
+  const petDomain = createPetHostDomain({
+    db,
+    pets,
+    memories: petMemories,
+    getSession: (sessionId: string) => agent.harness.getSession(sessionId)
+  })
   // 组合根是唯一知道全部域的地方：定义的每个白名单工具都必须在这里真的注册过，
   // 否则运行会在第一次调用该工具时才发现，而那时用户已经等了整个上下文。
   const agentDomains = [artworkDomain, live2dDomain, petDomain]
-  const catalogIssues = assertValidAgentCatalog({
-    definitions: collectAgentDefinitions(agentDomains),
-    toolIds: [
-      SANDBOX_APPEND_SCRIPT_TOOL_ID,
-      SANDBOX_EXECUTE_TOOL_ID,
-      ...HARNESS_BUILTIN_TOOL_IDS,
-      ...agentDomains.flatMap((domain) => domain.tools.map((tool) => tool.id))
-    ],
-    skillToolIds: SKILL_TOOL_IDS
-  })
+  const catalogIssues = validateDomains(agentDomains, moreTools)
   warnAgentCatalogIssues(toolSourceLog, catalogIssues)
   const agent = createAgentRuntime({
     db,
@@ -684,7 +755,9 @@ export function createServices(deps: ServiceDeps): Services {
     baseVerifier: createServerBaseVerifier({ drafts }),
     permissionResolver: (capability) => permissions.decisionOf(capability),
     toolSource,
-    extraTools: () => customTools.currentHandles(),
+    toolFilter: toolSettings.filter,
+    approvalPreviews: toolSettings.previews,
+    extraTools: () => [...moreTools, ...customTools.currentHandles()],
     audit,
     logger: toolSourceLog,
     domains: agentDomains
@@ -721,6 +794,8 @@ export function createServices(deps: ServiceDeps): Services {
     agent
   })
   const suggestions = new PromptSuggestionService({
+    webResearch,
+    fileGrants,
     db,
     clock,
     projects,
@@ -957,15 +1032,10 @@ export function createServices(deps: ServiceDeps): Services {
     pets,
     previews: live2dModelPreviews
   })
-  const petMemories = new PetMemoryService({ db, clock, events, audit })
-  const externalTasks = new ExternalTaskService({ db, clock, events, audit, pets })
-  for (const adapter of createExternalTaskSourceAdapters()) {
-    const status = adapter.status()
-    if (!status.available && status.reasonCode !== null) {
-      externalTasks.markSourceUnavailable(status.source, status.reasonCode)
-    }
-  }
+
+  const externalTasks = createExternalTasks({ db, clock, events, audit, pets })
   const petMemoryExtract = new PetMemoryExtractService({
+    memoryEnabled: () => toolSettings.enabled('pet.direct_chat', 'memory'),
     agent: agent.harness,
     memories: petMemories,
     events
@@ -986,6 +1056,7 @@ export function createServices(deps: ServiceDeps): Services {
   })
 
   const handlers = new Map<string, JobDefinition>(deps.jobHandlers ?? [])
+  handlers.set(USER_TASK_JOB_TYPE, userTasks.job())
   handlers.set(BACKUP_JOB_TYPE, createCharacterBackupJob(backups))
   handlers.set(PET_MEMORY_EXTRACT_JOB_TYPE, createPetMemoryExtractJob(petMemoryExtract))
   const jobs = new JobEngine({
@@ -997,6 +1068,7 @@ export function createServices(deps: ServiceDeps): Services {
   })
   // chat 服务只经共享 Harness 创建运行；人格、记忆、时间与模型都在服务端解析。
   const petChat = new PetChatService({
+    memoryEnabled: () => toolSettings.enabled('pet.direct_chat', 'memory'),
     db,
     clock,
     events,
@@ -1026,6 +1098,10 @@ export function createServices(deps: ServiceDeps): Services {
   handlers.set(LIVE2D_MODEL_BUILD_JOB_TYPE, createLive2DBuildJob(live2dBuildJobs))
 
   return {
+    webResearch,
+    fileGrants,
+    toolSettings,
+    userTasks,
     blobs,
     assets,
     audit,

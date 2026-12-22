@@ -24,7 +24,17 @@ describe('agentDebugChatDefinition', () => {
       id: AGENT_DEBUG_CHAT_ID,
       version: AGENT_DEBUG_CHAT_VERSION,
       kind: 'single',
-      allowedTools: ['agent.ask_user'],
+      allowedTools: expect.arrayContaining([
+        'agent.ask_user',
+        'clock.now',
+        'calc.eval',
+        'system.get_context',
+        'web.search',
+        'files.read',
+        'task.create',
+        'sandbox.execute_script'
+      ]),
+      mcpServers: ['a2l-utilities'],
       ambiguityHandling: 'ask'
     })
     expect(validateAgentDefinition(agentDebugChatDefinition)).toEqual([])

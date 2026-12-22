@@ -14,6 +14,8 @@ function setup() {
   return fixture
 }
 
+const BUILTIN_TOOL_KEYS = ['tool:clock.now', 'tool:calc.eval', 'tool:system.get_context']
+
 describe('pet extension catalog', () => {
   it('projects only explicit pet built-ins and custom resources', async () => {
     const { db } = setup()
@@ -95,8 +97,8 @@ describe('pet extension catalog', () => {
       builtinSkillIds: []
     })
     const items = await catalog.list()
-
     expect(items.map((item) => `${item.extensionKind}:${item.id}`)).toEqual([
+      ...BUILTIN_TOOL_KEYS,
       'tool:project-summary',
       'mcp:pet-builtin',
       'mcp:remote-tools',
@@ -142,7 +144,7 @@ describe('pet extension catalog', () => {
       builtinMcpServerIds: [],
       builtinSkillIds: []
     })
-    expect((await catalog.list())[0]).toMatchObject({
+    expect(await catalog.find('mcp', 'remote-tools')).toMatchObject({
       id: 'remote-tools',
       status: 'reauthorization_required',
       enabled: false

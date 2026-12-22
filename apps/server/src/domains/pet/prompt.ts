@@ -5,7 +5,7 @@ const MAX_PROMPT_CHARS = 16_000
 export const PET_CHAT_RUNTIME_ACTIONS = [
   'Reply in Simplified Chinese unless the user writes another language.',
   'Keep replies short and natural for a desktop chat bubble.',
-  'Do not use markdown fences, tool calls, or claim unlisted memories.',
+  'Keep tool calls out of the final message. Do not use markdown fences or claim unlisted memories.',
   'Return exactly one JSON object matching the message output contract.'
 ].join('\n')
 
