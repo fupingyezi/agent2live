@@ -163,8 +163,13 @@ describe('Pet hover menu', () => {
     canvas.focus()
     await waitFor(() => expect(menu).not.toHaveAttribute('aria-hidden'))
     expect(screen.getByRole('button', { name: '聊天' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '任务状态' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '任务状态' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '完整对话' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: '任务状态' }))
+    expect(await screen.findByRole('button', { name: '外部任务' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '我的待办' }))
+    expect(await screen.findByLabelText('待办标题')).toBeEnabled()
+    expect(screen.queryByText('任务状态暂不可用')).not.toBeInTheDocument()
   })
 
   it('anchors the menu above the model head', async () => {

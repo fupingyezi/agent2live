@@ -1,3 +1,4 @@
+import { ProjectTasks } from '@renderer/shared'
 import React, { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -234,12 +235,7 @@ export const ArtWorkbench: React.FC<ArtWorkbenchProps> = ({
         title={title}
         subtitle={characterTitle}
         onBack={onBack}
-        actions={
-          <WorkbenchMoreMenu
-            onOpenProjectInfo={modals.openProjectInfo}
-            onOpenVersionHistory={modals.openVersionHistory}
-          />
-        }
+        actions={<ProjectActions projectId={project.id} modals={modals} />}
       />
       <div className={styles['wb3-body']!}>
         {viewState.view === 'prompt' ? (
@@ -401,3 +397,18 @@ export const ArtWorkbench: React.FC<ArtWorkbenchProps> = ({
     </section>
   )
 }
+
+interface ProjectActionsProps {
+  projectId: string
+  modals: ReturnType<typeof usePromptModals>
+}
+
+const ProjectActions: React.FC<ProjectActionsProps> = ({ projectId, modals }) => (
+  <>
+    <ProjectTasks key={projectId} projectId={projectId} />
+    <WorkbenchMoreMenu
+      onOpenProjectInfo={modals.openProjectInfo}
+      onOpenVersionHistory={modals.openVersionHistory}
+    />
+  </>
+)

@@ -1,9 +1,11 @@
-import { app, dialog, ipcMain } from 'electron'
+import { app, dialog, ipcMain, shell } from 'electron'
+import { resolveWebSource } from './web-source'
 import { readFile } from 'node:fs/promises'
 import { IPC_CHANNELS, type PetWindowBoundsInput } from '@desktop/shared'
 import { isId, petWindowConfigSchema } from '@agent2live/contracts'
 import { getStudioWindow, showStudioWindow } from './windows/studio-window'
-import { getSidecarInfo } from './sidecar/lifecycle'
+import { getSidecarInfo, grantSelectedDirectory } from './sidecar/lifecycle'
+import { fileGrantTargetSchema } from '@agent2live/contracts'
 import { secretRefSchema, secretStoreSchema } from './secrets/schema'
 import { getSecretVault } from './secrets/secret-vault'
 import { storeCubismCore } from './live2d/cubism-core'
@@ -34,7 +36,36 @@ function assertStudioSender(senderId: number): void {
   }
 }
 
+function registerFilePicker(): void {
+  ipcMain.handle(IPC_CHANNELS.selectFileDirectory, async (event, raw: unknown) => {
+    assertStudioSender(event.sender.id)
+    const studio = getStudioWindow()
+    if (!studio) throw new Error('FORBIDDEN')
+    const target = fileGrantTargetSchema.parse(raw)
+    const title =
+      target.definitionId === 'artwork.prompt.suggestion'
+        ? '授权所选项目的提示词助手读取目录'
+        : target.definitionId === 'pet.direct_chat'
+          ? '授权所选桌宠会话读取目录'
+          : '授权所选调试会话读取目录'
+    const result = await dialog.showOpenDialog(studio, {
+      title,
+      buttonLabel: '允许读取',
+      properties: ['openDirectory']
+    })
+    const directory = result.filePaths[0]
+    if (result.canceled || !directory) return 'cancelled'
+    assertStudioSender(event.sender.id)
+    return (await grantSelectedDirectory(directory, target)) ? 'granted' : 'failed'
+  })
+}
+
 export function registerWindowIpc(): void {
+  ipcMain.handle(IPC_CHANNELS.openWebSource, async (event, runId: unknown, sourceId: unknown) => {
+    assertStudioSender(event.sender.id)
+    const url = await resolveWebSource(getSidecarInfo(), runId, sourceId)
+    await shell.openExternal(url)
+  })
   ipcMain.handle(IPC_CHANNELS.getWindowState, (event) => {
     assertPetSender(event.sender.id)
     return getPetWindowController().getState()
@@ -80,6 +111,7 @@ export function registerWindowIpc(): void {
     assertPetSender(event.sender.id)
     showStudioWindow()
   })
+  registerFilePicker()
   ipcMain.handle(IPC_CHANNELS.selectCubismCore, async (event) => {
     assertStudioSender(event.sender.id)
     const studio = getStudioWindow()

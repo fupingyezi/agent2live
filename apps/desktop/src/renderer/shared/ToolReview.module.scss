@@ -1,0 +1,10 @@
+.preview {
+  max-height: 42vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: var(--a2l-space-3);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  user-select: text;
+}

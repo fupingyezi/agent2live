@@ -89,3 +89,22 @@ describe('PetMemoryPage', () => {
     expect(screen.getByTestId('location')).toHaveTextContent('/pets/pet_1')
   })
 })
+
+it('compares a proposed correction with its source and offers versioned confirmation or rejection', () => {
+  const state = makeState()
+  Object.assign(state.items[0]!, { supersedesId: 'pmem_old', previousContent: '用户偏好详细回答' })
+  pets.usePetMemory.mockReturnValue(state)
+  renderPage()
+  const row = screen.getByTestId('pet-memory-row')
+  expect(row).toHaveTextContent('用户偏好详细回答')
+  expect(row).toHaveTextContent('用户偏好简洁回答')
+  expect(row).toHaveTextContent('msg_1')
+  fireEvent.click(screen.getByRole('button', { name: '确认替换' }))
+  expect(state.patch.mutate).toHaveBeenCalledWith({
+    memoryId: 'pmem_1',
+    rowVersion: 1,
+    input: { status: 'active' }
+  })
+  fireEvent.click(screen.getByRole('button', { name: '拒绝' }))
+  expect(state.remove.mutate).toHaveBeenCalledWith({ memoryId: 'pmem_1', rowVersion: 1 })
+})

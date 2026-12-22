@@ -1,3 +1,4 @@
+import { ToolReview, ReminderDelivery } from '@renderer/shared'
 import React from 'react'
 import { Navigate, Route, RouterProvider, createHashRouter, createRoutesFromElements } from 'react-router-dom'
 import { NotificationProvider, type EmptyProps } from '@agent2live/ui-kit'
@@ -48,6 +49,8 @@ const router = createHashRouter(
 
 export const App: React.FC<EmptyProps> = () => (
   <NotificationProvider>
+    <ReminderDelivery />
+    <ToolReview />
     <RouterProvider router={router} />
   </NotificationProvider>
 )

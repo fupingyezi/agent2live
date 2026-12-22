@@ -1,3 +1,4 @@
+import { PetTasks } from '@renderer/shared'
 import React from 'react'
 import { RefreshCw, X } from 'lucide-react'
 import { Banner, Button, Switch } from '@agent2live/ui-kit'
@@ -6,6 +7,7 @@ import { TASK_PANEL_STATUS_LABEL, TASK_SOURCE_LABEL, formatTaskClock, taskRowTim
 import styles from './AgentStatusPanel.module.scss'
 
 export interface AgentStatusPanelProps {
+  petId?: string
   available: boolean
   items: PetTaskDto[]
   lastSyncedAt: string | null
@@ -109,8 +111,62 @@ const StatusFooter: React.FC<{
   </footer>
 )
 
-/** 任务面板只读取投影与设置，不提供启动、停止或审批入口。 */
+interface TaskHeaderProps {
+  mine: boolean
+  setMine(mine: boolean): void
+  hasOwner: boolean
+  busy: boolean
+  onRefresh(): void
+  onClose(): void
+}
+
+const TaskHeader: React.FC<TaskHeaderProps> = ({ mine, setMine, hasOwner, busy, onRefresh, onClose }) => (
+  <>
+    <header className={styles.header!}>
+      <h2 className={styles.title!}>任务与状态</h2>
+      <div className={styles.actions!}>
+        {!mine ? (
+          <Button
+            size="sm"
+            variant="secondary"
+            className={styles.refresh!}
+            leadingIcon={<RefreshCw size={14} aria-hidden="true" />}
+            disabled={busy}
+            onClick={onRefresh}
+          >
+            刷新
+          </Button>
+        ) : null}
+        <Button size="icon" variant="quiet" aria-label="收起任务状态" onClick={onClose}>
+          <X size={14} aria-hidden="true" />
+        </Button>
+      </div>
+    </header>
+    <div className={styles.header!}>
+      <Button
+        variant={mine ? 'secondary' : 'quiet'}
+        size="sm"
+        aria-pressed={mine}
+        disabled={!hasOwner}
+        onClick={() => setMine(true)}
+      >
+        我的待办
+      </Button>
+      <Button
+        variant={!mine ? 'secondary' : 'quiet'}
+        size="sm"
+        aria-pressed={!mine}
+        onClick={() => setMine(false)}
+      >
+        外部任务
+      </Button>
+    </div>
+  </>
+)
+
+/** 个人待办和外部任务分开显示，外部任务只读。 */
 export const AgentStatusPanel: React.FC<AgentStatusPanelProps> = ({
+  petId,
   available,
   items,
   lastSyncedAt,
@@ -123,57 +179,59 @@ export const AgentStatusPanel: React.FC<AgentStatusPanelProps> = ({
   onCompleteAlertChange,
   onClose,
   onOpenSettings
-}) => (
-  <section
-    className={styles.panel!}
-    data-pet-panel="status"
-    data-interactive="true"
-    aria-label="任务状态"
-    {...(style === undefined ? {} : { style })}
-  >
-    <header className={styles.header!}>
-      <h2 className={styles.title!}>任务与状态</h2>
-      <div className={styles.actions!}>
-        <Button
-          size="sm"
-          variant="secondary"
-          className={styles.refresh!}
-          leadingIcon={<RefreshCw size={14} aria-hidden="true" />}
-          disabled={busy}
-          onClick={onRefresh}
-        >
-          刷新
-        </Button>
-        <Button size="icon" variant="quiet" aria-label="收起任务状态" onClick={onClose}>
-          <X size={14} aria-hidden="true" />
-        </Button>
-      </div>
-    </header>
-    {error === null ? null : (
-      <Banner tone="danger" title="设置失败">
-        {error}
-      </Banner>
-    )}
-    <div className={styles.body!}>
-      {!available ? (
-        <p className={styles.empty!}>任务状态暂不可用</p>
-      ) : items.length === 0 ? (
-        <p className={styles.empty!}>空闲</p>
+}) => {
+  const [mine, setMine] = React.useState(false)
+  const owner = petId ?? settings?.petId
+  return (
+    <section
+      className={styles.panel!}
+      data-pet-panel="status"
+      data-interactive="true"
+      aria-label="任务状态"
+      {...(style === undefined ? {} : { style })}
+    >
+      <TaskHeader
+        mine={mine}
+        setMine={setMine}
+        hasOwner={Boolean(owner)}
+        busy={busy}
+        onRefresh={onRefresh}
+        onClose={onClose}
+      />
+      {mine && owner ? (
+        <div className={styles.body!}>
+          <PetTasks key={owner} petId={owner} />
+        </div>
       ) : (
         <>
-          <StatusSummary items={items} />
-          <StatusTaskList items={items} />
+          {error === null ? null : (
+            <Banner tone="danger" title="设置失败">
+              {error}
+            </Banner>
+          )}
+          <div className={styles.body!}>
+            {!available ? (
+              <p className={styles.empty!}>任务状态暂不可用</p>
+            ) : items.length === 0 ? (
+              <p className={styles.empty!}>空闲</p>
+            ) : (
+              <>
+                <StatusSummary items={items} />
+                <StatusTaskList items={items} />
+              </>
+            )}
+          </div>
+          <StatusFooter
+            available={available}
+            lastSyncedAt={lastSyncedAt}
+            settings={settings}
+            busy={busy}
+            onStatusBarChange={onStatusBarChange}
+            onCompleteAlertChange={onCompleteAlertChange}
+            onOpenSettings={onOpenSettings}
+          />
         </>
       )}
-    </div>
-    <StatusFooter
-      available={available}
-      lastSyncedAt={lastSyncedAt}
-      settings={settings}
-      busy={busy}
-      onStatusBarChange={onStatusBarChange}
-      onCompleteAlertChange={onCompleteAlertChange}
-      onOpenSettings={onOpenSettings}
-    />
-  </section>
-)
+    </section>
+  )
+}

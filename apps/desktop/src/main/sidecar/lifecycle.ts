@@ -1,4 +1,6 @@
 import { app, utilityProcess, type UtilityProcess } from 'electron'
+import { randomUUID } from 'node:crypto'
+import type { FileGrantTarget } from '@agent2live/contracts'
 import { existsSync, readFileSync, rmSync, watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -58,6 +60,31 @@ function respondToSecretRequest(proc: UtilityProcess, message: unknown): void {
   } catch {
     // The sidecar exited with the request in flight; its pending resolve already fails closed.
   }
+}
+
+/** 限定为本次系统选择器的结果和目标，返回工作台时只确认授权状态。 */
+export async function grantSelectedDirectory(directory: string, target: FileGrantTarget): Promise<boolean> {
+  const proc = child
+  if (!proc || !info) return false
+  const id = randomUUID()
+  return new Promise<boolean>((resolve) => {
+    const finish = (ok: boolean) => {
+      clearTimeout(timer)
+      proc.removeListener('message', receive)
+      resolve(ok)
+    }
+    const receive = (message: unknown) => {
+      const reply = message as { type?: string; id?: string; ok?: boolean }
+      if (reply?.type === 'files.granted' && reply.id === id) finish(reply.ok === true)
+    }
+    const timer = setTimeout(() => finish(false), 5500)
+    proc.on('message', receive)
+    try {
+      proc.postMessage({ type: 'files.grant', id, target, directory, deadline: Date.now() + 5000 })
+    } catch {
+      finish(false)
+    }
+  })
 }
 
 function devPsd2LiveCandidates(): string[] {

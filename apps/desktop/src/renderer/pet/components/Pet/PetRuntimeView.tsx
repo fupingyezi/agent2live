@@ -8,7 +8,7 @@ import {
   type PetWindowFlip
 } from '@desktop/shared'
 import { baseOffsetFromState } from '../../pet-window-layout'
-import { useAgentSessions, type AgentSessionsController } from '@renderer/shared'
+import { ReminderDelivery, useAgentSessions, type AgentSessionsController } from '@renderer/shared'
 import { AgentStatusPanel } from '../AgentStatusPanel'
 import { ConversationPanel } from '../ConversationPanel'
 import { ModelErrorCard } from '../ModelErrorCard'
@@ -199,6 +199,7 @@ export const QuickChatColumn: React.FC<QuickChatColumnProps> = ({
 }
 
 interface PetSideContentProps {
+  petId: string
   panel: PetPanel
   chat: AgentSessionsController
   chatRun: PetChatRunController
@@ -210,6 +211,7 @@ interface PetSideContentProps {
 
 /** 侧栏槽位：只占位不改变窗口尺寸，完整对话与任务面板按当前面板切换。 */
 const PetSideContent: React.FC<PetSideContentProps> = ({
+  petId,
   panel,
   chat,
   chatRun,
@@ -224,6 +226,7 @@ const PetSideContent: React.FC<PetSideContentProps> = ({
     ) : null}
     {panel === 'status' ? (
       <AgentStatusPanel
+        petId={petId}
         available={tasks.available}
         items={tasks.items}
         lastSyncedAt={lastSyncedAt}
@@ -360,9 +363,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
     canvasRef.current?.focus()
   }, [panels])
   const menuEnabled: Record<PetHoverPanel, boolean> =
-    model === null || metrics === null
-      ? DISABLED_MENU
-      : { chat: true, status: tasks.available, conversation: true }
+    model === null || metrics === null ? DISABLED_MENU : { chat: true, status: true, conversation: true }
   const chatBusy =
     chatRun.status === 'sending' || chatRun.status === 'thinking' || chatRun.status === 'streaming'
 
@@ -391,7 +392,9 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
       onPointerUp={interaction.onPointerUp}
     >
       <div className={styles.layout!}>
+        <ReminderDelivery petId={runtime.petId} />
         <PetSideContent
+          petId={runtime.petId}
           panel={panels.panel}
           chat={chat}
           chatRun={chatRun}
@@ -426,7 +429,6 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
                     void closeAndFocus().then(() => panels.openPanel('conversation'))
                   }}
                   onSelect={(panel) => {
-                    if (panel === 'status' && !tasks.available) return
                     void panels.openPanel(panel)
                   }}
                   onClose={() => void closeAndFocus()}

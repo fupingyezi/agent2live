@@ -475,7 +475,7 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
 
       {pendingApprovals.length > 0 ? (
         <div className={styles.cards}>
-          {pendingApprovals.map((approval) => (
+          {inlineApprovals(pendingApprovals).map((approval) => (
             <ChatNoticeCard
               key={approval.id}
               tone="warning"
@@ -613,4 +613,8 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
       )}
     </div>
   )
+}
+
+function inlineApprovals(items: AgentRunPanelApproval[]) {
+  return items.filter((a) => !a.toolId.startsWith('sandbox.'))
 }

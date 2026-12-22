@@ -28,6 +28,8 @@ const bridge: Agent2LiveBridge = {
   },
   cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js',
   selectCubismCore: () => ipcRenderer.invoke(IPC_CHANNELS.selectCubismCore),
+  openWebSource: (runId, sourceId) => ipcRenderer.invoke(IPC_CHANNELS.openWebSource, runId, sourceId),
+  selectFileDirectory: (target) => ipcRenderer.invoke(IPC_CHANNELS.selectFileDirectory, target),
   getLocalServiceInfo: () => ipcRenderer.invoke(IPC_CHANNELS.getLocalServiceInfo),
   secrets: {
     store: (input) => ipcRenderer.invoke(IPC_CHANNELS.secretStore, input),

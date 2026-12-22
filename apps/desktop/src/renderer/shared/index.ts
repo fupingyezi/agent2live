@@ -83,3 +83,9 @@ export type {
 /** 页面内 Live2D 探测面板，用于开发态展示模型加载结果。 */
 export { ProbePanel } from './probe-panel'
 export type { ProbePanelProps } from './probe-panel'
+
+/** 个人待办、项目进度与到期提醒。 */
+export { PetTasks, ProjectTasks, ReminderDelivery } from './UserTasks'
+
+/** 当前运行的工具授权预览。 */
+export { ToolReview } from './ToolReview'

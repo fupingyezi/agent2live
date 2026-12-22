@@ -26,9 +26,56 @@ const STATUS_LABEL: Record<(typeof PET_MEMORY_STATUSES)[number], string> = {
 }
 
 const SOURCE_LABEL: Record<(typeof PET_MEMORY_SOURCES)[number], string> = {
-  chat: 'Chat',
+  chat: '对话',
   user: '用户',
   task: '任务'
+}
+
+interface MemoryReviewProps {
+  memory: PetMemoryDto
+  state: ReturnType<typeof usePetMemory>
+}
+
+const MemoryReview: React.FC<MemoryReviewProps> = ({ memory, state }) => {
+  const { busy, remove, patch } = state
+  const correction = !!memory.supersedesId
+  function patchMemory(row: PetMemoryDto, input: Parameters<typeof patch.mutate>[0]['input']) {
+    patch.mutate({ memoryId: row.id, rowVersion: row.rowVersion, input })
+  }
+  if (memory.status === 'deleted') return null
+  return (
+    <>
+      {' '}
+      {memory.status !== 'pending' ? null : (
+        <Button
+          size="sm"
+          variant="quiet"
+          disabled={busy || (correction && !memory.previousContent)}
+          onClick={() => patchMemory(memory, { status: 'active' })}
+        >
+          {correction ? '确认替换' : '生效'}
+        </Button>
+      )}
+      {memory.status !== 'active' ? null : (
+        <Button
+          size="sm"
+          variant="quiet"
+          disabled={busy}
+          onClick={() => patchMemory(memory, { status: 'superseded' })}
+        >
+          替代
+        </Button>
+      )}
+      <Button
+        size="sm"
+        variant="quiet"
+        disabled={busy}
+        onClick={() => remove.mutate({ memoryId: memory.id, rowVersion: memory.rowVersion })}
+      >
+        {memory.status === 'pending' ? '拒绝' : '删除'}
+      </Button>
+    </>
+  )
 }
 
 interface PetMemoryViewProps {
@@ -36,11 +83,34 @@ interface PetMemoryViewProps {
   state: ReturnType<typeof usePetMemory>
 }
 
+interface MemoryDetailProps {
+  memory: PetMemoryDto
+  correction: boolean
+}
+
+const MemoryDetail: React.FC<MemoryDetailProps> = ({ memory, correction }) => (
+  <>
+    {' '}
+    <div className={styles.tags}>
+      <span>{KIND_LABEL[memory.kind]}</span>
+      <span>{STATUS_LABEL[memory.status]}</span>
+      <span>{SOURCE_LABEL[memory.sourceKind]}</span>
+      <span>{memory.importance}</span>
+      {memory.sourceRef && <span>来源 {memory.sourceRef}</span>}
+    </div>
+    {correction && (
+      <p className={styles.content}>
+        {memory.previousContent ? '原记忆　' + memory.previousContent : '原记忆已变更或失效，请拒绝此建议。'}
+      </p>
+    )}
+  </>
+)
+
 const PetMemoryView: React.FC<PetMemoryViewProps> = ({ id, state }) => {
   const navigate = useNavigate()
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
-  const { pet, filter, setFilter, items, nextCursor, patch, remove, busy } = state
+  const { pet, filter, setFilter, items, nextCursor, patch, busy } = state
   if (pet === undefined) return null
 
   const patchMemory = (memory: PetMemoryDto, input: Parameters<typeof patch.mutate>[0]['input']) => {
@@ -138,19 +208,18 @@ const PetMemoryView: React.FC<PetMemoryViewProps> = ({ id, state }) => {
       <div className={styles.list}>
         {items.map((memory) => {
           const editing = editingId === memory.id
+          const correction = memory.status === 'pending' && memory.supersedesId !== null
           return (
             <article className={styles.row} key={memory.id} data-testid="pet-memory-row">
               <div className={styles.summary}>
-                <div className={styles.tags}>
-                  <span>{KIND_LABEL[memory.kind]}</span>
-                  <span>{STATUS_LABEL[memory.status]}</span>
-                  <span>{SOURCE_LABEL[memory.sourceKind]}</span>
-                  <span>{memory.importance}</span>
-                </div>
+                <MemoryDetail memory={memory} correction={correction} />
                 {editing ? (
                   <TextField aria-label="编辑记忆" value={draft} onValueChange={setDraft} maxLength={4000} />
                 ) : (
-                  <p className={styles.content}>{memory.content}</p>
+                  <p className={styles.content}>
+                    {correction && '新记忆　'}
+                    {memory.content}
+                  </p>
                 )}
               </div>
               <div className={styles.actions}>
@@ -191,34 +260,7 @@ const PetMemoryView: React.FC<PetMemoryViewProps> = ({ id, state }) => {
                     >
                       编辑
                     </Button>
-                    {memory.status === 'active' ? null : (
-                      <Button
-                        size="sm"
-                        variant="quiet"
-                        disabled={busy}
-                        onClick={() => patchMemory(memory, { status: 'active' })}
-                      >
-                        生效
-                      </Button>
-                    )}
-                    {memory.status === 'superseded' ? null : (
-                      <Button
-                        size="sm"
-                        variant="quiet"
-                        disabled={busy}
-                        onClick={() => patchMemory(memory, { status: 'superseded' })}
-                      >
-                        替代
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="quiet"
-                      disabled={busy}
-                      onClick={() => remove.mutate({ memoryId: memory.id, rowVersion: memory.rowVersion })}
-                    >
-                      删除
-                    </Button>
+                    <MemoryReview memory={memory} state={state} />
                   </>
                 )}
               </div>

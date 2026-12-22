@@ -1,4 +1,4 @@
-import type { LocalServiceInfo } from '@agent2live/contracts'
+import type { FileGrantTarget, LocalServiceInfo } from '@agent2live/contracts'
 import type { PetWindowConfig } from '@agent2live/contracts'
 
 /**
@@ -6,6 +6,7 @@ import type { PetWindowConfig } from '@agent2live/contracts'
  * 通道名按前缀分组（window、cubism、local-service、secrets），两端都从此常量引用，避免字符串漂移。
  */
 export const IPC_CHANNELS = {
+  openWebSource: 'web:open-source',
   getWindowState: 'window:get-state',
   getPetWindowState: 'window:get-pet-state',
   setClickThrough: 'window:set-click-through',
@@ -19,6 +20,7 @@ export const IPC_CHANNELS = {
   showStudio: 'window:show-studio',
   petLaunchChanged: 'window:pet-launch-changed',
   selectCubismCore: 'cubism:select-core',
+  selectFileDirectory: 'files:select-directory',
   getLocalServiceInfo: 'local-service:get-info',
   secretStore: 'secrets:store',
   secretHas: 'secrets:has',
@@ -92,6 +94,7 @@ export interface PetWindowBoundsInput {
  * onPetLaunch 与 onPetWindowChanged 返回取消订阅函数；secrets 一组只传引用与标签，明文不经过渲染进程持久化。
  */
 export interface Agent2LiveBridge {
+  openWebSource(runId: string, sourceId: string): Promise<void>
   getWindowState(): Promise<PetWindowState>
   setClickThrough(enabled: boolean): Promise<PetWindowState>
   getPetWindowState(): Promise<PetWindowState>
@@ -106,6 +109,7 @@ export interface Agent2LiveBridge {
   onPetWindowChanged(listener: (config: PetWindowConfig) => void): () => void
   cubismCoreUrl: string
   selectCubismCore(): Promise<{ imported: boolean }>
+  selectFileDirectory(target: FileGrantTarget): Promise<'granted' | 'cancelled' | 'failed'>
   getLocalServiceInfo(): Promise<LocalServiceInfo>
   secrets: {
     store(input: { label: string; value: string }): Promise<{ secretRef: string }>

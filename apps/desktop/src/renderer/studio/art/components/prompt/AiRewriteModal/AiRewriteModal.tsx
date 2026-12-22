@@ -26,6 +26,7 @@ import {
 import { blockLabelById } from '../../../prompt-diagnostics'
 import styles from './AiRewriteModal.module.scss'
 import { useWorkbenchAgentRun } from '../../../hooks'
+import { SuggestionSources } from './SuggestionSources'
 
 type SuggestJob = { kind: 'suggest'; runId: string }
 
@@ -490,9 +491,7 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
                 tone={proposalReady ? 'accent' : 'success'}
               />
             </header>
-            {suggestion.warnings.length > 0 ? (
-              <InlineNotice tone="info">{suggestion.warnings.join(' ')}</InlineNotice>
-            ) : null}
+            <SuggestionSources suggestion={suggestion} />
             {suggestion.operations.length === 0 ? (
               <EmptyState compact title="没有可应用的改动" description="请提供更具体的描述。" />
             ) : (

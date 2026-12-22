@@ -501,11 +501,7 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
         ? '识别到 1 个工具'
         : '识别到 1 个技能'
 
-  const matches = (item: PetExtensionItem): boolean => {
-    const text = keyword.trim().toLowerCase()
-    if (!text) return true
-    return item.name.toLowerCase().includes(text) || item.description.toLowerCase().includes(text)
-  }
+  const matches = matchKeyword(keyword)
   const builtinItems = groups?.builtin.filter(matches) ?? []
   const customItems = groups?.custom.filter(matches) ?? []
 
@@ -814,4 +810,12 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
       </ConfirmModal>
     </ManagementPage>
   )
+}
+
+function matchKeyword(keyword: string) {
+  return (item: PetExtensionItem): boolean => {
+    const text = keyword.trim().toLowerCase()
+    if (!text) return true
+    return item.name.toLowerCase().includes(text) || item.description.toLowerCase().includes(text)
+  }
 }

@@ -13,6 +13,13 @@ describe('toolCopy', () => {
     })
   })
 
+  it('labels built-in local calls using only their display arguments', () => {
+    expect(toolCopy('calc.eval', { expression: '2*6' }, 'running').label).toBe('正在计算 · 2*6')
+    expect(toolCopy('mcp.a2l-utilities.hex_to_rgb@1', { hex: '#F08' }, 'settled').label).toBe(
+      '转换颜色 · #F08'
+    )
+  })
+
   it('falls back to the tool id without exposing raw JSON', () => {
     expect(toolCopy('mcp.example.export@1', { path: '/tmp/secret.png' }, 'running')).toEqual({
       label: 'mcp.example.export@1',

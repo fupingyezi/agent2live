@@ -1,3 +1,4 @@
+import { ToolReview } from '@renderer/shared'
 import React, { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { NotificationProvider, type EmptyProps } from '@agent2live/ui-kit'
@@ -25,7 +26,12 @@ const PetAppContent: React.FC<EmptyProps> = () => {
     )
   }
 
-  return <PetRuntimeView runtime={runtime} binding={binding} reloadKey={loader.reloadKey} />
+  return (
+    <>
+      <ToolReview petId={runtime.petId} />
+      <PetRuntimeView runtime={runtime} binding={binding} reloadKey={loader.reloadKey} />
+    </>
+  )
 }
 
 export const PetApp: React.FC<EmptyProps> = () => {
