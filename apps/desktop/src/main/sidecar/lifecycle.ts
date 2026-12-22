@@ -12,9 +12,13 @@ import { getSecretVault } from '../secrets/secret-vault'
 const ENTRY_WATCH_DEBOUNCE_MS = 200
 const SIDECAR_EXIT_TIMEOUT_MS = 2_000
 
+type SidecarReadyListener = (info: LocalServiceInfo) => void
+
 let child: UtilityProcess | null = null
 let info: LocalServiceInfo | null = null
 let lastError: Error | null = null
+const readyListeners = new Set<SidecarReadyListener>()
+let hookSourceListeners: Array<() => void> = []
 let entryWatcher: FSWatcher | null = null
 let restartTimer: NodeJS.Timeout | null = null
 let restartInFlight = false
@@ -37,13 +41,65 @@ function serverEntry(): string {
   return found ?? candidates[0]!
 }
 
-function dataDir(): string {
+export function resolveDataDir(): string {
   return process.env.AGENT2LIVE_DATA_DIR ?? app.getPath('userData')
+}
+
+export function onSidecarReady(listener: SidecarReadyListener): () => void {
+  readyListeners.add(listener)
+  return () => {
+    readyListeners.delete(listener)
+  }
+}
+
+export function onSidecarHookSourceChanged(listener: () => void): () => void {
+  hookSourceListeners.push(listener)
+  return () => {
+    hookSourceListeners = hookSourceListeners.filter((candidate) => candidate !== listener)
+  }
+}
+
+function notifySidecarReady(value: LocalServiceInfo): void {
+  for (const listener of readyListeners) {
+    try {
+      listener(value)
+    } catch {
+      // 主进程监听器失败不能影响 sidecar 启动结果。
+    }
+  }
+}
+
+function notifyHookSourceChanged(): void {
+  for (const listener of hookSourceListeners) {
+    try {
+      listener()
+    } catch {
+      // 状态刷新失败时由下一次校准恢复。
+    }
+  }
+}
+
+/** 开发目录与打包资源中定位独立 reporter 入口；缺失时由安装器报告 REPORTER_MISSING。 */
+export function resolveHookReporterEntry(): string | null {
+  const candidates = app.isPackaged
+    ? [join(process.resourcesPath, 'server', 'hook-reporter.cjs')]
+    : [
+        join(app.getAppPath(), '..', 'server', 'dist', 'hook-reporter.cjs'),
+        join(app.getAppPath(), '..', '..', '..', 'server', 'dist', 'hook-reporter.cjs'),
+        join(__dirname, '..', '..', '..', 'server', 'dist', 'hook-reporter.cjs')
+      ]
+  return candidates.find((candidate) => existsSync(candidate)) ?? null
 }
 
 function repoEnvCandidates(): string[] {
   // Dev only: the repo root .env. app path is apps/desktop (or the repo root itself).
   return [join(app.getAppPath(), '..', '.env'), join(app.getAppPath(), '..', '..', '.env')]
+}
+
+function handleSidecarMessage(proc: UtilityProcess, message: unknown): void {
+  respondToSecretRequest(proc, message)
+  const typed = message as { type?: unknown }
+  if (typed.type === 'hook.source.changed') notifyHookSourceChanged()
 }
 
 function respondToSecretRequest(proc: UtilityProcess, message: unknown): void {
@@ -137,7 +193,7 @@ export async function startSidecar(): Promise<LocalServiceInfo> {
   if (info) return info
   const entry = serverEntry()
   if (!existsSync(entry)) throw new Error(`server bundle not found: ${entry}`)
-  const dir = dataDir()
+  const dir = resolveDataDir()
   const endpointFile = join(dir, 'runtime', 'endpoint.json')
   rmSync(endpointFile, { force: true })
 
@@ -173,7 +229,7 @@ export async function startSidecar(): Promise<LocalServiceInfo> {
   child = proc
   proc.stdout?.on('data', (chunk: Buffer) => console.log(`[sidecar] ${chunk.toString().trimEnd()}`))
   proc.stderr?.on('data', (chunk: Buffer) => console.error(`[sidecar] ${chunk.toString().trimEnd()}`))
-  proc.on('message', (message: unknown) => respondToSecretRequest(proc, message))
+  proc.on('message', (message: unknown) => handleSidecarMessage(proc, message))
   proc.on('exit', (code) => {
     // stopSidecar clears the reference before killing, so this exit is intentional.
     if (child !== proc) return
@@ -187,8 +243,10 @@ export async function startSidecar(): Promise<LocalServiceInfo> {
     if (existsSync(endpointFile)) {
       const raw = readFileSync(endpointFile, 'utf8')
       try {
-        info = parseLocalServiceEndpoint(JSON.parse(raw))
-        return info
+        const parsed = parseLocalServiceEndpoint(JSON.parse(raw))
+        info = parsed
+        notifySidecarReady(parsed)
+        return parsed
       } catch (error) {
         // JSON.parse may run before the atomic rename completes; only fail fast on
         // well-formed JSON that still does not describe this app's endpoint.

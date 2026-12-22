@@ -2,13 +2,14 @@ import { app, BrowserWindow, dialog, protocol } from 'electron'
 import { join } from 'node:path'
 import { createStudioWindow } from './windows/studio-window'
 import { getPetWindowController } from './windows/pet-window'
-import { registerSecretIpc, registerWindowIpc } from './ipc'
+import { registerPetHookIpc, registerSecretIpc, registerWindowIpc } from './ipc'
 import { registerModelProtocol } from './live2d/model-protocol'
 import { registerCoreProtocol } from './live2d/core-protocol'
 import { registerAppSchemes } from './live2d/app-schemes'
 import { cleanupDraftSecrets } from './secrets/secret-vault'
 import { getSidecarInfo, startSidecar, stopSidecar, watchSidecarForDev } from './sidecar/lifecycle'
 import { startPetWindow } from './windows/pet-restore'
+import { initPetHookMonitor } from './pet/hook-monitor'
 
 app.setName('agent2live')
 if (process.env.AGENT2LIVE_DATA_DIR) {
@@ -45,6 +46,8 @@ async function bootstrap(): Promise<void> {
   registerCoreProtocol(app.getPath('userData'))
   registerWindowIpc()
   registerSecretIpc()
+  registerPetHookIpc()
+  initPetHookMonitor()
   if (process.env.AGENT2LIVE_SKIP_SIDECAR !== '1') {
     try {
       await startSidecar()

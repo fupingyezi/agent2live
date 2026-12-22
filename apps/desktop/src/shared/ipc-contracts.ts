@@ -1,4 +1,9 @@
-import type { FileGrantTarget, LocalServiceInfo } from '@agent2live/contracts'
+import type {
+  ExternalTaskSource,
+  ExternalTaskSourceStatus,
+  FileGrantTarget,
+  LocalServiceInfo
+} from '@agent2live/contracts'
 import type { PetWindowConfig } from '@agent2live/contracts'
 
 /**
@@ -22,6 +27,10 @@ export const IPC_CHANNELS = {
   selectCubismCore: 'cubism:select-core',
   selectFileDirectory: 'files:select-directory',
   getLocalServiceInfo: 'local-service:get-info',
+  petHookStatus: 'pet-hook:status',
+  petHookInstall: 'pet-hook:install',
+  petHookUninstall: 'pet-hook:uninstall',
+  petHookChanged: 'pet-hook:changed',
   secretStore: 'secrets:store',
   secretHas: 'secrets:has',
   secretDelete: 'secrets:delete'
@@ -89,8 +98,19 @@ export interface PetWindowBoundsInput {
   panel?: PetPanelRequest | null
 }
 
-/**
- * preload 暴露给渲染进程的桥接接口。
+/** 单个来源的安装与观测状态摘要，只含受限原因码，不含路径或凭证。 */
+export interface PetHookSourceStatus {
+  source: ExternalTaskSource
+  status: ExternalTaskSourceStatus
+  reasonCode: string | null
+}
+
+/** 两个来源的 Hook 监听状态。 */
+export interface PetHookStatusResult {
+  sources: PetHookSourceStatus[]
+}
+
+/** preload 暴露给渲染进程的桥接接口。
  * onPetLaunch 与 onPetWindowChanged 返回取消订阅函数；secrets 一组只传引用与标签，明文不经过渲染进程持久化。
  */
 export interface Agent2LiveBridge {
@@ -111,6 +131,12 @@ export interface Agent2LiveBridge {
   selectCubismCore(): Promise<{ imported: boolean }>
   selectFileDirectory(target: FileGrantTarget): Promise<'granted' | 'cancelled' | 'failed'>
   getLocalServiceInfo(): Promise<LocalServiceInfo>
+  petHooks: {
+    status(): Promise<PetHookStatusResult>
+    install(source: ExternalTaskSource): Promise<PetHookStatusResult>
+    uninstall(source: ExternalTaskSource): Promise<PetHookStatusResult>
+  }
+  onPetHookChanged(listener: (status: PetHookStatusResult) => void): () => void
   secrets: {
     store(input: { label: string; value: string }): Promise<{ secretRef: string }>
     has(secretRef: string): Promise<boolean>

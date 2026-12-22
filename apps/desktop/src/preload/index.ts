@@ -31,6 +31,18 @@ const bridge: Agent2LiveBridge = {
   openWebSource: (runId, sourceId) => ipcRenderer.invoke(IPC_CHANNELS.openWebSource, runId, sourceId),
   selectFileDirectory: (target) => ipcRenderer.invoke(IPC_CHANNELS.selectFileDirectory, target),
   getLocalServiceInfo: () => ipcRenderer.invoke(IPC_CHANNELS.getLocalServiceInfo),
+  petHooks: {
+    status: () => ipcRenderer.invoke(IPC_CHANNELS.petHookStatus),
+    install: (source) => ipcRenderer.invoke(IPC_CHANNELS.petHookInstall, source),
+    uninstall: (source) => ipcRenderer.invoke(IPC_CHANNELS.petHookUninstall, source)
+  },
+  onPetHookChanged: (listener) => {
+    const handle = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+      if (typeof value === 'object' && value !== null) listener(value as Parameters<typeof listener>[0])
+    }
+    ipcRenderer.on(IPC_CHANNELS.petHookChanged, handle)
+    return () => ipcRenderer.removeListener(IPC_CHANNELS.petHookChanged, handle)
+  },
   secrets: {
     store: (input) => ipcRenderer.invoke(IPC_CHANNELS.secretStore, input),
     has: (secretRef) => ipcRenderer.invoke(IPC_CHANNELS.secretHas, { secretRef }),

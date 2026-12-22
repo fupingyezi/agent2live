@@ -2,7 +2,7 @@ import { app, dialog, ipcMain, shell } from 'electron'
 import { resolveWebSource } from './web-source'
 import { readFile } from 'node:fs/promises'
 import { IPC_CHANNELS, type PetWindowBoundsInput } from '@desktop/shared'
-import { isId, petWindowConfigSchema } from '@agent2live/contracts'
+import { externalTaskSourceSchema, isId, petWindowConfigSchema } from '@agent2live/contracts'
 import { getStudioWindow, showStudioWindow } from './windows/studio-window'
 import { getSidecarInfo, grantSelectedDirectory } from './sidecar/lifecycle'
 import { fileGrantTargetSchema } from '@agent2live/contracts'
@@ -10,6 +10,7 @@ import { secretRefSchema, secretStoreSchema } from './secrets/schema'
 import { getSecretVault } from './secrets/secret-vault'
 import { storeCubismCore } from './live2d/cubism-core'
 import { getPetWindowController } from './windows/pet-window'
+import { installPetHook, refreshPetHookStatus, uninstallPetHook } from './pet/hook-monitor'
 
 function openPetOptions(value: unknown): { launchId?: string } {
   if (value === undefined || value === null) return {}
@@ -151,5 +152,22 @@ export function registerSecretIpc(): void {
     assertStudioSender(event.sender.id)
     getSecretVault().delete(secretRefSchema.parse(raw).secretRef)
     return { ok: true }
+  })
+}
+
+export function registerPetHookIpc(): void {
+  ipcMain.handle(IPC_CHANNELS.petHookStatus, async (event) => {
+    assertStudioSender(event.sender.id)
+    return refreshPetHookStatus()
+  })
+  ipcMain.handle(IPC_CHANNELS.petHookInstall, async (event, raw: unknown) => {
+    assertStudioSender(event.sender.id)
+    const source = externalTaskSourceSchema.parse(raw)
+    return installPetHook(source)
+  })
+  ipcMain.handle(IPC_CHANNELS.petHookUninstall, async (event, raw: unknown) => {
+    assertStudioSender(event.sender.id)
+    const source = externalTaskSourceSchema.parse(raw)
+    return uninstallPetHook(source)
   })
 }

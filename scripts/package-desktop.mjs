@@ -61,6 +61,9 @@ if (brokenLinks.length > 0) {
   throw new Error(`PACKAGED_SERVER_BROKEN_SYMLINK:${brokenLinks.join(',')}`)
 }
 if (!existsSync(join(staging, 'index.cjs'))) throw new Error('PACKAGED_SERVER_ENTRY_MISSING')
+if (!existsSync(join(staging, 'hook-reporter.cjs'))) {
+  throw new Error('PACKAGED_SERVER_HOOK_REPORTER_MISSING')
+}
 if (!existsSync(join(staging, 'migrations', '0001_init.sql'))) {
   throw new Error('PACKAGED_SERVER_MIGRATIONS_MISSING')
 }
@@ -83,6 +86,9 @@ if (!statSync(executable).isFile()) throw new Error(`PACKAGED_EXECUTABLE_NOT_FIL
 
 const server = join(contents, 'Resources', 'server')
 if (!existsSync(join(server, 'index.cjs'))) throw new Error(`PACKAGED_SERVER_ENTRY_MISSING:${server}`)
+if (!existsSync(join(server, 'hook-reporter.cjs'))) {
+  throw new Error(`PACKAGED_SERVER_HOOK_REPORTER_MISSING:${server}`)
+}
 if (!existsSync(join(server, 'migrations', '0001_init.sql'))) {
   throw new Error(`PACKAGED_SERVER_MIGRATIONS_MISSING:${server}`)
 }

@@ -4,6 +4,8 @@ export type {
   Agent2LiveBridge,
   IpcChannel,
   OpenPetOptions,
+  PetHookSourceStatus,
+  PetHookStatusResult,
   PetPanelRequest,
   PetWindowBounds,
   PetWindowBoundsInput,

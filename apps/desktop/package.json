@@ -27,6 +27,7 @@
         "filter": [
           "index.cjs",
           "index.cjs.map",
+          "hook-reporter.cjs",
           "package.json",
           "migrations/**"
         ]
