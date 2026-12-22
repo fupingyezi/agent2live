@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { PatchPetMonitorSettingsInput } from '@agent2live/contracts'
 import { ServerEventStream, type ServerEvent } from '@renderer/shared'
 import {
@@ -11,6 +11,7 @@ import {
 } from '../api'
 
 const COMPLETION_VISIBLE_MS = 5000
+const EXPIRY_MIN_DELAY_MS = 250
 
 export const petTaskKeys = {
   tasks: (petId: string) => ['pet-tasks', petId] as const,
@@ -22,6 +23,10 @@ export interface PetTaskCompletion {
   source: string
   externalRunId: string
   projectLabel: string
+}
+
+function withoutCompletion(completions: PetTaskCompletion[], id: string): PetTaskCompletion[] {
+  return completions.filter((item) => item.id !== id)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -37,14 +42,85 @@ function completionOf(event: ServerEvent, petId: string): PetTaskCompletion | nu
   if (typeof source !== 'string' || typeof externalRunId !== 'string' || typeof projectLabel !== 'string') {
     return null
   }
-  return { id: `${source}:${externalRunId}:${event.seq}`, source, externalRunId, projectLabel }
+  return { id: `${source}:${externalRunId}`, source, externalRunId, projectLabel }
 }
 
-/** 桌宠任务投影：事件驱动刷新，不在空闲状态轮询。 */
+function useTaskEventStream(
+  petId: string,
+  queryClient: QueryClient,
+  onCompletion: (completion: PetTaskCompletion) => void
+): void {
+  useEffect(() => {
+    if (petId.length === 0) return
+    let openAt = Date.now()
+    const stream = new ServerEventStream({
+      getLocalServiceInfo: () => window.agent2live.getLocalServiceInfo(),
+      onStatus: (status) => {
+        if (status !== 'open') return
+        openAt = Date.now()
+        void queryClient.invalidateQueries({ queryKey: petTaskKeys.tasks(petId) })
+        void queryClient.invalidateQueries({ queryKey: petTaskKeys.settings(petId) })
+      },
+      onEvent: (event) => {
+        if (!event.type.startsWith('pet.task.') || event.scope?.id !== petId) return
+        void queryClient.invalidateQueries({ queryKey: petTaskKeys.tasks(petId) })
+        if (event.type === 'pet.task.monitor_settings.updated') {
+          void queryClient.invalidateQueries({ queryKey: petTaskKeys.settings(petId) })
+          return
+        }
+        if (event.createdAt < openAt) return
+        const completion = completionOf(event, petId)
+        if (completion !== null) onCompletion(completion)
+      }
+    })
+    stream.start()
+    return () => stream.stop()
+  }, [petId, queryClient, onCompletion])
+}
+
+function useTaskExpiryRefresh(
+  petId: string,
+  queryClient: QueryClient,
+  items: PetTaskDto[] | undefined,
+  dataUpdatedAt: number
+): void {
+  useEffect(() => {
+    if (petId.length === 0 || items === undefined) return
+    const deadlines = items
+      .filter((item) => item.expiresInMs !== null)
+      .map((item) => dataUpdatedAt + (item.expiresInMs ?? 0))
+    if (deadlines.length === 0) return
+    const nearest = Math.min(...deadlines)
+    const delay = Math.max(EXPIRY_MIN_DELAY_MS, nearest - Date.now() + 50)
+    const timer = setTimeout(() => {
+      void queryClient.invalidateQueries({ queryKey: petTaskKeys.tasks(petId) })
+    }, delay)
+    return () => clearTimeout(timer)
+  }, [petId, queryClient, items, dataUpdatedAt])
+}
+
+function useResumeRefresh(petId: string, queryClient: QueryClient): void {
+  useEffect(() => {
+    if (petId.length === 0) return
+    const refreshOnResume = (): void => {
+      if (document.visibilityState === 'hidden') return
+      void queryClient.invalidateQueries({ queryKey: petTaskKeys.tasks(petId) })
+    }
+    document.addEventListener('visibilitychange', refreshOnResume)
+    window.addEventListener('focus', refreshOnResume)
+    return () => {
+      document.removeEventListener('visibilitychange', refreshOnResume)
+      window.removeEventListener('focus', refreshOnResume)
+    }
+  }, [petId, queryClient])
+}
+
+/** 桌宠任务投影：事件驱动刷新、到期重查与按轮次去重的完成提醒。 */
 export function usePetTasks(petId: string) {
   const queryClient = useQueryClient()
   const [completions, setCompletions] = useState<PetTaskCompletion[]>([])
   const timers = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
+  const seenCompletions = useRef<Set<string>>(new Set())
   const tasksQuery = useQuery({
     queryKey: petTaskKeys.tasks(petId),
     queryFn: ({ signal }) => getPetTasks(petId, signal),
@@ -65,32 +141,31 @@ export function usePetTasks(petId: string) {
   })
 
   useEffect(() => {
-    if (petId.length === 0) return
-    const stream = new ServerEventStream({
-      getLocalServiceInfo: () => window.agent2live.getLocalServiceInfo(),
-      onEvent: (event) => {
-        if (!event.type.startsWith('pet.task.') || event.scope?.id !== petId) return
-        void queryClient.invalidateQueries({ queryKey: petTaskKeys.tasks(petId) })
-        const completion = completionOf(event, petId)
-        if (completion === null) return
-        setCompletions((current) => [...current, completion])
-        const timer = setTimeout(() => {
-          setCompletions((current) => current.filter((item) => item.id !== completion.id))
-          timers.current.delete(timer)
-        }, COMPLETION_VISIBLE_MS)
-        timers.current.add(timer)
-      }
-    })
-    stream.start()
+    seenCompletions.current = new Set()
+    setCompletions([])
     return () => {
-      stream.stop()
       for (const timer of timers.current) clearTimeout(timer)
       timers.current.clear()
     }
-  }, [petId, queryClient])
+  }, [petId])
+
+  const handleCompletion = useCallback((completion: PetTaskCompletion): void => {
+    if (seenCompletions.current.has(completion.id)) return
+    seenCompletions.current.add(completion.id)
+    setCompletions((current) => [...current, completion])
+    const timer = setTimeout(() => {
+      setCompletions((current) => withoutCompletion(current, completion.id))
+      timers.current.delete(timer)
+    }, COMPLETION_VISIBLE_MS)
+    timers.current.add(timer)
+  }, [])
+
+  useTaskEventStream(petId, queryClient, handleCompletion)
+  useTaskExpiryRefresh(petId, queryClient, tasksQuery.data?.items, tasksQuery.dataUpdatedAt)
+  useResumeRefresh(petId, queryClient)
 
   const dismissCompletion = useCallback((id: string) => {
-    setCompletions((current) => current.filter((item) => item.id !== id))
+    setCompletions((current) => withoutCompletion(current, id))
   }, [])
 
   const refresh = useCallback((): void => {

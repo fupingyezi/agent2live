@@ -1,7 +1,7 @@
 import { PetTasks } from '@renderer/shared'
 import React from 'react'
 import { RefreshCw, X } from 'lucide-react'
-import { Banner, Button, Switch } from '@agent2live/ui-kit'
+import { Banner, Button, Icon, Switch, TabList } from '@agent2live/ui-kit'
 import type { PetMonitorSettings, PetTaskDto } from '../../api'
 import { TASK_PANEL_STATUS_LABEL, TASK_SOURCE_LABEL, formatTaskClock, taskRowTime } from '../task-display'
 import styles from './AgentStatusPanel.module.scss'
@@ -22,27 +22,6 @@ export interface AgentStatusPanelProps {
   onOpenSettings(): void
 }
 
-/** 顶部聚合计数：运行中、等待输入与已完成的任务数量。 */
-const StatusSummary: React.FC<{ items: PetTaskDto[] }> = ({ items }) => {
-  const count = (status: PetTaskDto['status']): number =>
-    items.filter((item) => item.status === status).length
-  const entries: Array<{ label: string; value: number }> = [
-    { label: '运行中', value: count('working') },
-    { label: '等待输入', value: count('waiting') },
-    { label: '已完成', value: count('completed') }
-  ]
-  return (
-    <div className={styles.summary!}>
-      {entries.map((entry) => (
-        <span key={entry.label} className={styles.summaryItem!}>
-          <span className={styles.summaryLabel!}>{entry.label}</span>
-          <span className={styles.summaryValue!}>{entry.value}</span>
-        </span>
-      ))}
-    </div>
-  )
-}
-
 /** 任务行：状态点、来源、状态与时长，以及项目与动作说明。 */
 const StatusTaskList: React.FC<{ items: PetTaskDto[] }> = ({ items }) => (
   <ul className={styles.list!}>
@@ -51,10 +30,10 @@ const StatusTaskList: React.FC<{ items: PetTaskDto[] }> = ({ items }) => (
         <div className={styles.itemTop!}>
           <span className={styles.dot!} data-status={item.status} aria-hidden="true" />
           <span className={styles.agent!}>{TASK_SOURCE_LABEL[item.source]}</span>
+          <span className={styles.project!}>· {item.projectLabel}</span>
           <span className={styles.state!}>{TASK_PANEL_STATUS_LABEL[item.status]}</span>
           <span className={styles.time!}>{taskRowTime(item)}</span>
         </div>
-        <div className={styles.project!}>{item.projectLabel}</div>
         {item.activityLabel === null ? null : <div className={styles.action!}>{item.activityLabel}</div>}
       </li>
     ))}
@@ -121,47 +100,39 @@ interface TaskHeaderProps {
 }
 
 const TaskHeader: React.FC<TaskHeaderProps> = ({ mine, setMine, hasOwner, busy, onRefresh, onClose }) => (
-  <>
-    <header className={styles.header!}>
+  <header className={styles.header!}>
+    <div className={styles.heading!}>
       <h2 className={styles.title!}>任务与状态</h2>
-      <div className={styles.actions!}>
-        {!mine ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            className={styles.refresh!}
-            leadingIcon={<RefreshCw size={14} aria-hidden="true" />}
-            disabled={busy}
-            onClick={onRefresh}
-          >
-            刷新
-          </Button>
-        ) : null}
-        <Button size="icon" variant="quiet" aria-label="收起任务状态" onClick={onClose}>
-          <X size={14} aria-hidden="true" />
-        </Button>
-      </div>
-    </header>
-    <div className={styles.header!}>
-      <Button
-        variant={mine ? 'secondary' : 'quiet'}
-        size="sm"
-        aria-pressed={mine}
-        disabled={!hasOwner}
-        onClick={() => setMine(true)}
-      >
-        我的待办
-      </Button>
-      <Button
-        variant={!mine ? 'secondary' : 'quiet'}
-        size="sm"
-        aria-pressed={!mine}
-        onClick={() => setMine(false)}
-      >
-        外部任务
-      </Button>
+      <TabList
+        variant="segmented"
+        label="任务视图"
+        value={mine ? 'mine' : 'external'}
+        onValueChange={(value) => setMine(value === 'mine')}
+        items={[
+          { id: 'mine', label: '我的待办', disabled: !hasOwner },
+          { id: 'external', label: '外部任务' }
+        ]}
+      />
     </div>
-  </>
+    <div className={styles.actions!}>
+      {!mine ? (
+        <Icon
+          interactive
+          size={22}
+          glyphSize={14}
+          tone="secondary"
+          aria-label="刷新"
+          disabled={busy}
+          onClick={onRefresh}
+        >
+          <RefreshCw size={14} aria-hidden="true" />
+        </Icon>
+      ) : null}
+      <Icon interactive size={22} glyphSize={14} tone="secondary" aria-label="收起任务状态" onClick={onClose}>
+        <X size={14} aria-hidden="true" />
+      </Icon>
+    </div>
+  </header>
 )
 
 /** 个人待办和外部任务分开显示，外部任务只读。 */
@@ -213,12 +184,9 @@ export const AgentStatusPanel: React.FC<AgentStatusPanelProps> = ({
             {!available ? (
               <p className={styles.empty!}>任务状态暂不可用</p>
             ) : items.length === 0 ? (
-              <p className={styles.empty!}>空闲</p>
+              <p className={styles.empty!}>暂无任务</p>
             ) : (
-              <>
-                <StatusSummary items={items} />
-                <StatusTaskList items={items} />
-              </>
+              <StatusTaskList items={items} />
             )}
           </div>
           <StatusFooter

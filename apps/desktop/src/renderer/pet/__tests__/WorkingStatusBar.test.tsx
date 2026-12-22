@@ -19,6 +19,7 @@ function task(overrides: Partial<PetTaskDto> = {}): PetTaskDto {
     updatedAt: '2026-01-01T00:00:00.002Z',
     durationMs: 1000,
     completedAt: null,
+    expiresInMs: null,
     rowVersion: 1,
     ...overrides
   }
@@ -35,9 +36,9 @@ describe('WorkingStatusBar', () => {
     expect(screen.queryByText(/项目 A/)).not.toBeInTheDocument()
   })
 
-  it('shows idle when no task is active', () => {
-    render(<WorkingStatusBar available items={[]} />)
-    expect(screen.getByText('空闲')).toBeInTheDocument()
+  it('renders nothing above the head when no task is active', () => {
+    const { container } = render(<WorkingStatusBar available items={[]} />)
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('renders two lines and folds the rest', () => {

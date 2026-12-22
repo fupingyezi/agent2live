@@ -26,14 +26,14 @@ describe('TaskCompleteBubble', () => {
   it('shows a single project completion', () => {
     render(<TaskCompleteBubble completions={[first]} onDismiss={vi.fn()} />)
     expect(screen.getByText('Claude Code · 项目 A')).toBeInTheDocument()
-    expect(screen.getByText('任务已完成')).toBeInTheDocument()
+    expect(screen.getByText('本轮已结束')).toBeInTheDocument()
   })
 
   it('aggregates multiple completions and dismisses the whole batch', () => {
     const onDismiss = vi.fn()
     const second: PetTaskCompletion = { ...first, id: 'codex:run-2:2', projectLabel: '项目 B' }
     render(<TaskCompleteBubble completions={[first, second]} onDismiss={onDismiss} />)
-    expect(screen.getByText('2 个任务已完成')).toBeInTheDocument()
+    expect(screen.getByText('2 轮已结束')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '收起提醒' }))
     expect(onDismiss.mock.calls.map(([id]) => id)).toEqual([first.id, second.id])
   })

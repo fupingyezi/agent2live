@@ -16,7 +16,7 @@ export const TaskCompleteBubble: React.FC<TaskCompleteBubbleProps> = ({ completi
   if (completions.length === 0) return null
   const first = completions[0]!
   const line1 = `${taskSourceLabel(first.source)} · ${first.projectLabel}`
-  const line2 = completions.length === 1 ? '任务已完成' : `${completions.length} 个任务已完成`
+  const line2 = completions.length === 1 ? '本轮已结束' : `${completions.length} 轮已结束`
   return (
     <div
       className={styles.bubble!}

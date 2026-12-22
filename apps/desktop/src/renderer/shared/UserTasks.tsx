@@ -270,7 +270,7 @@ const TaskList: React.FC<TaskListProps> = ({ tasks: { query, mutation } }) => {
       {query.isError ? (
         <span role="alert">待办加载失败</span>
       ) : query.data?.items.length === 0 ? (
-        <span className={styles.hint!}>暂无待办</span>
+        <div className={styles.empty!}>暂无待办</div>
       ) : null}
       <ul className={styles.tasks!}>
         {query.data?.items.map((task) => (

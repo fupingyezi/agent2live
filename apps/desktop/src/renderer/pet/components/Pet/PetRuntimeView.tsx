@@ -7,7 +7,7 @@ import {
   PET_WINDOW_TOP_RESERVE,
   type PetWindowFlip
 } from '@desktop/shared'
-import { baseOffsetFromState } from '../../pet-window-layout'
+import { PET_OVERLAY_MENU_OFFSET, baseOffsetFromState, petOverlayOffsets } from '../../pet-window-layout'
 import { ReminderDelivery, useAgentSessions, type AgentSessionsController } from '@renderer/shared'
 import { AgentStatusPanel } from '../AgentStatusPanel'
 import { ConversationPanel } from '../ConversationPanel'
@@ -46,7 +46,7 @@ const DISABLED_MENU: Record<PetHoverPanel, boolean> = {
 }
 
 /** 菜单顶边相对头顶锚点的偏移，让按钮悬在头顶上方并以底部留白衔接模型。 */
-const MENU_HEAD_OFFSET = 44
+const MENU_HEAD_OFFSET = PET_OVERLAY_MENU_OFFSET
 
 const UNFLIPPED: PetWindowFlip = { horizontal: false, vertical: false }
 
@@ -250,47 +250,49 @@ interface PetOverlaysProps {
   tasks: ReturnType<typeof usePetTasks>
   chatBusy: boolean
   panelOpen: boolean
+  menuVisible: boolean
 }
 
-/** 任务条与完成提醒只在无面板时显示：正常态在顶部浮层区，竖向翻转后从画布下方向下排布。 */
+/** 任务条与完成提醒只在无面板时显示，从头顶向外叠放，其他浮层出现时自动上移。 */
 const PetOverlays: React.FC<PetOverlaysProps> = ({
   model,
   metrics,
   verticalFlipped,
   tasks,
   chatBusy,
-  panelOpen
+  panelOpen,
+  menuVisible
 }) => {
   if (panelOpen || model === null || metrics === null) return null
   const { stageLeft } = stackLayout(metrics.viewport)
   const headAxis = stageLeft + metrics.headAnchor.x
-  const barVisible = tasks.settings?.statusBarEnabled === true
+  const barVisible = tasks.settings?.statusBarEnabled === true && (!tasks.available || tasks.items.length > 0)
   const bubbleVisible =
     !chatBusy && tasks.settings?.completeAlertEnabled === true && tasks.completions.length > 0
-  const overlayTop = (normalTop: number): number =>
-    verticalFlipped ? normalTop : Math.max(4, PET_WINDOW_TOP_RESERVE + metrics.headAnchor.y - normalTop)
+  const offsets = petOverlayOffsets({ barVisible, bubbleVisible, menuVisible })
+  const overlayStyle = (bottom: number | null, top: number | null): React.CSSProperties | null => {
+    if (verticalFlipped) {
+      return top === null ? null : { left: headAxis, top, transform: 'translateX(-50%)' }
+    }
+    if (bottom === null) return null
+    return {
+      left: headAxis,
+      top: Math.max(0, PET_WINDOW_TOP_RESERVE + metrics.headAnchor.y - bottom),
+      transform: 'translate(-50%, -100%)'
+    }
+  }
+  const barStyle = overlayStyle(offsets.barBottom, offsets.barTop)
+  const bubbleStyle = overlayStyle(offsets.bubbleBottom, offsets.bubbleTop)
   return (
     <>
-      {barVisible ? (
-        <WorkingStatusBar
-          available={tasks.available}
-          items={tasks.items}
-          style={{
-            left: headAxis,
-            top: overlayTop(140),
-            transform: 'translateX(-50%)'
-          }}
-        />
+      {barVisible && barStyle !== null ? (
+        <WorkingStatusBar available={tasks.available} items={tasks.items} style={barStyle} />
       ) : null}
-      {bubbleVisible ? (
+      {bubbleVisible && bubbleStyle !== null ? (
         <TaskCompleteBubble
           completions={tasks.completions}
           onDismiss={tasks.dismissCompletion}
-          style={{
-            left: headAxis,
-            top: overlayTop(barVisible ? 201 : 105),
-            transform: 'translateX(-50%)'
-          }}
+          style={bubbleStyle}
         />
       ) : null}
     </>
@@ -414,6 +416,7 @@ export const PetRuntimeView: React.FC<PetRuntimeViewProps> = ({ runtime, binding
                   tasks={tasks}
                   chatBusy={chatBusy}
                   panelOpen={panels.panel !== null}
+                  menuVisible={panels.panel === null && interaction.menuVisible}
                 />
                 <PetHoverLayer
                   menuRef={menuRef}

@@ -68,6 +68,55 @@ describe('AgentStatusPanel switches', () => {
   })
 })
 
+describe('AgentStatusPanel tabs', () => {
+  it('places a segmented tablist beside the title', () => {
+    render(
+      <AgentStatusPanel
+        petId="pet_01J00000000000000000000000"
+        available
+        items={[]}
+        lastSyncedAt={null}
+        settings={settings}
+        busy={false}
+        error={null}
+        onRefresh={vi.fn()}
+        onStatusBarChange={vi.fn()}
+        onCompleteAlertChange={vi.fn()}
+        onClose={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />
+    )
+    const tablist = screen.getByRole('tablist', { name: '任务视图' })
+    expect(tablist).toHaveAttribute('data-variant', 'segmented')
+    const tabs = screen.getAllByRole('tab')
+    expect(tabs.map((tab) => tab.textContent)).toEqual(['我的待办', '外部任务'])
+    expect(screen.getByRole('tab', { name: '外部任务' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: '我的待办' })).toHaveAttribute('aria-selected', 'false')
+    expect(screen.getByRole('heading', { name: '任务与状态' }).nextElementSibling).toBe(tablist)
+  })
+})
+
+describe('AgentStatusPanel empty state', () => {
+  it('shows centered placeholder copy when no external task is active', () => {
+    render(
+      <AgentStatusPanel
+        available
+        items={[]}
+        lastSyncedAt={null}
+        settings={settings}
+        busy={false}
+        error={null}
+        onRefresh={vi.fn()}
+        onStatusBarChange={vi.fn()}
+        onCompleteAlertChange={vi.fn()}
+        onClose={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />
+    )
+    expect(screen.getByText('暂无任务')).toBeInTheDocument()
+  })
+})
+
 describe('AgentStatusPanel header and rows', () => {
   it('closes from the header button and refreshes from the header action', () => {
     const onClose = vi.fn()
@@ -106,6 +155,7 @@ describe('AgentStatusPanel header and rows', () => {
       updatedAt: '2026-01-01T00:00:00.002Z',
       durationMs: 754000,
       completedAt: null,
+      expiresInMs: null,
       rowVersion: 1
     }
     render(
@@ -125,8 +175,8 @@ describe('AgentStatusPanel header and rows', () => {
     )
     expect(screen.getByText('任务与状态')).toBeInTheDocument()
     expect(screen.getByText('Claude Code')).toBeInTheDocument()
-    expect(screen.getAllByText('运行中').length).toBe(2)
-    expect(screen.getByText('项目 A')).toBeInTheDocument()
+    expect(screen.getByText('运行中')).toBeInTheDocument()
+    expect(screen.getByText('· 项目 A')).toBeInTheDocument()
     expect(screen.getByText('修复绑定预览问题')).toBeInTheDocument()
     expect(screen.getByText('00:12:34')).toBeInTheDocument()
     expect(screen.getByText(/最后更新/)).toBeInTheDocument()
