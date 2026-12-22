@@ -4,7 +4,7 @@ import {
   PET_HOVER_MENU_HEIGHT,
   PET_OVERLAY_GAP,
   PET_OVERLAY_HEAD_GAP,
-  PET_OVERLAY_MENU_OFFSET,
+  flippedModelBottom,
   petOverlayOffsets
 } from '../pet-window-layout'
 
@@ -36,10 +36,19 @@ describe('petOverlayOffsets', () => {
     })
   })
 
-  it('clears the flipped menu zone before stacking downward', () => {
+  it('mirrors the downward stack from the model bottom with the same gaps', () => {
     const flipped = petOverlayOffsets({ barVisible: true, bubbleVisible: true, menuVisible: true })
-    const menuBottom = PET_OVERLAY_MENU_OFFSET + PET_HOVER_MENU_HEIGHT + PET_OVERLAY_GAP
+    const menuBottom = PET_OVERLAY_HEAD_GAP + PET_HOVER_MENU_HEIGHT + PET_OVERLAY_GAP
     expect(flipped.bubbleTop).toBe(menuBottom)
     expect(flipped.barTop).toBe(menuBottom + PET_COMPLETE_BUBBLE_HEIGHT + PET_OVERLAY_GAP)
+    expect(flipped.bubbleTop).toBe(flipped.bubbleBottom)
+    expect(flipped.barTop).toBe(flipped.barBottom)
+  })
+})
+
+describe('flippedModelBottom', () => {
+  it('locates the model bottom inside the overlay area below the canvas', () => {
+    expect(flippedModelBottom({ bottom: 220, viewport: { width: 220, height: 228 } })).toBe(-8)
+    expect(flippedModelBottom({ bottom: 110, viewport: { width: 220, height: 228 } })).toBe(-118)
   })
 })

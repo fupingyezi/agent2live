@@ -544,6 +544,67 @@ describe('PetApp flex layout', () => {
   })
 })
 
+const fullPoseMetrics: Live2DMetrics = {
+  left: 0,
+  top: 0,
+  right: 1280,
+  bottom: 1280,
+  width: 1280,
+  height: 1280,
+  headAnchor: { x: 640, y: 0 },
+  viewport: { width: 640, height: 640 }
+}
+
+const workingTask = {
+  id: 'extt_1',
+  source: 'claude',
+  externalRunId: 'run-1',
+  eventId: 'event-1',
+  projectLabel: '项目 A',
+  activityLabel: null,
+  status: 'working',
+  startedAt: '2026-01-01T00:00:00.001Z',
+  updatedAt: '2026-01-01T00:00:00.002Z',
+  durationMs: 1000,
+  completedAt: null,
+  expiresInMs: null,
+  rowVersion: 1
+}
+
+describe('PetApp flipped overlay layout', () => {
+  beforeEach(() => {
+    apiBridge.setPetBounds.mockResolvedValue({ flipped: { horizontal: false, vertical: true } })
+  })
+
+  it('mirrors the hover menu anchor to the model bottom', async () => {
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel(fullPoseMetrics))
+    render(<PetApp />)
+
+    const ready = await screen.findByTestId('pet-ready')
+    await waitFor(() => expect(ready).toHaveAttribute('data-flipped-y', 'true'))
+    const menu = screen.getByRole('navigation', { hidden: true })
+    await waitFor(() => expect(menu.parentElement).toHaveStyle({ left: '168px', top: '4px' }))
+  })
+
+  it('mirrors the status bar to the model bottom', async () => {
+    live2d.loadLive2DModel.mockResolvedValue(loadedModel(fullPoseMetrics))
+    runtimeApi.getPetTasks.mockResolvedValue({ available: true, items: [workingTask], sources: [] })
+    runtimeApi.getPetMonitorSettings.mockResolvedValue({
+      petId: runtime.petId,
+      statusBarEnabled: true,
+      completeAlertEnabled: false,
+      rowVersion: 1,
+      updatedAt: '2026-12-22T00:00:00.000Z'
+    })
+    render(<PetApp />)
+
+    const ready = await screen.findByTestId('pet-ready')
+    await waitFor(() => expect(ready).toHaveAttribute('data-flipped-y', 'true'))
+    await waitFor(() => expect(document.querySelector('[data-pet-task-bar]')).not.toBeNull())
+    expect(document.querySelector('[data-pet-task-bar]')).toHaveStyle({ left: '168px', top: '4px' })
+  })
+})
+
 const updatedRuntime: PetRuntimeDto = {
   ...runtime,
   artifactId: 'mdl_01J00000000000000000000001',

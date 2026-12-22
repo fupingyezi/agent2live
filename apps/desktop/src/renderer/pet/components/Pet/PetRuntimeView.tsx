@@ -7,7 +7,13 @@ import {
   PET_WINDOW_TOP_RESERVE,
   type PetWindowFlip
 } from '@desktop/shared'
-import { PET_OVERLAY_MENU_OFFSET, baseOffsetFromState, petOverlayOffsets } from '../../pet-window-layout'
+import {
+  PET_OVERLAY_HEAD_GAP,
+  PET_OVERLAY_MENU_OFFSET,
+  baseOffsetFromState,
+  flippedModelBottom,
+  petOverlayOffsets
+} from '../../pet-window-layout'
 import { ReminderDelivery, useAgentSessions, type AgentSessionsController } from '@renderer/shared'
 import { AgentStatusPanel } from '../AgentStatusPanel'
 import { ConversationPanel } from '../ConversationPanel'
@@ -45,9 +51,6 @@ const DISABLED_MENU: Record<PetHoverPanel, boolean> = {
   conversation: false
 }
 
-/** 菜单顶边相对头顶锚点的偏移，让按钮悬在头顶上方并以底部留白衔接模型。 */
-const MENU_HEAD_OFFSET = PET_OVERLAY_MENU_OFFSET
-
 const UNFLIPPED: PetWindowFlip = { horizontal: false, vertical: false }
 
 async function saveWindowPosition(petId: string): Promise<void> {
@@ -81,7 +84,7 @@ interface PetHoverLayerProps {
   onClose(): void
 }
 
-/** 菜单与快捷聊天列的锚点层：正常态跟随模型头顶，竖向翻转后贴近顶部浮层区起点。 */
+/** 菜单与快捷聊天列的锚点层：正常态在模型头顶上方留出间距，竖向翻转后镜像到模型底部下方。 */
 const PetHoverLayer: React.FC<PetHoverLayerProps> = ({
   menuRef,
   metrics,
@@ -98,15 +101,15 @@ const PetHoverLayer: React.FC<PetHoverLayerProps> = ({
 }) => {
   const { stageLeft } = stackLayout(metrics.viewport)
   const anchorTop = verticalFlipped
-    ? MENU_HEAD_OFFSET
-    : PET_WINDOW_TOP_RESERVE + metrics.headAnchor.y - MENU_HEAD_OFFSET
+    ? flippedModelBottom(metrics) + PET_OVERLAY_HEAD_GAP
+    : Math.max(0, PET_WINDOW_TOP_RESERVE + metrics.headAnchor.y - PET_OVERLAY_MENU_OFFSET)
   return (
     <div
       ref={menuRef}
       className={styles.hoverAnchor!}
       style={{
         left: stageLeft + metrics.headAnchor.x,
-        top: Math.max(0, anchorTop)
+        top: anchorTop
       }}
     >
       <PetHoverMenu visible={menuVisible} enabled={enabled} activePanel={activePanel} onSelect={onSelect} />
@@ -272,7 +275,9 @@ const PetOverlays: React.FC<PetOverlaysProps> = ({
   const offsets = petOverlayOffsets({ barVisible, bubbleVisible, menuVisible })
   const overlayStyle = (bottom: number | null, top: number | null): React.CSSProperties | null => {
     if (verticalFlipped) {
-      return top === null ? null : { left: headAxis, top, transform: 'translateX(-50%)' }
+      return top === null
+        ? null
+        : { left: headAxis, top: flippedModelBottom(metrics) + top, transform: 'translateX(-50%)' }
     }
     if (bottom === null) return null
     return {

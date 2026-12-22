@@ -1,3 +1,4 @@
+import type { Live2DMetrics } from '@agent2live/live2d-runtime'
 import type { PetWindowFlip, PetWindowOffset, PetWindowState } from '@desktop/shared'
 
 /** 从窗口状态读取模型基准偏移；旧状态或异常值按未展开处理。 */
@@ -30,8 +31,13 @@ export const PET_HOVER_MENU_HEIGHT = 32
 /** 完成提醒气泡高度，与样式中的固定高度一致。 */
 export const PET_COMPLETE_BUBBLE_HEIGHT = 53
 
-/** 竖向翻转后悬停入口相对顶部浮层区起点的偏移。 */
-export const PET_OVERLAY_MENU_OFFSET = 44
+/** 悬停入口顶边相对模型头顶锚点的偏移：按钮行高度与头顶间距之和。 */
+export const PET_OVERLAY_MENU_OFFSET = PET_HOVER_MENU_HEIGHT + PET_OVERLAY_HEAD_GAP
+
+/** 竖向翻转后模型底部在顶部浮层区坐标中的位置；浮层区起点为画布下沿，模型底部在其上方时为负值。 */
+export function flippedModelBottom(metrics: Pick<Live2DMetrics, 'bottom' | 'viewport'>): number {
+  return metrics.bottom - metrics.viewport.height
+}
 
 export interface PetOverlayStackInput {
   barVisible: boolean
@@ -43,25 +49,17 @@ export interface PetOverlayOffsets {
   /** 正常朝向下距模型头顶的距离；元素按底边对齐。 */
   barBottom: number | null
   bubbleBottom: number | null
-  /** 竖向翻转后距顶部浮层区起点的距离；元素按顶边对齐。 */
+  /** 竖向翻转后距模型底部的距离；元素按顶边对齐。 */
   barTop: number | null
   bubbleTop: number | null
 }
 
-/** 头顶浮层从模型头顶向外依次叠放：悬停入口、完成提醒、任务状态条。 */
+/** 浮层按悬停入口、完成提醒、任务状态条的顺序从模型边缘向外叠放；竖向翻转后镜像到模型底部下方。 */
 export function petOverlayOffsets(input: PetOverlayStackInput): PetOverlayOffsets {
-  let above = PET_OVERLAY_HEAD_GAP
-  if (input.menuVisible) above += PET_HOVER_MENU_HEIGHT + PET_OVERLAY_GAP
-  const bubbleBottom = input.bubbleVisible ? above : null
-  if (input.bubbleVisible) above += PET_COMPLETE_BUBBLE_HEIGHT + PET_OVERLAY_GAP
-  const barBottom = input.barVisible ? above : null
-
-  let below = PET_OVERLAY_HEAD_GAP
-  if (input.menuVisible) {
-    below = Math.max(below, PET_OVERLAY_MENU_OFFSET + PET_HOVER_MENU_HEIGHT + PET_OVERLAY_GAP)
-  }
-  const bubbleTop = input.bubbleVisible ? below : null
-  if (input.bubbleVisible) below += PET_COMPLETE_BUBBLE_HEIGHT + PET_OVERLAY_GAP
-  const barTop = input.barVisible ? below : null
-  return { barBottom, bubbleBottom, barTop, bubbleTop }
+  let offset = PET_OVERLAY_HEAD_GAP
+  if (input.menuVisible) offset += PET_HOVER_MENU_HEIGHT + PET_OVERLAY_GAP
+  const bubble = input.bubbleVisible ? offset : null
+  if (input.bubbleVisible) offset += PET_COMPLETE_BUBBLE_HEIGHT + PET_OVERLAY_GAP
+  const bar = input.barVisible ? offset : null
+  return { barBottom: bar, bubbleBottom: bubble, barTop: bar, bubbleTop: bubble }
 }
