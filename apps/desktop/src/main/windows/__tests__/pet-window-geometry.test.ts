@@ -86,27 +86,27 @@ describe('layoutPetWindow', () => {
     expect({ x: next.x + 300, y: next.y + 200 }).toEqual({ x: base.x, y: base.y })
   })
 
-  it('expands the side panel to the right when horizontally flipped', () => {
+  it('expands the side panel to the right while keeping the window left edge when horizontally flipped', () => {
     const base = { x: 600, y: 300, width: 200, height: 500 }
     const flip = { horizontal: true, vertical: false }
 
     expect(layoutPetWindow(base, { width: 300, height: 700 }, flip, WORK_AREA)).toEqual({
-      x: 600,
+      x: 300,
       y: 100,
-      width: 500,
+      width: 800,
       height: 700
     })
   })
 
-  it('expands downward when vertically flipped instead of reserving above', () => {
+  it('expands downward while keeping the window top when vertically flipped', () => {
     const base = { x: 1000, y: 300, width: 200, height: 500 }
     const flip = { horizontal: false, vertical: true }
 
     expect(layoutPetWindow(base, { width: 300, height: 650 }, flip, WORK_AREA)).toEqual({
       x: 700,
-      y: 300,
+      y: 0,
       width: 500,
-      height: 600
+      height: 800
     })
   })
 
@@ -115,21 +115,21 @@ describe('layoutPetWindow', () => {
     const flip = { horizontal: true, vertical: false }
 
     expect(layoutPetWindow(base, { width: 300, height: 120 }, flip, WORK_AREA)).toEqual({
-      x: 600,
+      x: 300,
       y: 300,
-      width: 500,
+      width: 800,
       height: 500
     })
   })
 
-  it('clips a right panel at the work-area edge instead of moving the model', () => {
+  it('extends a right panel past the work-area edge without moving the model', () => {
     const base = { x: 1240, y: 300, width: 200, height: 500 }
     const flip = { horizontal: true, vertical: false }
 
     expect(layoutPetWindow(base, { width: 600, height: 500 }, flip, WORK_AREA)).toEqual({
-      x: 1240,
+      x: 640,
       y: 300,
-      width: 200,
+      width: 1400,
       height: 500
     })
   })
@@ -151,15 +151,20 @@ describe('layoutPetWindow', () => {
 
     expect(
       layoutPetWindow(base, { width: 452, height: 648 }, { horizontal: false, vertical: true }, WORK_AREA)
-    ).toEqual({ x: 448, y: 419, width: 788, height: 481 })
+    ).toEqual({ x: 448, y: 0, width: 788, height: 967 })
   })
 })
 
 describe('layoutPetWindow without a panel zone', () => {
-  it('returns the clamped base', () => {
+  it('keeps the base width and extends only the flipped vertical side', () => {
     const base = { x: 1000, y: 500, width: 200, height: 400 }
 
-    expect(layoutPetWindow(base, null, { horizontal: true, vertical: true }, WORK_AREA)).toEqual(base)
+    expect(layoutPetWindow(base, null, { horizontal: false, vertical: true }, WORK_AREA)).toEqual({
+      x: 1000,
+      y: 180,
+      width: 200,
+      height: 720
+    })
   })
 })
 
@@ -285,7 +290,8 @@ describe('movePetWindow vertical', () => {
     )
     expect(moved.flipped.vertical).toBe(true)
     expect(moved.base.y).toBe(100)
-    expect(moved.bounds.y).toBe(100)
+    expect(moved.bounds.y).toBe(0)
+    expect(moved.bounds.y + moved.bounds.height - moved.base.height).toBe(100)
   })
 
   it('keeps the canvas screen top fixed when flipping at the top edge', () => {
@@ -293,11 +299,11 @@ describe('movePetWindow vertical', () => {
     const panel = { width: 452, height: 648 }
     const moved = movePetWindow(placed, panel, flip, { x: 0, y: -201 }, WORK_AREA)
 
-    // 画布顶从 300+320=620 上拖 201 到 419；翻转后窗口顶与画布顶同为 419，不因底部浮层区越界而上移。
+    // 画布顶从 300+320=620 上拖 201 到 419；翻转后窗口保持左上边缘不动，画布仍在窗口内同一位置。
     expect(moved.flipped.vertical).toBe(true)
     expect(moved.base.y).toBe(419)
-    expect(moved.bounds.y).toBe(419)
-    expect(moved.bounds.height).toBe(481)
+    expect(moved.bounds.y).toBe(0)
+    expect(moved.bounds.y + moved.bounds.height - placed.height).toBe(419)
   })
 })
 
@@ -311,7 +317,8 @@ describe('movePetWindow horizontal', () => {
 
     expect(moved.flipped).toEqual({ horizontal: true, vertical: false })
     expect(moved.base.x).toBe(400)
-    expect(moved.bounds).toEqual({ x: 400, y: 200, width: 788, height: 648 })
+    // 翻转后窗口左边缘保持未翻转位置，只向右扩展侧栏区。
+    expect(moved.bounds).toEqual({ x: 0, y: 200, width: 1188, height: 648 })
   })
 
   it('flips back horizontally with hysteresis after moving right', () => {

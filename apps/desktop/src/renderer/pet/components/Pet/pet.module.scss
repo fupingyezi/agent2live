@@ -15,12 +15,13 @@
   pointer-events: none;
 }
 
-.app[data-flipped-y='true'] .layout {
-  align-items: flex-start;
+.app[data-flipped-y='true'] .sideContent {
+  align-self: flex-start;
 }
 
 .app[data-flipped-x='true'] .layout {
   flex-direction: row-reverse;
+  justify-content: flex-start;
 }
 
 .sideContent {

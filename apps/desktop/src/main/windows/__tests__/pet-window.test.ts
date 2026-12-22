@@ -243,8 +243,8 @@ describe('PetWindowController panel layout', () => {
     })
 
     expect(expanded.flipped).toEqual({ horizontal: true, vertical: false })
-    expect(expanded.bounds).toEqual({ x: 100, y: 44, width: 770, height: 636 })
-    expect(expanded.baseOffset).toEqual({ x: 0, y: 156 })
+    expect(expanded.bounds).toEqual({ x: 0, y: 44, width: 870, height: 636 })
+    expect(expanded.baseOffset).toEqual({ x: 100, y: 156 })
     expect(window.setBounds).toHaveBeenLastCalledWith(expanded.bounds)
 
     const collapsed = controller.setBounds({ width: 320, height: 480, config, panel: null })
@@ -283,10 +283,10 @@ describe('PetWindowController panel layout', () => {
 
     const state = controller.moveBy(0, -1000)
 
-    // 模型贴到工作区顶部 y=0；竖向翻转把顶部浮层翻到下方，窗口向下扩展。
+    // 模型贴到工作区顶部 y=0；竖向翻转把顶部浮层翻到下方，窗口保持顶边不动向下扩展。
     expect(state.flipped).toEqual({ horizontal: false, vertical: true })
     expect(state.bounds.y).toBe(0)
-    expect(state.bounds.height).toBe(636)
+    expect(state.bounds.height).toBe(480)
     expect(state.baseOffset).toEqual({ x: 450, y: 0 })
     // 选屏依据模型矩形，而非含预留区的窗口矩形。
     expect(runtime.getDisplayMatching).toHaveBeenLastCalledWith({ x: 900, y: 200, width: 320, height: 480 })
@@ -304,7 +304,8 @@ describe('PetWindowController bounds reapply', () => {
     controller.moveBy(0, -101)
     const flipped = controller.getState()
     expect(flipped.flipped).toEqual({ horizontal: false, vertical: true })
-    expect(flipped.bounds.y).toBe(419)
+    expect(flipped.bounds.y).toBe(0)
+    expect(flipped.bounds.height).toBe(899)
 
     const reapplied = controller.setBounds({ width: 320, height: 480, config: placed, panel })
 

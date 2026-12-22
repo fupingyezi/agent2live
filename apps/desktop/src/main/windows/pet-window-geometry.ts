@@ -101,8 +101,8 @@ export function resizeToModelBounds(
 }
 
 /**
- * 由基准宠物区计算窗口边界：横向翻转把侧栏放到右侧，竖向翻转把顶部浮层放到下方。
- * 基准区位置保持不动，以保证画布屏幕坐标在翻转前后一致；只按工作区裁掉扩展侧的尺寸。
+ * 由基准宠物区计算窗口边界。翻转只把窗口向翻转侧扩展：横向加宽侧栏区，竖向加高顶部浮层区，
+ * 左上边缘与未翻转时一致；画布在窗口内的局部位置同样保持不变，因此翻转切换不改变画布屏幕坐标。
  */
 export function layoutPetWindow(
   base: PetWindowRect,
@@ -111,30 +111,20 @@ export function layoutPetWindow(
   workArea: PetWindowRect
 ): PetWindowRect {
   const sideWidth = panel === null ? 0 : Math.max(0, Math.round(panel.width))
+  const canvasTop = base.y + (flipped.vertical ? 0 : PET_WINDOW_TOP_RESERVE)
+  const canvasHeight = Math.max(1, base.height - PET_WINDOW_TOP_RESERVE)
+  const canvasBottom = canvasTop + canvasHeight
   const requestedHeight = panel === null ? base.height : Math.max(base.height, Math.round(panel.height))
 
-  let x: number
-  let width: number
-  if (flipped.horizontal) {
-    x = base.x
-    const available = workArea.x + workArea.width - x
-    width = Math.min(base.width + sideWidth, Math.max(base.width, available))
-  } else {
-    x = Math.max(workArea.x, base.x - sideWidth)
-    width = Math.max(base.width, base.x + base.width - x)
-  }
+  const unflippedHeight = Math.min(requestedHeight, Math.max(base.height, canvasBottom - workArea.y))
+  const unflippedY = canvasBottom - unflippedHeight
+  const y = flipped.vertical ? Math.max(workArea.y, unflippedY) : unflippedY
+  const height = flipped.vertical ? canvasBottom + PET_WINDOW_TOP_RESERVE - y : unflippedHeight
 
-  let y: number
-  let height: number
-  if (flipped.vertical) {
-    y = base.y
-    const available = workArea.y + workArea.height - y
-    height = Math.min(requestedHeight, Math.max(base.height - PET_WINDOW_TOP_RESERVE, available))
-  } else {
-    const bottom = base.y + base.height
-    height = Math.min(requestedHeight, Math.max(base.height, bottom - workArea.y))
-    y = bottom - height
-  }
+  const x = Math.max(workArea.x, base.x - sideWidth)
+  const width = flipped.horizontal
+    ? base.x - x + base.width + sideWidth
+    : Math.max(base.width, base.x + base.width - x)
 
   return { x, y, width, height }
 }
@@ -271,7 +261,7 @@ export function resizePetWindow(
  * 基准区 base 含顶部浮层与画布两段，画布高度 = base.height - 顶部预留。
  * 正常态画布贴 base 底、顶边窗口随顶部浮层；竖向翻转后画布贴 base 顶、浮层翻到下方。
  * 横向翻转把侧栏从 base 左侧换到右侧，使画布贴工作区左沿时侧栏仍在屏幕内。
- * 翻转只改变窗口与 base 的拼接方式，画布屏幕位置保持不变。
+ * 翻转时窗口保持左上边缘不动、只向翻转侧扩展，画布屏幕位置与窗口内位置均保持不变。
  */
 export function movePetWindow(
   base: PetWindowRect,
