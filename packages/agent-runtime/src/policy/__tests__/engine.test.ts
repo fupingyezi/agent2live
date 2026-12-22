@@ -190,3 +190,37 @@ describe('default policy engine', () => {
     ).toEqual({ outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' })
   })
 })
+
+describe('policy engine definition overrides', () => {
+  const withOverrides = (
+    toolApprovalOverrides: Readonly<Record<string, 'never' | 'policy' | 'always'>>
+  ): AgentDefinition => ({ ...definition, toolApprovalOverrides })
+
+  it('applies definition-level approval overrides over the tool declaration', () => {
+    const engine = createDefaultPolicyEngine()
+    expect(
+      engine.decide({
+        run,
+        tool: toolOf({ approval: 'always' }),
+        binding: null,
+        definition: withOverrides({ t: 'never' })
+      })
+    ).toEqual({ outcome: 'allow', rule: 'DEFAULT_ALLOW' })
+    expect(
+      engine.decide({
+        run,
+        tool: toolOf({ approval: 'never' }),
+        binding: null,
+        definition: withOverrides({ t: 'always' })
+      })
+    ).toEqual({ outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' })
+    expect(
+      engine.decide({
+        run,
+        tool: toolOf({ approval: 'never', sideEffect: 'workspace-write' }),
+        binding: null,
+        definition: withOverrides({ t: 'policy' })
+      })
+    ).toEqual({ outcome: 'require_approval', rule: 'APPROVAL_POLICY_WRITE' })
+  })
+})

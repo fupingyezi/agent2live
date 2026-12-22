@@ -108,16 +108,39 @@ describe('validateAgentDefinition', () => {
     )
   })
 
-  it('rejects allowed tools absent from the workflow steps', () => {
+  it('rejects a workflow step that the allowed tools do not cover', () => {
     expect(
       validateAgentDefinition(
         definition({
           kind: 'workflow',
-          allowedTools: ['test.step', 'test.other'],
+          allowedTools: ['test.other'],
           toolWorkflow: [{ toolId: 'test.step', input: {} }]
         })
       )
-    ).toContain('WORKFLOW_TOOL_UNDECLARED:test.other')
+    ).toContain('WORKFLOW_STEP_NOT_ALLOWED:test.step')
+  })
+})
+
+describe('validateAgentDefinition workflow and approval overrides', () => {
+  it('accepts host-authorized tools beyond the workflow steps', () => {
+    expect(
+      validateAgentDefinition(
+        definition({
+          kind: 'workflow',
+          allowedTools: ['test.step', 'artifact.read'],
+          toolWorkflow: [{ toolId: 'test.step', input: {} }]
+        })
+      )
+    ).toEqual([])
+  })
+
+  it('rejects invalid tool approval overrides', () => {
+    expect(
+      validateAgentDefinition(definition({ toolApprovalOverrides: { 'test.tool': 'sometimes' } }))
+    ).toContain('TOOL_APPROVAL_OVERRIDE_INVALID')
+    expect(validateAgentDefinition(definition({ toolApprovalOverrides: { 'test.tool': 'never' } }))).toEqual(
+      []
+    )
   })
 })
 

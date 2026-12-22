@@ -1,4 +1,11 @@
-import type { PolicyEngine } from '../contracts'
+import type { PolicyContext, PolicyEngine } from '../contracts'
+
+/** 定义级审批覆盖优先于工具自身声明；未列出的工具沿用工具声明。 */
+function approvalOf(input: PolicyContext): PolicyContext['tool']['approval'] {
+  const overrides =
+    'toolApprovalOverrides' in input.definition ? input.definition.toolApprovalOverrides : undefined
+  return overrides?.[input.tool.id] ?? input.tool.approval
+}
 
 /**
  * 固定规则顺序：作用域与基底先于审批，越权调用不会进入审批挂起；
@@ -8,6 +15,7 @@ export function createDefaultPolicyEngine(): PolicyEngine {
   return {
     decide(input) {
       const tool = input.tool
+      const approval = approvalOf(input)
       if (tool.scope) {
         if (input.binding === null) {
           return { outcome: 'deny', rule: 'SCOPE_KIND', code: 'TOOL_SCOPE_DENIED' }
@@ -31,14 +39,14 @@ export function createDefaultPolicyEngine(): PolicyEngine {
       if (input.permission?.decision === 'deny') {
         return { outcome: 'deny', rule: 'PERMISSION_DENIED', code: 'PERMISSION_DENIED' }
       }
-      if (tool.approval === 'always') {
+      if (approval === 'always') {
         return { outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' }
       }
       if (input.permission?.decision === 'ask') {
         return { outcome: 'require_approval', rule: 'PERMISSION_ASK' }
       }
       if (
-        tool.approval === 'policy' &&
+        approval === 'policy' &&
         (tool.sideEffect === 'workspace-write' || tool.sideEffect === 'external')
       ) {
         return { outcome: 'require_approval', rule: 'APPROVAL_POLICY_WRITE' }

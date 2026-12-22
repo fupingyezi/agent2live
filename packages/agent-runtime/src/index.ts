@@ -24,6 +24,7 @@ export {
   AGENT_TOOL_OUTPUT_LIMIT,
   AGENT_TOOL_RESULT_MESSAGE_LIMIT,
   defineTool,
+  toolParametersJson,
   toolSpecOf,
   toolSpecOfHandle
 } from './tools/definition'

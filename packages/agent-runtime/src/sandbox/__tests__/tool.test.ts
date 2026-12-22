@@ -33,6 +33,7 @@ async function runTool(tool: ToolHandle, input: unknown, toolId = tool.id) {
     allowedTools: [toolId]
   })
   if (!prepared.ok) return prepared
+  registry.resolve(toolId)?.approvalPreview?.(prepared.call.parsedInput, context().runId)
   return registry.executePrepared(prepared.call, context())
 }
 
@@ -175,36 +176,6 @@ describe('sandbox.execute_script', () => {
     })
   })
 
-  it('declares a proposal side effect and no per-call approval or scope', () => {
-    const registry = createToolRegistry()
-    registry.register(createSandboxExecuteTool(okBackend))
-    const spec = registry.resolve('sandbox.execute_script')
-    expect(spec).toMatchObject({
-      id: 'sandbox.execute_script',
-      version: '1.0.0',
-      sideEffect: 'proposal',
-      approval: 'never'
-    })
-    expect(spec?.scope).toBeUndefined()
-  })
-
-  it('is allowed by the default policy without scope or approval', () => {
-    const registry = createToolRegistry()
-    registry.register(createSandboxExecuteTool(okBackend))
-    const spec = registry.resolve('sandbox.execute_script')!
-    const decision = createDefaultPolicyEngine().decide({
-      run: { id: 'arun_1', scope: { kind: 'artProject', id: 'ap_1' }, baseHashes: {} },
-      tool: {
-        id: spec.id,
-        sideEffect: spec.sideEffect,
-        approval: spec.approval
-      },
-      binding: null,
-      definition
-    })
-    expect(decision).toEqual({ outcome: 'allow', rule: 'DEFAULT_ALLOW' })
-  })
-
   it('fails closed when the sandbox is unavailable', async () => {
     const outcome = await runTool(
       createSandboxExecuteTool({
@@ -252,5 +223,85 @@ describe('sandbox.execute_script', () => {
       inputs: [{ assetId: 'ast_1', name: '../x' }]
     })
     expect(outcome).toMatchObject({ ok: false, code: 'TOOL_INPUT_INVALID' })
+  })
+})
+
+describe('sandbox script approvals', () => {
+  it('requires explicit approval for each proposal', () => {
+    const registry = createToolRegistry()
+    registry.register(createSandboxExecuteTool(okBackend))
+    const spec = registry.resolve('sandbox.execute_script')
+    expect(spec).toMatchObject({
+      id: 'sandbox.execute_script',
+      version: '1.0.0',
+      sideEffect: 'proposal',
+      approval: 'always'
+    })
+    expect(spec?.scope).toBeUndefined()
+  })
+
+  it('requires approval even without an explicit scope', () => {
+    const registry = createToolRegistry()
+    registry.register(createSandboxExecuteTool(okBackend))
+    const spec = registry.resolve('sandbox.execute_script')!
+    const decision = createDefaultPolicyEngine().decide({
+      run: { id: 'arun_1', scope: { kind: 'artProject', id: 'ap_1' }, baseHashes: {} },
+      tool: {
+        id: spec.id,
+        sideEffect: spec.sideEffect,
+        approval: spec.approval
+      },
+      binding: null,
+      definition
+    })
+    expect(decision).toEqual({ outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' })
+  })
+
+  it('previews the exact script and authorized input names, with isolated drafts and no stale execution', async () => {
+    const [append, execute] = createSandboxTools(okBackend)
+    const registry = createToolRegistry()
+    registry.register(execute!)
+    await runTool(append!, { language: 'typescript', source: 'const width = ' })
+    await runTool(append!, { language: 'typescript', source: '300' })
+    const inputs = [{ rootId: '318ff7eb-d4a1-426f-aeb2-13076331c954', path: '尺寸表.csv', name: 'sizes.csv' }]
+    const prepare = () => {
+      const prepared = registry.prepare({
+        toolId: execute!.id,
+        version: '1.0.0',
+        argumentsJson: JSON.stringify({ inputs }),
+        allowedTools: [execute!.id]
+      })
+      if (!prepared.ok) throw new Error(prepared.code)
+      return prepared.call
+    }
+    const preview = registry.resolve(execute!.id)!.approvalPreview!
+    const call = prepare()
+    const text = preview(call.parsedInput, context().runId)
+    expect(text).toContain('const width = 300')
+    expect(text).toContain('尺寸表.csv')
+    expect(text).toContain('sizes.csv')
+    expect(preview(prepare().parsedInput, 'arun_other')).not.toContain('const width')
+    await runTool(append!, { language: 'typescript', source: '0' })
+    expect(await registry.executePrepared(call, context())).toMatchObject({
+      ok: false,
+      code: 'TOOL_INPUT_INVALID'
+    })
+  })
+
+  it('does not launch a script without a matching preview', async () => {
+    const tool = createSandboxExecuteTool(okBackend)
+    const registry = createToolRegistry()
+    registry.register(tool)
+    const prepared = registry.prepare({
+      toolId: tool.id,
+      version: '1.0.0',
+      argumentsJson: JSON.stringify({ script: { language: 'javascript', source: 'void 0' }, inputs: [] }),
+      allowedTools: [tool.id]
+    })
+    if (!prepared.ok) throw new Error(prepared.code)
+    expect(await registry.executePrepared(prepared.call, context())).toMatchObject({
+      ok: false,
+      code: 'TOOL_INPUT_INVALID'
+    })
   })
 })

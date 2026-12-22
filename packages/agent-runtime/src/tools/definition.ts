@@ -5,6 +5,9 @@ import type { AgentRuntimeError, Clock, ToolScope } from '../contracts'
 import type { ToolPresentationDeclaration } from '../operations/presentation'
 
 export interface ToolContext {
+  sessionId?: string
+  definitionId?: string
+  scope?: { kind: string; id: string }
   runId: string
   callId: string
   signal: AbortSignal
@@ -40,6 +43,7 @@ export interface ToolMediaOutput {
 export type ToolResultKind = 'text' | 'media' | 'structured' | 'artifact'
 
 export interface ToolSpecification<Input = unknown, Output = unknown> {
+  approvalPreview?(input: Input, runId: string): string
   id: string
   version: string
   description: string
@@ -83,7 +87,7 @@ export interface ToolHandle {
 export interface AgentToolGateway {
   list(): readonly ToolHandle[]
   /** 动态来源首次装载完成信号；仅引用外部工具的定义需要在构建 registry 前等待。 */
-  ready?(): Promise<void>
+  ready?(serverIds?: readonly string[]): Promise<void>
 }
 
 interface ToolInternals {
@@ -116,6 +120,10 @@ export function toolSpecOfHandle(handle: ToolHandle): ToolSpecification<unknown,
   return internals.get(handle)?.spec ?? null
 }
 
+export function toolParametersJson(schema: z.ZodType<unknown>): Record<string, unknown> {
+  return zodToJsonSchema(schema, { target: 'jsonSchema7', $refStrategy: 'none' }) as Record<string, unknown>
+}
+
 export function toolSpecOf(spec: ToolSpecification<unknown, unknown>): {
   name: string
   description: string
@@ -124,12 +132,7 @@ export function toolSpecOf(spec: ToolSpecification<unknown, unknown>): {
   return {
     name: spec.id,
     description: spec.description,
-    parametersJson:
-      spec.parametersJson ??
-      (zodToJsonSchema(spec.inputSchema, {
-        target: 'jsonSchema7',
-        $refStrategy: 'none'
-      }) as Record<string, unknown>)
+    parametersJson: spec.parametersJson ?? toolParametersJson(spec.inputSchema)
   }
 }
 

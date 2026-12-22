@@ -127,3 +127,8 @@ describe('operationPresentation', () => {
     })
   })
 })
+
+it('labels local calculations in Chinese', () => {
+  expect(operationPresentation('calc.eval', {}, 'running').title).toBe('计算')
+  expect(operationPresentation('mcp.a2l-utilities.fit_image@1', {}, 'running').title).toBe('计算图片尺寸')
+})

@@ -32,6 +32,15 @@ const executeInputSchema = z
             name: z.string().regex(SANDBOX_OUTPUT_NAME)
           })
           .strict()
+          .or(
+            z
+              .object({
+                rootId: z.string().uuid(),
+                path: z.string().min(1).max(1024),
+                name: z.string().regex(SANDBOX_OUTPUT_NAME)
+              })
+              .strict()
+          )
       )
       .max(16)
   })
@@ -129,6 +138,7 @@ function createAppendScriptTool(drafts: Map<string, ScriptDraft>): ToolHandle {
 }
 
 function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDraft>): ToolHandle {
+  const previews = new WeakMap<object, string>()
   return defineTool(
     {
       id: SANDBOX_EXECUTE_TOOL_ID,
@@ -138,9 +148,15 @@ function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDr
       inputSchema: executeInputSchema,
       outputSchema: sandboxManifestSchema,
       // 脚本只能写 staging 产物与证据，读不到业务文档，因此产物必须经 proposal 接受流程才能进入正式文档，
-      // 无需逐次审批，也不依赖 scope/base。
+      // 批准只对本次展示的脚本和输入有效。
       sideEffect: 'proposal',
-      approval: 'never',
+      capabilities: ['commands'],
+      approval: 'always',
+      approvalPreview(input, runId) {
+        const text = preview(drafts, input, runId)
+        previews.set(input, text)
+        return text
+      },
       timeoutMs: SUSPENDED_TIMEOUT_MS,
       maxOutputBytes: 256_000,
       concurrency: 'exclusive',
@@ -156,6 +172,9 @@ function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDr
       }
     },
     async (input, context: ToolContext) => {
+      if (previews.get(input) !== preview(drafts, input, context.runId))
+        throw inputInvalid('script preview required')
+      previews.delete(input)
       const draft = drafts.get(context.runId)
       const script =
         input.script ??
@@ -208,4 +227,9 @@ export function createSandboxTools(backend: SandboxBackend): readonly ToolHandle
 /** 兼容只执行内联剧本的调用方；新宿主应使用 createSandboxTools 注册完整能力。 */
 export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
   return createSandboxTools(backend)[1]!
+}
+
+function preview(drafts: Map<string, ScriptDraft>, input: z.infer<typeof executeInputSchema>, runId: string) {
+  const script = input.script ?? drafts.get(runId)
+  return [runId, JSON.stringify(input.inputs, null, 2), script?.language, script?.source].join('\n')
 }

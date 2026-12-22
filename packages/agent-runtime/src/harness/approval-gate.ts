@@ -18,6 +18,7 @@ export interface StoreApprovalGate {
  * 存储门只是服务与 run 状态机之间的适配层，审批决定全部委托给服务。
  */
 export function createStoreApprovalGate(input: {
+  previews?: Map<string, string> | undefined
   runStore: AgentRunStore
   ids: IdGenerator
   clock: Clock
@@ -44,16 +45,23 @@ export function createStoreApprovalGate(input: {
       const timeoutMs = input.resolveTimeoutMs
         ? await input.resolveTimeoutMs(request.runId)
         : DEFAULT_APPROVAL_TIMEOUT_MS
-      const result = await service.request({
-        ...request,
-        timeoutMs,
-        onPending: async () => {
-          const waiting = await input.runStore.getRun(request.runId)
-          if (waiting && waiting.status === 'running') {
-            await input.transition(request.runId, 'waiting_approval')
+      let pending: string | undefined
+      const result = await service
+        .request({
+          ...request,
+          timeoutMs,
+          onPending: async (id) => {
+            pending = id
+            if (request.preview) input.previews?.set(id, request.preview)
+            const waiting = await input.runStore.getRun(request.runId)
+            if (waiting && waiting.status === 'running') {
+              await input.transition(request.runId, 'waiting_approval')
+            }
           }
-        }
-      })
+        })
+        .finally(() => {
+          if (pending) input.previews?.delete(pending)
+        })
       const current = await input.runStore.getRun(request.runId)
       if (current && current.status === 'waiting_approval') {
         await input.transition(request.runId, 'running')

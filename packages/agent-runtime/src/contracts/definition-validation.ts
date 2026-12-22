@@ -90,10 +90,21 @@ function validateModelDefinition(definition: ModelDefinition): string[] {
   if (definition.ambiguityHandling === 'ask' && !definition.allowedTools.includes('agent.ask_user')) {
     errors.push('AMBIGUITY_ASK_REQUIRES_ASK_USER_TOOL')
   }
+  if (definition.toolApprovalOverrides !== undefined) {
+    const invalid = Object.entries(definition.toolApprovalOverrides).some(
+      ([toolId, approval]) =>
+        toolId.length === 0 || (approval !== 'never' && approval !== 'policy' && approval !== 'always')
+    )
+    if (invalid) errors.push('TOOL_APPROVAL_OVERRIDE_INVALID')
+  }
   return errors
 }
 
-/** 工作流：步骤必须自洽，白名单只能引用步骤里真正会跑的工具。 */
+/**
+ * 工作流：步骤必须自洽；声明白名单时每个步骤工具都必须被放行。
+ * 白名单可以额外包含宿主授权工具（例如 Harness 注入或能力表声明的工具），
+ * 工作流不经模型，不会调用步骤之外的工具。
+ */
 function validateWorkflowDefinition(definition: WorkflowAgentDefinition): string[] {
   const errors: string[] = []
   // 动态构造的定义可能绕过编译期约束，这里按缺失处理而不是解引用崩溃。
@@ -104,15 +115,12 @@ function validateWorkflowDefinition(definition: WorkflowAgentDefinition): string
     if (invalidWorkflowStep(step)) errors.push(`WORKFLOW_STEP_INVALID:${index}`)
   }
   if (definition.allowedTools.length > 0) {
-    const provided = new Set(
-      (definition.toolWorkflow ?? []).flatMap((step) => {
-        if (step === null || typeof step !== 'object') return []
-        const toolId = (step as { toolId?: unknown }).toolId
-        return typeof toolId === 'string' ? [toolId] : []
-      })
-    )
-    for (const toolId of definition.allowedTools) {
-      if (!provided.has(toolId)) errors.push(`WORKFLOW_TOOL_UNDECLARED:${toolId}`)
+    for (const step of definition.toolWorkflow ?? []) {
+      if (step === null || typeof step !== 'object') continue
+      const toolId = (step as { toolId?: unknown }).toolId
+      if (typeof toolId === 'string' && !definition.allowedTools.includes(toolId)) {
+        errors.push(`WORKFLOW_STEP_NOT_ALLOWED:${toolId}`)
+      }
     }
   }
   return errors
@@ -131,7 +139,8 @@ const PIPELINE_LEGACY_FIELDS = [
   'systemPrompt',
   'projection',
   'skills',
-  'toolWorkflow'
+  'toolWorkflow',
+  'toolApprovalOverrides'
 ] as const
 
 function pipelineLegacyErrors(definition: PipelineAgentDefinition): string[] {

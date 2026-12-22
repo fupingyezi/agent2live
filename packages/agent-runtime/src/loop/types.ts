@@ -43,6 +43,7 @@ export type CompletionGuardResult =
 
 /** 单次 runLoop 的全部宿主依赖与冻结输入；测试可替换 assemble/registry/gateway 观察循环契约。 */
 export interface LoopInput {
+  sessionId?: string
   runId: string
   /** run 创建时固定的资源作用域；工具解析出的根 scope 必须与它一致。 */
   scope: { kind: string; id: string }

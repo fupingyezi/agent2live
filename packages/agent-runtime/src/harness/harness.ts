@@ -117,6 +117,8 @@ async function resolveRunMessageBudget(
 /** Harness 需要的全部宿主能力；所有持久化与副作用都由这些接口经手。 */
 export interface HarnessDeps {
   definitions: AgentDefinition[]
+  toolFilter?: (run: AgentRunRecord) => Promise<(id: string) => boolean>
+  approvalPreviews?: Map<string, string>
   toolGateway: AgentToolGateway
   providerGateways: AgentProviderGateway
   runStore: AgentRunStore
@@ -913,10 +915,12 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     allowedTools: readonly string[],
     signal: AbortSignal | null
   ): Promise<ToolRegistry> {
-    if (allowedTools.some((toolId) => toolId.startsWith('mcp.')) && deps.toolGateway.ready) {
-      await deps.toolGateway.ready()
-    }
-    const registry = createToolRegistry(deps.toolHooks ?? [], registryOptionsOf(deps))
+    const servers = new Set(allowedTools.filter((id) => id.startsWith('mcp.')).map((id) => id.split('.')[1]!))
+    if (servers.size) await deps.toolGateway.ready?.([...servers])
+    const registry = createToolRegistry(deps.toolHooks ?? [], {
+      ...registryOptionsOf(deps),
+      ...(deps.toolFilter ? { isEnabled: await deps.toolFilter(run) } : {})
+    })
     const handles = deps.toolGateway.list()
     for (const handle of handles) registry.register(handle)
     // artifact 读取依赖内容寻址存储；注册不代表可见，模型仍需定义白名单授权。
@@ -1209,6 +1213,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
     ids: deps.ids,
     clock: deps.clock,
     transition,
+    previews: deps.approvalPreviews,
     resolveTimeoutMs: approvalTimeoutMs
   })
 

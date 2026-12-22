@@ -244,7 +244,13 @@ async function requestApproval(
   { kind: 'approval'; approval: ApprovalResult } | { kind: 'result'; authorization: InvocationAuthorization }
 > {
   try {
+    const preview =
+      input.registry.resolve(prepared.toolId)?.approvalPreview?.(prepared.parsedInput, input.runId) ??
+      (/^(files|web|task|memory)\./.test(prepared.toolId)
+        ? JSON.stringify(prepared.parsedInput, null, 2)
+        : undefined)
     const approval = await input.approvalGate!.request({
+      ...(preview ? { preview } : {}),
       runId: input.runId,
       toolCallRecordId: recordId,
       toolId: prepared.toolId,
@@ -552,6 +558,9 @@ export async function executeSlot(input: LoopInput, slot: ExecutableSlot): Promi
   const outcome = await input.registry.executePrepared(slot.prepared, {
     runId: input.runId,
     callId: slot.call.id,
+    ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+    definitionId: input.definition.id,
+    scope: input.scope,
     signal: input.signal,
     clock: input.clock,
     budget: { remainingContextTokens: slot.remainingContextTokens },

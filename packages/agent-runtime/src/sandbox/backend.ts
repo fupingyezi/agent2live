@@ -16,10 +16,9 @@ export interface SandboxScriptInput {
   source: string
 }
 
-export interface SandboxInputFile {
-  assetId: string
-  name: string
-}
+export type SandboxInputFile =
+  | { assetId: string; name: string }
+  | { rootId: string; path: string; name: string }
 
 export interface SandboxRunInput {
   runId: string

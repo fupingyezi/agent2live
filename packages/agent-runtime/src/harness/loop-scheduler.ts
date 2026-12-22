@@ -541,6 +541,7 @@ export async function startLoop(
       await emitFrozenUserInput({ emitter, run, existing, text: sessionUserText })
     }
     const outcome = await runLoop({
+      sessionId: run.sessionId,
       runId: run.id,
       scope: run.scope,
       definition,

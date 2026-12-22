@@ -34,7 +34,7 @@ export function withToolResultRead(allowedTools: readonly string[]): string[] {
 
 export async function discoverToolIds(definition: NonPipelineAgentDefinition, gateway: AgentToolGateway) {
   if (!definition.mcpServers?.length) return definition.allowedTools
-  await gateway.ready?.()
+  await gateway.ready?.(definition.mcpServers)
   return resolveMcpToolIds(definition, gateway.list())
 }
 

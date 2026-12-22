@@ -1,5 +1,6 @@
 /** 审批请求的权威绑定：hash 由循环在请求时计算，客户端只回传决定本身。 */
 export interface ApprovalRequest {
+  preview?: string
   runId: string
   toolCallRecordId: string
   toolId: string

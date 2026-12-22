@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import type { SkillRef } from '../skills/types'
 import type { AgentChildTerminalStatus } from './chunks'
 import type { ContextProjection } from './context'
+import type { ToolApproval } from '../tools/definition'
 import type { AgentOutputGuardInput, AgentOutputGuardResult } from './output'
 
 /**
@@ -40,6 +41,8 @@ interface ModelDefinitionBase {
   allowedTools: readonly string[]
   /** 按服务选用本次发现且已经批准的 MCP 工具。 */
   mcpServers?: readonly string[]
+  /** 按工具覆盖工具自身的审批声明；未列出的工具沿用工具声明。 */
+  toolApprovalOverrides?: Readonly<Record<string, ToolApproval>>
   outputSchema: z.ZodType<unknown>
   /** 模型输出不符合契约时允许的修复轮数；未声明时允许 1 次。 */
   outputRepairAttempts?: number

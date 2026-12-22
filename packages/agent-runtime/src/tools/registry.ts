@@ -57,6 +57,7 @@ export type PrepareOutcome =
   | { ok: false; code: string; detail?: string }
 
 export interface ToolRegistryOptions {
+  isEnabled?: (id: string) => boolean
   readonly toolGuards?: readonly ToolGuard[]
   readonly normalizeError?: ToolErrorNormalizer
 }
@@ -422,13 +423,14 @@ export function createToolRegistry(
     },
     listFor(allowedTools) {
       return allowedTools
+        .filter((id) => options.isEnabled?.(id) !== false)
         .map((toolId) => byId(toolId)?.spec ?? null)
         .filter((spec): spec is ToolSpecification<unknown, unknown> => spec !== null)
     },
     prepare(input) {
       const tool = byId(input.toolId, input.version)
       if (!tool) return { ok: false, code: 'TOOL_NOT_FOUND' }
-      if (!input.allowedTools.includes(input.toolId)) {
+      if (options.isEnabled?.(input.toolId) === false || !input.allowedTools.includes(input.toolId)) {
         return { ok: false, code: 'AGENT_TOOL_NOT_ALLOWED' }
       }
       let parsedInput: unknown
@@ -452,6 +454,7 @@ export function createToolRegistry(
     async executePrepared(call, context) {
       const tool = prepared.get(call)
       if (!tool) return { ok: false, code: 'TOOL_PREPARED_INVALID' }
+      if (options.isEnabled?.(call.toolId) === false) return { ok: false, code: 'AGENT_TOOL_NOT_ALLOWED' }
       return executePreparedTool(tool, call, context, pipeline)
     }
   }
