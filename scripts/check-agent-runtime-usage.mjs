@@ -170,6 +170,8 @@ export const RULES = [
     allow: [
       'apps/server/src/platform/http/**',
       'apps/server/src/application/agent/gateway-provider.ts',
+      // 独立 reporter 只向回环 sidecar 上报脱敏信号，不调用任何 Provider 或模型接口。
+      'apps/server/src/hook-reporter.ts',
       // See-through 适配器与 Provider 适配器同级，直接访问 worker/Space 端点，只由工具运行调用。
       'apps/server/src/domains/live2d/layers/see-through-hf.ts',
       'apps/server/src/domains/live2d/layers/see-through-worker.ts'

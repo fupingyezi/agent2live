@@ -1,8 +1,12 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  // worker 单独入口输出为 dist/psd-worker.cjs，主进程按 sidecar 入口目录解析它。
-  entry: { index: 'src/index.ts', 'psd-worker': 'src/domains/live2d/layers/psd-worker.ts' },
+  // reporter 是独立进程入口，不依赖数据库或平台模块，保持单文件小体积。
+  entry: {
+    index: 'src/index.ts',
+    'psd-worker': 'src/domains/live2d/layers/psd-worker.ts',
+    'hook-reporter': 'src/hook-reporter.ts'
+  },
   format: ['cjs'],
   outDir: 'dist',
   outExtension: () => ({ js: '.cjs' }),
