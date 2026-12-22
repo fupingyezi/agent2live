@@ -23,6 +23,7 @@ const API_TIMESTAMP_KEY_NAMES = [
   'lastSeenAt',
   'releasedAt',
   'lastStartedAt',
+  'lastSyncAt',
   'modelsRefreshedAt'
 ] as const
 
