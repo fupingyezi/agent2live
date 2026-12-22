@@ -1,8 +1,11 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
-import { Avatar, Button, Input, Slider, Switch } from '@agent2live/ui-kit'
+import { Avatar, Button, InlineNotice, Input, Slider, Switch } from '@agent2live/ui-kit'
+import type { ExternalTaskSource } from '@agent2live/contracts'
+import type { PetHookSourceStatus } from '@desktop/shared'
 import { useAssetUrl } from '@studio/hooks'
-import type { PetDto } from '../../api'
+import type { PetDto, PetMonitorSettings } from '../../api'
+import { HookInstallationRow } from '../HookInstallationRow'
 import { PetSettingsGroup } from '../PetSettingsGroup'
 import styles from './PetSettingsForm.module.scss'
 
@@ -20,6 +23,15 @@ export interface PetSettingsFormProps {
   onScaleChange(scale: number): void
   onScaleCommit(scale: number): void
   onClickThroughChange(enabled: boolean): void
+  monitorSettings: PetMonitorSettings | null
+  monitorBusy: boolean
+  onStatusBarChange(enabled: boolean): void
+  onCompleteAlertChange(enabled: boolean): void
+  hookStatuses: PetHookSourceStatus[]
+  hookBusySource: ExternalTaskSource | null
+  hookError: string | null
+  onInstallHook(source: ExternalTaskSource): void
+  onUninstallHook(source: ExternalTaskSource): void
 }
 
 interface SettingRowProps {
@@ -101,7 +113,7 @@ const RuntimeSettings: React.FC<PetSettingsFormProps> = (props) => (
         <span className={styles.value}>尚未配置</span>
       </SettingRow>
     </PetSettingsGroup>
-    <PetSettingsGroup title="任务与记录" description="任务监听、记忆和完整聊天记录将在后续能力中接入。">
+    <PetSettingsGroup title="任务与记录" description="链接会修改对应 CLI 的用户配置。">
       <SettingRow label="聊天记录">
         <Link className={styles.link} to={`/pets/${props.pet.id}/chat`}>
           查看
@@ -113,11 +125,45 @@ const RuntimeSettings: React.FC<PetSettingsFormProps> = (props) => (
         </Link>
       </SettingRow>
       <SettingRow label="显示头顶任务条">
-        <span className={styles.value}>后续接入</span>
+        <Switch
+          aria-label="显示头顶任务条"
+          checked={props.monitorSettings?.statusBarEnabled ?? false}
+          busy={props.monitorBusy}
+          disabled={props.monitorSettings === null}
+          onCheckedChange={props.onStatusBarChange}
+        />
       </SettingRow>
       <SettingRow label="任务完成提醒">
-        <span className={styles.value}>后续接入</span>
+        <Switch
+          aria-label="任务完成提醒"
+          checked={props.monitorSettings?.completeAlertEnabled ?? false}
+          busy={props.monitorBusy}
+          disabled={props.monitorSettings === null}
+          onCheckedChange={props.onCompleteAlertChange}
+        />
       </SettingRow>
+      {props.hookError === null ? null : (
+        <div className={styles.hookNotice}>
+          <InlineNotice tone="danger">{props.hookError}</InlineNotice>
+        </div>
+      )}
+      {(['claude', 'codex'] as const).map((source) => (
+        <HookInstallationRow
+          key={source}
+          source={source}
+          status={
+            props.hookStatuses.find((item) => item.source === source) ?? {
+              source,
+              status: 'not_installed',
+              reasonCode: null
+            }
+          }
+          busy={props.hookBusySource === source}
+          disabled={props.hookBusySource !== null}
+          onInstall={() => props.onInstallHook(source)}
+          onUninstall={() => props.onUninstallHook(source)}
+        />
+      ))}
     </PetSettingsGroup>
     <PetSettingsGroup title="诊断">
       <SettingRow label="模型状态">

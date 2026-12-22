@@ -10,6 +10,10 @@ export type { PetPreviewProps, PetPreviewStatus } from './PetPreview'
 export { PetSettingsGroup } from './PetSettingsGroup'
 export type { PetSettingsGroupProps } from './PetSettingsGroup'
 
+/** 单个 CLI 来源的 Hook 安装状态与操作。 */
+export { HookInstallationRow } from './HookInstallationRow'
+export type { HookInstallationRowProps } from './HookInstallationRow'
+
 /** 桌宠设置的字段组与保存动作。 */
 export { PetSettingsForm } from './PetSettingsForm'
 export type { PetSettingsFormProps } from './PetSettingsForm'

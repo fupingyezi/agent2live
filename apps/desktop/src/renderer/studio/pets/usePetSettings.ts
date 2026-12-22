@@ -1,22 +1,29 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import type { PetRuntimeDto, UpdatePetInput } from '@agent2live/contracts'
+import type { PatchPetMonitorSettingsInput, PetRuntimeDto, UpdatePetInput } from '@agent2live/contracts'
 import {
   deactivatePet,
   getPet,
+  getPetMonitorSettings,
   getPetRuntime,
   listPets,
   patchPet,
+  patchPetMonitorSettings,
   petKeys,
   startPetLaunch,
   startPetModelUpdate,
-  type PetDto
+  type PetDto,
+  type PetMonitorSettings
 } from './api'
 
 export function usePetSettings(id: string) {
   const queries = usePetSettingsQueries(id)
-  const actions = usePetSettingsActions(id, queries.pet)
-  return { ...queries, ...actions }
+  const actions = usePetSettingsActions(id, queries.pet, queries.monitorSettingsQuery.data ?? null)
+  return {
+    ...queries,
+    ...actions,
+    monitorSettings: queries.monitorSettingsQuery.data ?? null
+  }
 }
 
 function usePetSettingsQueries(id: string) {
@@ -34,9 +41,14 @@ function usePetSettingsQueries(id: string) {
     queryFn: ({ signal }) => getPetRuntime(id, signal),
     enabled: id.length > 0
   })
+  const monitorSettingsQuery = useQuery({
+    queryKey: ['pet-monitor-settings', id],
+    queryFn: ({ signal }) => getPetMonitorSettings(id, signal),
+    enabled: id.length > 0
+  })
   const pet = petQuery.data
   const current = petsQuery.data?.find((candidate) => candidate.enabled && candidate.id !== id) ?? null
-  return { petQuery, petsQuery, runtimeQuery, pet, current }
+  return { petQuery, petsQuery, runtimeQuery, monitorSettingsQuery, pet, current }
 }
 
 interface PetActivationContext {
@@ -111,7 +123,34 @@ async function savePetWindow(context: PetActivationContext, input: UpdatePetInpu
   }
 }
 
-function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettingsQueries>['pet']) {
+function useMonitorSettingsSave(
+  id: string,
+  monitorSettings: PetMonitorSettings | null,
+  setError: (value: string | null) => void
+): { monitorBusy: boolean; saveMonitorSettings(input: PatchPetMonitorSettingsInput): Promise<void> } {
+  const queryClient = useQueryClient()
+  const [monitorBusy, setMonitorBusy] = useState(false)
+  const saveMonitorSettings = async (input: PatchPetMonitorSettingsInput): Promise<void> => {
+    if (monitorSettings === null || monitorBusy) return
+    setMonitorBusy(true)
+    setError(null)
+    try {
+      await patchPetMonitorSettings(id, input, monitorSettings.rowVersion)
+      await queryClient.invalidateQueries({ queryKey: ['pet-monitor-settings', id] })
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '任务监控设置保存失败')
+    } finally {
+      setMonitorBusy(false)
+    }
+  }
+  return { monitorBusy, saveMonitorSettings }
+}
+
+function usePetSettingsActions(
+  id: string,
+  pet: ReturnType<typeof usePetSettingsQueries>['pet'],
+  monitorSettings: PetMonitorSettings | null
+) {
   const queryClient = useQueryClient()
   const [scale, setScale] = useState(1)
   const [name, setName] = useState('')
@@ -120,6 +159,7 @@ function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettings
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const { monitorBusy, saveMonitorSettings } = useMonitorSettingsSave(id, monitorSettings, setError)
 
   useEffect(() => {
     setScale(pet?.window.scale ?? 1)
@@ -171,6 +211,7 @@ function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettings
     setName,
     busy,
     updateBusy,
+    monitorBusy,
     error,
     notice,
     confirmOpen,
@@ -178,6 +219,7 @@ function usePetSettingsActions(id: string, pet: ReturnType<typeof usePetSettings
     savePet,
     enable,
     disable,
-    updateModel
+    updateModel,
+    saveMonitorSettings
   }
 }

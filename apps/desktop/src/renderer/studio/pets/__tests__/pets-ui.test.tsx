@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
   startPetLaunch: vi.fn(),
   startPetModelUpdate: vi.fn(),
   getPetRuntime: vi.fn(),
+  getPetMonitorSettings: vi.fn(),
+  patchPetMonitorSettings: vi.fn(),
   deactivatePet: vi.fn()
 }))
 
@@ -111,7 +113,7 @@ function renderSettings(petId = 'pet_b'): void {
   )
 }
 
-beforeEach(() => {
+function resetApiMocks(): void {
   api.listPets.mockReset().mockResolvedValue([disabledPet, enabledPet])
   api.getPet.mockReset().mockResolvedValue(disabledPet)
   api.patchPet.mockReset()
@@ -138,13 +140,29 @@ beforeEach(() => {
     modelError: null,
     updateAvailable: false
   })
+  api.getPetMonitorSettings.mockReset().mockResolvedValue({
+    petId: disabledPet.id,
+    statusBarEnabled: false,
+    completeAlertEnabled: false,
+    rowVersion: 1,
+    updatedAt: '2026-12-13T10:00:00.000Z'
+  })
+  api.patchPetMonitorSettings
+    .mockReset()
+    .mockImplementation(async (petId: string, input: Record<string, boolean>, rowVersion: number) => ({
+      petId,
+      statusBarEnabled: input.statusBarEnabled ?? false,
+      completeAlertEnabled: input.completeAlertEnabled ?? false,
+      rowVersion: rowVersion + 1,
+      updatedAt: '2026-12-13T10:01:00.000Z'
+    }))
+}
+
+function resetLive2dMocks(): void {
   live2d.destroyStage.mockReset()
   live2d.resizeStage.mockReset()
   live2d.loadLive2DModel.mockReset().mockResolvedValue({
-    app: {
-      renderer: { render: vi.fn() },
-      stage: {}
-    },
+    app: { renderer: { render: vi.fn() }, stage: {} },
     metrics: () => ({
       left: 10,
       top: 20,
@@ -155,22 +173,51 @@ beforeEach(() => {
       headAnchor: { x: 0, y: 0 },
       viewport: { width: 120, height: 240 }
     }),
-    model: {
-      destroy: vi.fn(),
-      scale: { set: vi.fn() },
-      x: 0,
-      y: 0
-    }
+    model: { destroy: vi.fn(), scale: { set: vi.fn() }, x: 0, y: 0 }
   })
+}
+
+function installWindowBridge(): void {
   Object.defineProperty(window, 'agent2live', {
     configurable: true,
     value: {
       openPet: vi.fn().mockResolvedValue({}),
       closePet: vi.fn().mockResolvedValue(undefined),
       syncPetWindow: vi.fn().mockResolvedValue({}),
-      cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js'
+      cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js',
+      petHooks: {
+        status: vi.fn().mockResolvedValue({
+          sources: [
+            { source: 'claude', status: 'not_installed', reasonCode: null },
+            { source: 'codex', status: 'not_installed', reasonCode: null }
+          ]
+        }),
+        install: vi.fn().mockImplementation(async (source: string) => ({
+          sources: [
+            { source: 'claude', status: 'not_installed', reasonCode: null },
+            {
+              source: 'codex',
+              status: source === 'codex' ? 'pending_trust' : 'not_installed',
+              reasonCode: source === 'codex' ? 'HOOK_TRUST_REQUIRED' : null
+            }
+          ]
+        })),
+        uninstall: vi.fn().mockResolvedValue({
+          sources: [
+            { source: 'claude', status: 'not_installed', reasonCode: null },
+            { source: 'codex', status: 'not_installed', reasonCode: null }
+          ]
+        })
+      },
+      onPetHookChanged: vi.fn().mockReturnValue(() => undefined)
     }
   })
+}
+
+beforeEach(() => {
+  resetApiMocks()
+  resetLive2dMocks()
+  installWindowBridge()
 })
 
 describe('pet list', () => {
@@ -344,6 +391,45 @@ describe('pet settings', () => {
     await user.click(screen.getByRole('button', { name: '取消' }))
     expect(onClose).toHaveBeenCalled()
     expect(onConfirm).not.toHaveBeenCalled()
+  })
+})
+
+describe('pet task monitoring settings', () => {
+  it('installs a CLI hook through main IPC and renders its status transitions', async () => {
+    const user = userEvent.setup()
+    renderSettings()
+
+    expect(await screen.findByText('Claude Code')).toBeVisible()
+    const codexRow = screen.getByText('Codex CLI').closest('[data-hook-source="codex"]')
+    expect(codexRow).not.toBeNull()
+    const installButtons = screen.getAllByRole('button', { name: '链接' })
+    expect(installButtons).toHaveLength(2)
+    await user.click(within(codexRow as HTMLElement).getByRole('button', { name: '链接' }))
+
+    await waitFor(() => expect(window.agent2live.petHooks.install).toHaveBeenCalledWith('codex'))
+    expect(await screen.findByText('等待审核')).toBeVisible()
+    expect(screen.getByText('在 Codex 中运行 /hooks 完成审核')).toBeVisible()
+    expect(within(codexRow as HTMLElement).getByRole('button', { name: '取消链接' })).toBeVisible()
+  })
+
+  it('toggles the two monitor switches independently with the loaded row version', async () => {
+    const user = userEvent.setup()
+    renderSettings()
+
+    const statusSwitch = await screen.findByRole('switch', { name: '显示头顶任务条' })
+    const alertSwitch = screen.getByRole('switch', { name: '任务完成提醒' })
+    expect(statusSwitch).toHaveAttribute('aria-checked', 'false')
+    expect(alertSwitch).toHaveAttribute('aria-checked', 'false')
+
+    await user.click(statusSwitch)
+    await waitFor(() =>
+      expect(api.patchPetMonitorSettings).toHaveBeenCalledWith('pet_b', { statusBarEnabled: true }, 1)
+    )
+    expect(api.patchPetMonitorSettings).not.toHaveBeenCalledWith(
+      'pet_b',
+      expect.objectContaining({ completeAlertEnabled: true }),
+      expect.anything()
+    )
   })
 })
 

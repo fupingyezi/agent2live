@@ -1,6 +1,8 @@
 import type {
   CreatePetInput,
   ListPetMemoriesQuery,
+  PatchPetMonitorSettingsInput,
+  PetMonitorSettings as ContractPetMonitorSettings,
   PetDto as ContractPetDto,
   PetEligibleModelDto as ContractPetEligibleModelDto,
   PatchPetMemoryInput,
@@ -19,6 +21,7 @@ import { api, newIdempotencyKey, queryKeys, withSignal } from '@studio/api'
 export type PetDto = WithIsoTimestamps<ContractPetDto>
 export type PetEligibleModelDto = WithIsoTimestamps<ContractPetEligibleModelDto>
 export type PetMemoryDto = WithIsoTimestamps<ContractPetMemoryDto>
+export type PetMonitorSettings = WithIsoTimestamps<ContractPetMonitorSettings>
 
 export type PetMemoryListFilter = Pick<
   ListPetMemoriesQuery,
@@ -47,6 +50,25 @@ export function getPet(id: string, signal?: AbortSignal): Promise<PetDto> {
 
 export function getPetRuntime(id: string, signal?: AbortSignal): Promise<PetRuntimeDto> {
   return api.request<PetRuntimeDto>(`/api/v1/pets/${encodeURIComponent(id)}/runtime`, withSignal(signal))
+}
+
+export function getPetMonitorSettings(petId: string, signal?: AbortSignal): Promise<PetMonitorSettings> {
+  return api.request<PetMonitorSettings>(
+    `/api/v1/pets/${encodeURIComponent(petId)}/monitor-settings`,
+    withSignal(signal)
+  )
+}
+
+export function patchPetMonitorSettings(
+  petId: string,
+  input: PatchPetMonitorSettingsInput,
+  rowVersion: number
+): Promise<PetMonitorSettings> {
+  return api.request<PetMonitorSettings>(`/api/v1/pets/${encodeURIComponent(petId)}/monitor-settings`, {
+    method: 'PATCH',
+    body: input,
+    ifMatch: rowVersion
+  })
 }
 
 export async function listPetMemories(

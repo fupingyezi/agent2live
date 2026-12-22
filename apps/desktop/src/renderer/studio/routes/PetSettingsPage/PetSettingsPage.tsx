@@ -7,6 +7,7 @@ import {
   PetPreview,
   PetSettingsForm,
   usePetSettings,
+  useTaskSourceHooks,
   type PetDto,
   type PetPreviewStatus
 } from '@studio/pets'
@@ -98,13 +99,52 @@ const PetSettingsActions: React.FC<PetSettingsActionsProps> = ({ settings, pet, 
   </>
 )
 
+const PetSettingsFormSection: React.FC<{
+  settings: PetSettingsViewProps['settings']
+  pet: PetDto
+  runtimeState: 'loading' | 'ready' | 'error'
+}> = ({ settings, pet, runtimeState }) => {
+  const taskHooks = useTaskSourceHooks()
+  const { scale, name } = settings
+  return (
+    <PetSettingsForm
+      pet={pet}
+      personaName={settings.runtimeQuery.data?.personaName ?? null}
+      personaVersionId={settings.runtimeQuery.data?.personaVersionId ?? null}
+      personaSummary={settings.runtimeQuery.data?.personaSummary ?? null}
+      runtimeState={runtimeState}
+      scale={scale}
+      name={name}
+      busy={settings.busy}
+      onNameChange={settings.setName}
+      onSaveName={() => void settings.savePet({ name: name.trim() })}
+      onScaleChange={settings.setScale}
+      onScaleCommit={(value) => void settings.savePet({ window: { ...pet.window, scale: value } })}
+      onClickThroughChange={(checked) =>
+        void settings.savePet({ window: { ...pet.window, scale, clickThrough: checked } })
+      }
+      monitorSettings={settings.monitorSettings}
+      monitorBusy={settings.monitorBusy}
+      onStatusBarChange={(enabled) => void settings.saveMonitorSettings({ statusBarEnabled: enabled })}
+      onCompleteAlertChange={(enabled) =>
+        void settings.saveMonitorSettings({ completeAlertEnabled: enabled })
+      }
+      hookStatuses={taskHooks.statuses}
+      hookBusySource={taskHooks.busySource}
+      hookError={taskHooks.error}
+      onInstallHook={(source) => void taskHooks.install(source)}
+      onUninstallHook={(source) => void taskHooks.uninstall(source)}
+    />
+  )
+}
+
 const PetSettingsView: React.FC<PetSettingsViewProps> = ({
   settings,
   previewStatus,
   onPreviewStatusChange
 }) => {
   const navigate = useNavigate()
-  const { pet, runtimeQuery, scale, name, busy, error, notice } = settings
+  const { pet, runtimeQuery, error, notice } = settings
   if (pet === undefined) return null
   const runtimeState =
     runtimeQuery.data === undefined
@@ -147,23 +187,7 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
         <div>
           {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
           {notice === null ? null : <InlineNotice tone="warning">{notice}</InlineNotice>}
-          <PetSettingsForm
-            pet={pet}
-            personaName={runtimeQuery.data?.personaName ?? null}
-            personaVersionId={runtimeQuery.data?.personaVersionId ?? null}
-            personaSummary={runtimeQuery.data?.personaSummary ?? null}
-            runtimeState={runtimeState}
-            scale={scale}
-            name={name}
-            busy={busy}
-            onNameChange={settings.setName}
-            onSaveName={() => void settings.savePet({ name: name.trim() })}
-            onScaleChange={settings.setScale}
-            onScaleCommit={(value) => void settings.savePet({ window: { ...pet.window, scale: value } })}
-            onClickThroughChange={(checked) =>
-              void settings.savePet({ window: { ...pet.window, scale, clickThrough: checked } })
-            }
-          />
+          <PetSettingsFormSection settings={settings} pet={pet} runtimeState={runtimeState} />
         </div>
       </div>
       <PetActivationConfirm settings={settings} />
