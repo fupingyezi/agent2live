@@ -39,6 +39,8 @@ export const ID_PREFIXES = {
   petModelImport: 'pmi',
   petMemory: 'pmem',
   externalTask: 'extt',
+  userTask: 'utask',
+  userReminder: 'urem',
   job: 'job',
   jobEvent: 'jev',
   providerConnection: 'conn',

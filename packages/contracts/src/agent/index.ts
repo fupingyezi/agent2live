@@ -18,3 +18,13 @@ export * from './extensions'
 export * from './skill'
 /** Agent 动作日志、回放时间线、审计报告与监控快照的只读契约。 */
 export * from './observability'
+
+/** 授权目录与文件引用。 */
+export * from './files'
+/** 用户待办与提醒。 */
+export * from './user-tasks'
+/** 联网查证与来源。 */
+export * from './web'
+
+/** 助手工具开关与本次审批详情。 */
+export * from './tool-settings'

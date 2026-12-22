@@ -27,6 +27,7 @@ export const petMemoryDtoSchema = z
     importance: z.number().int().min(1).max(5),
     confidence: z.number().int().min(0).max(100).nullable(),
     supersedesId: memoryIdSchema.nullable(),
+    previousContent: z.string().max(4000).nullable().optional(),
     expiresAt: timestampSchema.nullable(),
     tombstonedAt: timestampSchema.nullable(),
     createdAt: timestampSchema,
@@ -61,6 +62,7 @@ export const createPetMemoryInputSchema = z
     kind: petMemoryKindSchema,
     content: z.string().trim().min(1).max(4000),
     sourceKind: petMemorySourceKindSchema,
+    supersedesId: memoryIdSchema.optional(),
     sourceRef: z.string().trim().min(1).max(128).optional(),
     importance: z.number().int().min(1).max(5).default(3),
     confidence: z.number().int().min(0).max(100).optional()

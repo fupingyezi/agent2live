@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import type { RefinementCtx } from 'zod'
+import type { FileSource } from '../agent/files'
+import type { WebSource } from '../agent/web'
 import {
   imageSizeSchema,
   materialRoleSchema,
@@ -627,6 +629,8 @@ export interface PromptReverseResultDto {
 export type PromptSuggestionStatus = 'proposed' | 'accepted' | 'rejected' | 'stale'
 
 export interface PromptSuggestionDto {
+  webSources?: WebSource[]
+  fileSources?: FileSource[]
   id: string
   artProjectId: string
   agentRunId: string
