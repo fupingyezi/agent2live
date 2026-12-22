@@ -119,6 +119,7 @@ export interface BuiltinMcpSource {
   name: string
   transport: McpServerConfig['transport']
   client: McpClient
+  risk?: 'read' | 'local_write'
 }
 type Source = McpServerConfig | BuiltinMcpSource
 
@@ -128,8 +129,8 @@ export interface ToolSourceService {
   sync(source: McpServerConfig): Promise<ToolSourceSyncResult>
   /** 并发同步多个来源；单个来源失败只反映在对应结果里。 */
   syncAll(sources: readonly McpServerConfig[]): Promise<ToolSourceSyncResult[]>
-  /** 从持久化配置重新同步全部来源；secret 引用在服务内部解析。 */
-  syncStored(): Promise<ToolSourceSyncResult[]>
+  /** 从持久化配置同步指定来源，省略时同步全部来源；secret 引用在服务内部解析。 */
+  syncStored(serverIds?: readonly string[]): Promise<ToolSourceSyncResult[]>
   listSources(): ToolSourceRecord[]
   listApproved(): ToolDefinitionRecord[]
   listDefinitions(serverId?: string): ToolDefinitionRecord[]
@@ -704,9 +705,10 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
       }
       if ('client' in source) {
         const approveBuiltin = db.prepare(
-          "update mcp_tools set status='approved', approved_schema_hash=schema_hash, risk='local_write' where server_id=? and id=?"
+          "update mcp_tools set status='approved', approved_schema_hash=schema_hash, risk=? where server_id=? and id=?"
         )
-        for (const tool of collected.tools) approveBuiltin.run(source.id, tool.modelName)
+        for (const tool of collected.tools)
+          approveBuiltin.run(source.risk ?? 'local_write', source.id, tool.modelName)
       }
       // 服务端不再返回的工具保留行但立即停用，防止旧批准在工具消失后继续可用。
       const remaining = new Set(collected.tools.map((tool) => tool.modelName))
@@ -849,9 +851,10 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     })
   }
 
-  async function syncStored(): Promise<ToolSourceSyncResult[]> {
+  async function syncStored(serverIds?: readonly string[]): Promise<ToolSourceSyncResult[]> {
     const rows = db.prepare('select * from mcp_servers order by id asc').all() as SourceRow[]
-    const custom = rows.filter((row) => row.source === 'custom' && !builtins.has(row.id))
+    const selected = (id: string) => !serverIds || serverIds.includes(id)
+    const custom = rows.filter((row) => selected(row.id) && row.source === 'custom' && !builtins.has(row.id))
     const configs: McpServerConfig[] = []
     for (const row of custom) {
       const config = parseSourceConfig(row)
@@ -860,11 +863,13 @@ export function createToolSourceService(deps: ToolSourceServiceDeps): ToolSource
     const [external, internal] = await Promise.all([
       syncAll(configs),
       Promise.all(
-        [...builtins.values()].map((source) => {
-          if (rows.some((row) => row.id === source.id && row.source !== 'builtin'))
-            return unavailableResult(source.id, 'MCP_SOURCE_ID_CONFLICT')
-          return syncOnce(source, 'builtin:' + source.id)
-        })
+        [...builtins.values()]
+          .filter((source) => selected(source.id))
+          .map((source) => {
+            if (rows.some((row) => row.id === source.id && row.source !== 'builtin'))
+              return unavailableResult(source.id, 'MCP_SOURCE_ID_CONFLICT')
+            return syncOnce(source, 'builtin:' + source.id)
+          })
       )
     ])
     const byId = new Map(external.map((result) => [result.serverId, result]))

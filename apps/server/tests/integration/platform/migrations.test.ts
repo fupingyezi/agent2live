@@ -55,7 +55,11 @@ const EXPECTED_MIGRATIONS = [
   '0039_rename_skill_approval_trigger',
   '0040_live2d_edit_run_results',
   '0041_remove_agent_child_results',
-  '0042_purge_legacy_agent_events'
+  '0042_purge_legacy_agent_events',
+  '0043_agent_tool_settings',
+  '0044_user_tasks',
+  '0045_pet_memory_revisions',
+  '0046_web'
 ] as const
 
 let db: Database.Database | null = null
@@ -797,7 +801,13 @@ describe('agent orchestration migration', () => {
     ).toEqual({ parent_session_id: null, depth: 0, workflow_name: null })
 
     const cleanupApplied = migrate(legacy, migrations).applied
-    expect(cleanupApplied).toEqual(['0042_purge_legacy_agent_events'])
+    expect(cleanupApplied).toEqual([
+      '0042_purge_legacy_agent_events',
+      '0043_agent_tool_settings',
+      '0044_user_tasks',
+      '0045_pet_memory_revisions',
+      '0046_web'
+    ])
     expect(legacy.prepare('select id from agent_runs where id = ?').get('arun_legacy')).toBeUndefined()
 
     const objects = (
@@ -1410,7 +1420,11 @@ describe('Pet model binding migration', () => {
         '0039_rename_skill_approval_trigger',
         '0040_live2d_edit_run_results',
         '0041_remove_agent_child_results',
-        '0042_purge_legacy_agent_events'
+        '0042_purge_legacy_agent_events',
+        '0043_agent_tool_settings',
+        '0044_user_tasks',
+        '0045_pet_memory_revisions',
+        '0046_web'
       ])
       assertMigratedPetModels(database)
     } finally {
@@ -1460,11 +1474,7 @@ describe('live2d edit run results migration', () => {
                   'ai', 'l2drun_old', 'applied', 2, 1, null);
       `)
 
-      expect(migrate(database, migrations).applied).toEqual([
-        '0040_live2d_edit_run_results',
-        '0041_remove_agent_child_results',
-        '0042_purge_legacy_agent_events'
-      ])
+      expect(migrate(database, migrations).applied).toEqual(EXPECTED_MIGRATIONS.slice(39))
       expect(database.pragma('foreign_key_check')).toEqual([])
       expect(
         database

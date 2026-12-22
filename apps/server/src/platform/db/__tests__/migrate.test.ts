@@ -49,7 +49,11 @@ const checksumByVersion: Record<string, string> = {
   '0039_rename_skill_approval_trigger': '0f036f535f6ab6c89bd73ba632cb8f1f2cdb60d5eb814fbce65d87632020319f',
   '0040_live2d_edit_run_results': '5a28667a0b58d3783d7902cebcae67dc3cb8b63b1870e8269d975b5098787c70',
   '0041_remove_agent_child_results': '52a54ebc0de00c1dbe7176802796f01148f87171c59aa7e9a1d3117e16473ea1',
-  '0042_purge_legacy_agent_events': 'd489b1fe14a3b00b84d61283efbf60bd946c1ae2b16a6c39922229ad2262d5f6'
+  '0042_purge_legacy_agent_events': 'd489b1fe14a3b00b84d61283efbf60bd946c1ae2b16a6c39922229ad2262d5f6',
+  '0043_agent_tool_settings': '5025718240f97fc49eebd5ce73413598cd72b4975f34fad7f7e5d7e8d7b18cf9',
+  '0044_user_tasks': '651bfa9d9ff02d12efb773fc89bc7f50ea952cc4d089cfee7baad87535714f20',
+  '0045_pet_memory_revisions': 'ddeb621d1e987d2dd9f6a86daa40178568adfda805464d757629d7c31d4aab67',
+  '0046_web': '81d4c022f4dc515f1f7429d2450872eac5939a06996c6e52b5dd9e650d00b266'
 }
 
 const migrationsDir = fileURLToPath(new URL('../../../../migrations', import.meta.url))

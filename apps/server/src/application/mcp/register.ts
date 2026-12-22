@@ -70,6 +70,7 @@ export interface McpToolRegistryTarget {
 }
 
 export interface RegisterApprovedMcpToolsInput {
+  serverIds?: readonly string[]
   toolSource: Pick<ToolSourceService, 'listApproved' | 'listRemoteTools' | 'call' | 'isBuiltin'>
   registry: McpToolRegistryTarget
   clock: Clock
@@ -133,10 +134,10 @@ function appendSkipAudit(audit: Pick<AuditService, 'append'> | undefined, skip: 
   }
 }
 
-function toolPolicy(builtin: boolean) {
+function toolPolicy(builtin: boolean, readOnly: boolean) {
   if (!builtin) return { sideEffect: 'external', approval: 'policy', capabilities: ['network'] } as const
   return {
-    sideEffect: 'proposal',
+    sideEffect: readOnly ? 'read' : 'proposal',
     approval: 'never',
     capabilities: [],
     mediaOutputs: (output: unknown) => (output as { images?: McpToolCallResult['images'] }).images ?? []
@@ -180,6 +181,7 @@ function createHandle(input: {
   artifacts?: ArtifactStore
 }): ToolHandle {
   const { definition, description, converted, toolSource, clock, artifacts } = input
+  const readOnly = input.builtin && definition.risk === 'read'
   const timeoutMs = input.builtin ? 180000 : MCP_TOOL_TIMEOUT_MS
   const maxOutputBytes = input.builtin ? 190000 : MCP_TOOL_MAX_OUTPUT_BYTES
   return defineTool(
@@ -190,17 +192,17 @@ function createHandle(input: {
       inputSchema: converted.schema,
       outputSchema: z.unknown(),
       parametersJson: converted.parametersJson,
-      ...toolPolicy(input.builtin),
+      ...toolPolicy(input.builtin, readOnly),
       timeoutMs,
       maxOutputBytes,
-      concurrency: 'exclusive'
+      concurrency: readOnly ? 'safe' : 'exclusive'
     },
     async (args, context) => {
       let outcome: McpToolCallResult
       try {
         outcome = await toolSource.call(definition.serverId, definition.toolName, args, {
           signal: context.signal,
-          ...(input.builtin ? { runId: context.runId, snapshot: context.snapshot } : {}),
+          ...(input.builtin && !readOnly ? { runId: context.runId, snapshot: context.snapshot } : {}),
           timeoutMs: timeoutMs - 1000
         })
       } catch (error) {
@@ -283,6 +285,7 @@ export async function registerApprovedMcpTools(
   const seen = new Set<string>()
   const byServer = new Map<string, ToolDefinitionRecord[]>()
   for (const definition of toolSource.listApproved()) {
+    if (input.serverIds && !input.serverIds.includes(definition.serverId)) continue
     if (definition.status !== 'approved') {
       recordSkip(definition, 'not_approved')
       continue
