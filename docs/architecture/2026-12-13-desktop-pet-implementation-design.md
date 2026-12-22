@@ -392,25 +392,27 @@ index.ts
 
 ### 9.3 API
 
-| 方法             | 路径                                | 作用                                             |
-| ---------------- | ----------------------------------- | ------------------------------------------------ |
-| GET              | `/api/v1/pets`                      | 总览列表与 active 标记                           |
-| POST             | `/api/v1/pets`                      | 从模型线创建 Pet                                 |
-| POST             | `/api/v1/pet-model-imports`         | 上传并校验外部模型包，返回可创建 Pet 的 artifact |
-| GET/PATCH/DELETE | `/api/v1/pets/:id`                  | 设置、软删除、CAS 更新                           |
-| POST             | `/api/v1/pets/:id/launches`         | 准备启用，返回短 TTL launch                      |
-| POST             | `/api/v1/pets/:id/update`           | 模型更新：未启用直接应用；已启用返回更新 launch  |
-| POST             | `/api/v1/pets/:id/deactivate`       | 取消启用，CAS 清除当前 active Pet                |
-| GET              | `/api/v1/pet-launches/:id`          | Pet renderer 获取运行时描述                      |
-| POST             | `/api/v1/pet-launches/:id/commit`   | 模型成功后原子替换或切换更新产物                 |
-| POST             | `/api/v1/pet-launches/:id/fail`     | 模型失败，保留旧 Pet                             |
-| GET              | `/api/v1/pets/active/runtime`       | Pet 启动时恢复当前绑定                           |
-| POST             | `/api/v1/pets/:id/chat-runs`        | 创建一轮 `pet.direct-chat` 运行                  |
-| GET              | `/api/v1/pets/:id/memories`         | 筛选与分页                                       |
-| PATCH/DELETE     | `/api/v1/pet-memories/:id`          | 固定、编辑、失效、删除                           |
-| GET              | `/api/v1/pets/:id/tasks`            | 任务列表、摘要和连接健康                         |
-| PATCH            | `/api/v1/pets/:id/monitor-settings` | 头顶条、完成提醒、监听开关                       |
-| POST             | `/api/v1/external-task-events`      | 外部任务源受限上报入口                           |
+| 方法             | 路径                                    | 作用                                             |
+| ---------------- | --------------------------------------- | ------------------------------------------------ |
+| GET              | `/api/v1/pets`                          | 总览列表与 active 标记                           |
+| POST             | `/api/v1/pets`                          | 从模型线创建 Pet                                 |
+| POST             | `/api/v1/pet-model-imports`             | 上传并校验外部模型包，返回可创建 Pet 的 artifact |
+| GET/PATCH/DELETE | `/api/v1/pets/:id`                      | 设置、软删除、CAS 更新                           |
+| POST             | `/api/v1/pets/:id/launches`             | 准备启用，返回短 TTL launch                      |
+| POST             | `/api/v1/pets/:id/update`               | 模型更新：未启用直接应用；已启用返回更新 launch  |
+| POST             | `/api/v1/pets/:id/deactivate`           | 取消启用，CAS 清除当前 active Pet                |
+| GET              | `/api/v1/pet-launches/:id`              | Pet renderer 获取运行时描述                      |
+| POST             | `/api/v1/pet-launches/:id/commit`       | 模型成功后原子替换或切换更新产物                 |
+| POST             | `/api/v1/pet-launches/:id/fail`         | 模型失败，保留旧 Pet                             |
+| GET              | `/api/v1/pets/active/runtime`           | Pet 启动时恢复当前绑定                           |
+| POST             | `/api/v1/pets/:id/chat-runs`            | 创建一轮 `pet.direct-chat` 运行                  |
+| GET              | `/api/v1/pets/:id/memories`             | 筛选与分页                                       |
+| PATCH/DELETE     | `/api/v1/pet-memories/:id`              | 固定、编辑、失效、删除                           |
+| GET              | `/api/v1/pets/:id/tasks`                | 任务列表、摘要和连接健康                         |
+| PATCH            | `/api/v1/pets/:id/monitor-settings`     | 头顶条、完成提醒、监听开关                       |
+| POST             | `/api/v1/external-task-events`          | 外部任务源受限上报入口                           |
+| GET              | `/api/v1/external-task-sources`         | 来源安装与观测状态                               |
+| PATCH            | `/api/v1/external-task-sources/:source` | main 校准后同步来源安装状态（CAS）               |
 
 表中 `POST /api/v1/pets/:id/deactivate` 已实现，是唯一的取消启用入口（CAS 清除 `enabled`，不删除模型、绑定与设置）。
 
@@ -521,6 +523,25 @@ interface NormalizedExternalTaskEvent {
 
 接入前需用真实 Claude/Codex 版本验证事件字段和完成语义。若当前版本没有稳定只读事件源，D-04 至 D-06 保留入口但明确显示不可用，不以轮询进程名伪造任务。
 
+### 11.1 实现状态（2026-12-22）
+
+外部任务监听已改为受控 Hook 信号链路，旧版归一化事件上报被版本化信号替换：
+
+- 契约：`packages/contracts/src/pet/task-monitor.ts` 增加 `hookSignalSchema`（`version: 2`，白名单字段与受限枚举）、`patchExternalTaskSourceInputSchema`、`externalTaskSourceDtoSchema`、`hookRuntimeDescriptorFileSchema`；`ExternalTaskDto` 增加 `expiresInMs`，`ExternalTaskSourceHealth` 增加 `status`。`POST /api/v1/external-task-events` 请求体改为 Hook 信号，`Idempotency-Key` 必须与 `deliveryId` 一致；新增 `GET /api/v1/external-task-sources` 与 `PATCH /api/v1/external-task-sources/:source`（`If-Match`，main 校准后同步启用意图、安装实例、配置状态与受限原因码，不能直接写可用性）。
+- 存储：迁移 `0047_external_task_hooks.sql` 重建 `external_task_sources` / `external_task_events` / `external_tasks`，旧投影清空、两个来源默认禁用（`not_installed`）。新增轮次、会话、安装实例、观测时间、关闭时间与启动标识等字段；去重记录与关闭轮次保留 7 天分批清理。
+- 鉴权：sidecar 为每个启用且配置完整的来源生成独立上报凭证并原子发布到 `<dataDir>/runtime/hook-reporter.json`（0600）；凭证只允许精确匹配的 `POST /api/v1/external-task-events`，绑定来源与安装实例，随安装实例变化或来源停用轮换/撤销。客户端 PATCH 与其余路由继续使用本地管理 token。
+- Reporter：`apps/server/src/hook-reporter.ts` 由 `ELECTRON_RUN_AS_NODE=1 <Electron 可执行文件>` 启动，不依赖外部 node；流式提取顶层白名单字段（不保存 `tool_input`、`tool_response`、prompt 或消息正文），单次预算 1 秒（HTTP ≤ 500 ms），失败安全退出 0；打包为 `hook-reporter.cjs` 随 `extraResources` 分发。
+- 安装：Electron main 负责合并/移除 Claude `settings.json` 与 Codex `hooks.json` 中的自有 handler（保留其他 hook 与未知字段，原子写与冲突重试），维护 `runtime/hook-installations.json` 安装记录；启动、sidecar 重连、配置变化与打开设置时校准并同步。Codex 未审核时显示 `pending_trust`，在 TUI 的 `Hooks need review` 审核后转为已安装。macOS 以外的平台保持 `unsupported`，不写配置。
+- 状态机与提醒：轮次以 `prompt_id`（Claude）或 `turn_id`（Codex）派生 `externalRunId`，缺失时在事务内生成。同一事务检查来源启用/校准、安装实例、判重、顺序、终态保护与 5 分钟活动过期；`Stop` 仅在本次 sidecar 运行期内观测过该轮活动且轮次具备可靠关联时触发一次 `pet.task.completed`，文案为「本轮已结束」，不推断任务整体完成。`SessionEnd` 将会话内活动轮次关闭为 `unknown`；来源禁用/卸载时原子撤销活动投影。
+- 桌宠与设置：`GET /pets/:id/tasks` 返回 `expiresInMs`；桌宠按最近截止点设置一次性定时器，在事件、休眠恢复与 SSE 重连时重拉快照，完成提醒按 `source + externalRunId` 去重且不重放历史气泡。Studio 桌宠设置新增两个来源的安装/修复/卸载入口与两项监控开关，默认关闭。
+
+验证范围与限制：
+
+- 仅 macOS arm64 完成实测（Claude Code 2.1.260、Codex CLI 0.153.2）；Windows/Linux 未验证，保持 `unsupported`。
+- 已注册事件：Claude 为 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`、`Notification(permission_prompt)`、`SessionEnd`；Codex 为 `UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`、`SessionEnd`。Codex `PermissionRequest`、`Interrupt`、子代理与压缩事件未实测，不注册；等待授权/中断状态在该来源上依靠 5 分钟静默转 `unknown`。
+- 性能原型（开发与打包 Electron 均可经 `ELECTRON_RUN_AS_NODE=1` 执行）P50 ≤ 47 ms、P95 ≤ 49 ms、20 路并发批次 P95 ≤ 192 ms，满足初始目标；详见来源笔记 §6.4。
+- 已知限制：不读取 transcript 或进程列表、不截获审批、不补发丢失提醒；5 分钟静默只移出活动栏，不判定失败；stdin 超过 8 MiB 时丢弃该事件并安全退出；Codex 修改 `hooks.json` 后需重新在 CLI 审核。
+
 ## 12. 失败、安全与性能
 
 ### 12.1 失败恢复
@@ -607,6 +628,13 @@ interface NormalizedExternalTaskEvent {
 > 全部通过；`pnpm test` 除 sandbox 进程相关项外全部通过（本会话的 `sandbox-exec`
 > 被系统拒绝，属环境限制）。新增回归覆盖：聊天七段投影、记忆去重与检索、异步候选、
 > 外部任务去重与完成转换、桌宠任务三种面板、跨屏 `displayId` 持久化。
+>
+> 状态更新（2026-12-22）：外部任务监听已落地：迁移 `0047_external_task_hooks.sql`、Hook 信号 v2 与来源同步 API、
+> reporter 与打包入口、Electron 安装器与受限 IPC、状态机/过期/提醒以及 Studio 设置页均完成。
+> `e2e/external-task-hook.spec.ts` 覆盖安装 → 真实 reporter → HTTP/SQLite/SSE → 桌宠双窗口 → 卸载；
+> 真实 Claude Code 2.1.260 与 Codex CLI 0.153.2 在隔离配置下完成安装、Hook 上报与卸载验证（Codex 经 TUI 审核）。
+> 仅 macOS arm64 声明支持，Windows/Linux 保持 `unsupported`；能力矩阵、性能与限制见
+> `docs/architecture/2026-12-14-external-task-source-notes.md` §6 与本文件 §11.1。
 >
 > 仍需真实环境验收（本会话未执行）：真实模型 idle 10 分钟、72 小时性能与 RSS、
 > 多显示器热插拔、真实 Provider 故障切换、系统输入法组合与 `test:e2e` 的 Electron 冒烟。
