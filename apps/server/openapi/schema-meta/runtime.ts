@@ -85,6 +85,51 @@ const childRunExample = {
 
 /** 后台任务、资产、供应商与智能体运行模型的中文元数据。 */
 export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
+  FileGrantCatalog: {
+    title: '目录授权',
+    description: '显示可授权范围与已授权目录名称。',
+    example: { targets: [], grants: [] }
+  },
+  AssistantToolStatuses: {
+    title: '助手工具状态',
+    description: '列出每个助手的工具开关、版本与不可用原因。',
+    example: []
+  },
+  PendingToolReviews: { title: '待审批工具请求', description: '等待用户决定的请求与预览。', example: [] },
+  WebSettings: {
+    title: '联网服务',
+    description: '当前搜索工具与候选服务的授权状态。',
+    example: { selected: null, available: false, candidates: [] }
+  },
+  WebSourceListResponse: {
+    title: '网页来源列表',
+    description: '当前运行引用的网页和查证时间。',
+    example: { sources: [] }
+  },
+  UserTaskDto: {
+    title: '个人待办',
+    description: '待办步骤、进度、版本与提醒。nextAt 为下次提醒的 Unix 毫秒时间戳。',
+    example: {
+      id: 'utask_01M8Y3K2E0X2VTBYC65HKDH11Y',
+      scope: { kind: 'pet', id: 'pet_01M8Y3K2E0X2VTBYC65HKDH11Y' },
+      title: '检查图层',
+      steps: [],
+      version: 1,
+      status: 'open',
+      progress: '0/1',
+      reminder: null
+    }
+  },
+  UserTaskListResponse: {
+    title: '个人待办列表',
+    description: '当前范围内尚未取消的待办。',
+    example: { items: [] }
+  },
+  UserTaskNoticeResponse: {
+    title: '待展示提醒',
+    description: '领取后不重复展示。scheduledAt 为原计划的 Unix 毫秒时间戳。',
+    example: { items: [] }
+  },
   JobDto: {
     title: '后台任务',
     description: '持久化任务队列中的任务及其执行状态',

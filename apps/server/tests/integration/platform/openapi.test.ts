@@ -118,6 +118,24 @@ describe('openapi wire timestamps', () => {
   })
 })
 
+const assistantToolRoutes = [
+  'GET /api/v1/file-grants',
+  'DELETE /api/v1/file-grants/:rootId',
+  'GET /api/v1/agent-tool-settings',
+  'PATCH /api/v1/agent-tool-settings',
+  'GET /api/v1/agent-tool-reviews',
+  'GET /api/v1/extensions/web-research',
+  'PATCH /api/v1/extensions/web-research',
+  'GET /api/v1/agent-runs/:runId/web-sources',
+  'GET /api/v1/user-tasks/:kind/:id',
+  'POST /api/v1/user-tasks/:kind/:id',
+  'PATCH /api/v1/user-tasks/:kind/:id/:taskId',
+  'DELETE /api/v1/user-tasks/:kind/:id/:taskId',
+  'PUT /api/v1/user-tasks/:kind/:id/:taskId/reminder',
+  'DELETE /api/v1/user-tasks/:kind/:id/:taskId/reminder',
+  'POST /api/v1/user-reminders/claim'
+]
+
 describe('openapi manifest groups', () => {
   it('covers system, character, project, and fork routes', () => {
     const group = manifest.filter((operation) =>
@@ -237,12 +255,15 @@ describe('openapi manifest groups', () => {
       ])
     )
   })
+})
 
-  it('covers agent runs, their event stream, and local approvals', () => {
+describe('openapi agent operations', () => {
+  it('covers agent runs, tool settings, user tasks and local approvals', () => {
     const group = manifest.filter((operation) => operation.group === 'agent')
-    expect(group).toHaveLength(20)
+    expect(group).toHaveLength(20 + assistantToolRoutes.length)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
+        ...assistantToolRoutes,
         'GET /api/v1/agent-runtime/capabilities',
         'POST /api/v1/agent-runs',
         'GET /api/v1/agent-runs/:id',

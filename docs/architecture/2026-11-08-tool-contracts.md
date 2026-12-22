@@ -17,6 +17,8 @@
   schema 生成的参数 JSON。
 - 内置/条件工具：`artifact.read`、`agent.tool_result.read`、`agent.ask_user`、
   `skill.read_reference`、`skill.read_instructions`。
+- 桌宠对话和调试对话可使用 `clock.now`、`calc.eval`、`system.get_context` 与内置
+  `a2l-utilities` MCP。图层优化增加计算器，绑定优化增加计算器和离线 MCP。记忆抽取保持无工具。
 - 阶段工具：`document.read`、`selection.inspect`、`layer.locate`、`layer.preview`、
   `layer.crop`、`layer.reference`、`layer.intersect_mask`、`layer.split_by_color`、
   `layer.split_by_occlusion`、`layer.split_by_path`、`asset.generate`、
@@ -35,7 +37,7 @@
   `HarnessDeps.completionGuard` 在最终输出前执行。
 
 下文 §4–§12 的工具 ID 是产品目录草案，未全部注册；实现以本节与实际定义的 `allowedTools`
-为准。§9 桌宠内置工具、§10 Memory 工具和 §11 Agent 控制工具属于后续阶段，当前通过 REST 或
+和 `mcpServers` 为准。§10 Memory 工具和 §11 Agent 控制工具属于后续阶段，当前通过 REST 或
 Harness 内置工具提供的能力已在本节列出。
 
 ## 1. 工具设计原则
@@ -430,13 +432,25 @@ UI 必须先渲染 `headline / visibleChanges / beforeAfter`，`technicalDetails
 
 ### 9.1 内置工具
 
-| 工具                     | 风险    | 输入                       | 输出                               | 默认 |
-| ------------------------ | ------- | -------------------------- | ---------------------------------- | ---- |
-| `clock.now@1.0`          | read    | `timezone?`                | ISO time、timezone、weekday        | 开启 |
-| `calc.eval@1.0`          | read    | 受限表达式                 | 数值/字符串                        | 开启 |
-| `web.search@1.0`         | network | query、limit、locale       | 标题、URL、摘要、retrievedAt       | 关闭 |
-| `web.fetch@1.0`          | network | URL、maxBytes、extractMode | 标题、正文、links、retrievedAt     | 关闭 |
-| `system.get_context@1.0` | read    | 无                         | 当前时间、时区、语言、模型能力摘要 | 开启 |
+| 工具                     | 风险    | 输入                       | 输出                                     | 默认 |
+| ------------------------ | ------- | -------------------------- | ---------------------------------------- | ---- |
+| `clock.now@1.0`          | read    | `timezone?`                | ISO time、timezone、weekday              | 开启 |
+| `calc.eval@1.0`          | read    | `expression` 受限表达式    | `result` 数值                            | 开启 |
+| `web.search@1.0`         | network | query、limit、locale       | 标题、URL、摘要、retrievedAt             | 关闭 |
+| `web.fetch@1.0`          | network | URL、maxBytes、extractMode | 标题、正文、links、retrievedAt           | 关闭 |
+| `system.get_context@1.0` | read    | 无                         | 当前时间、时区、语言区域、剩余上下文预算 | 开启 |
+
+本地只读工具随应用提供，联网搜索与网页读取尚未接入。计算器只接受十进制数、括号和
+`+ - * / %`，其中 `%` 表示取余，长度上限 512 个字符。时间默认使用对话时区，未提供时使用宿主时区。
+
+内置 MCP `a2l-utilities` 在进程内执行，沿用 `stdio` 本机来源分类，不启动子进程。
+按需发现时仅同步该来源，不等待 PSD2Live 或第三方服务。以下操作只处理传入的数值或颜色。
+
+| 操作           | 输入                                 | 结果                                           |
+| -------------- | ------------------------------------ | ---------------------------------------------- |
+| `convert_unit` | `value, from, to`                    | 同类长度、质量、时长、角度或温度的换算值和单位 |
+| `hex_to_rgb`   | `hex`                                | 三位或六位十六进制颜色对应的 RGB 通道值        |
+| `fit_image`    | `width, height, maxWidth, maxHeight` | 限定范围内等比缩放后的整数像素尺寸，允许放大   |
 
 `clock.now` 输入输出：
 

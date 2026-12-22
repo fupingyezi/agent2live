@@ -4,6 +4,26 @@
  * 注入时遇到未登记的签名直接报错，新增枚举必须同步补充含义。
  */
 export const enumValueMeanings: Record<string, Record<string, string>> = {
+  null: { null: '无' },
+  'artwork.prompt.suggestion': { 'artwork.prompt.suggestion': '提示词助手' },
+  artProject: { artProject: '立绘项目' },
+  'pet.direct_chat|agent.debug.chat': { 'pet.direct_chat': '桌宠', 'agent.debug.chat': '调试对话' },
+  'pet.direct_chat|agent.debug.chat|artwork.prompt.suggestion|live2d.layers.optimize': {
+    'pet.direct_chat': '桌宠',
+    'agent.debug.chat': '调试对话',
+    'artwork.prompt.suggestion': '提示词助手',
+    'live2d.layers.optimize': '图层优化'
+  },
+  'files|web|sandbox|task|memory': {
+    files: '文件',
+    web: '联网',
+    sandbox: '沙箱',
+    task: '待办',
+    memory: '记忆'
+  },
+  'pet|project|debug': { pet: '桌宠', project: '立绘项目', debug: '调试会话' },
+  'open|done|cancelled': { open: '待办', done: '已完成', cancelled: '已取消' },
+  'once|daily|weekly': { once: '一次', daily: '每天', weekly: '每周' },
   system: { system: '系统提示词' },
   user: { user: '用户输入' },
   assistant: { assistant: '助手输出' },

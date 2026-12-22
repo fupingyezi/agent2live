@@ -1,3 +1,4 @@
+import type Database from 'better-sqlite3'
 import type { AgentHarness } from '@agent2live/agent-runtime'
 import { buildApp } from '../src/app/app'
 import type { EventStore } from '../src/platform/events/store'
@@ -13,9 +14,14 @@ export async function collectRegisteredRoutes(): Promise<RegisteredRoute[]> {
   const routes: RegisteredRoute[] = []
   const app = buildApp({
     token: 'openapi-coverage',
+    db: {} as Database.Database,
     // 路由注册只读取依赖引用；harness 的桩仅在请求期才会被调用。
     services: {
       agent: { harness: {} as AgentHarness },
+      fileGrants: {},
+      webResearch: {},
+      toolSettings: {},
+      userTasks: {},
       extensions: { list: async () => [], update: async () => ({}) },
       customTools: {
         list: () => [],

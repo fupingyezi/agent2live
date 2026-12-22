@@ -248,6 +248,8 @@ export interface PromptReverseResultDto {
 }
 
 export interface PromptSuggestionDto {
+  fileSources?: unknown[]
+  webSources?: unknown[]
   id: string
   artProjectId: string
   agentRunId: string
@@ -1133,6 +1135,7 @@ export interface PetMemoryDto {
   importance: number
   confidence: number | null
   supersedesId: string | null
+  previousContent?: string | null
   expiresAt: number | null
   tombstonedAt: number | null
   createdAt: number
@@ -1280,6 +1283,14 @@ export const responseTypeNames = [
   'AssetDto',
   'CharacterBackupDto',
   'CharacterBackupListResponse',
+  'FileGrantCatalog',
+  'AssistantToolStatuses',
+  'PendingToolReviews',
+  'WebSettings',
+  'WebSourceListResponse',
+  'UserTaskDto',
+  'UserTaskListResponse',
+  'UserTaskNoticeResponse',
   'AgentRunResponse',
   'AgentChildRunListResponse',
   'AgentEventResponse',

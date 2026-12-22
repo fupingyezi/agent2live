@@ -1,5 +1,14 @@
 import { z } from 'zod'
 import {
+  fileGrantParamsSchema,
+  toolSettingSchema,
+  webConfigurationSchema,
+  userTaskClaimSchema,
+  userTaskCreateSchema,
+  userTaskParamsSchema,
+  userTaskPatchSchema,
+  userTaskScopeSchema,
+  userTaskTimeSchema,
   agentApprovalDecisionSchema,
   agentAskUserAnswerSchema,
   agentInjectContextInputSchema,
@@ -39,7 +48,158 @@ const eventStreamExample =
   '","payload":{"call":{"id":"wf_1","name":"tool.echo","argumentsJson":"{}"}},"surfaceOp":"none"}\n\n' +
   'event: agent.run.finished\ndata: {"runId":"arun_01J00000000000000000000000","status":"completed"}\n\n'
 
+const taskPath = '/api/v1/user-tasks/:kind/:id'
+
+const taskChange = {
+  group: 'agent',
+  tag: '任务',
+  params: userTaskParamsSchema,
+  headers: ['if-match', 'idempotency-key'],
+  responses: { 200: json('UserTaskDto') }
+} satisfies Partial<OperationSpec>
+
 export const agentOperations: OperationSpec[] = [
+  {
+    group: 'agent',
+    tag: '智能体',
+    method: 'GET',
+    path: '/api/v1/file-grants',
+    operationId: 'fileGrants.list',
+    summary: '列出目录授权范围',
+    responses: { 200: json('FileGrantCatalog') }
+  },
+  {
+    group: 'agent',
+    tag: '智能体',
+    method: 'DELETE',
+    path: '/api/v1/file-grants/:rootId',
+    operationId: 'fileGrants.revoke',
+    summary: '撤销目录授权',
+    params: fileGrantParamsSchema,
+    responses: { 204: empty }
+  },
+  {
+    group: 'agent',
+    tag: '智能体',
+    method: 'GET',
+    path: '/api/v1/agent-tool-settings',
+    operationId: 'toolSettings.list',
+    summary: '查看助手工具状态',
+    responses: { 200: json('AssistantToolStatuses') }
+  },
+  {
+    group: 'agent',
+    tag: '智能体',
+    method: 'PATCH',
+    path: '/api/v1/agent-tool-settings',
+    operationId: 'toolSettings.update',
+    summary: '更新助手工具开关',
+    request: { kind: 'json', schema: toolSettingSchema },
+    responses: { 200: json('AssistantToolStatuses') }
+  },
+  {
+    group: 'agent',
+    tag: '智能体',
+    method: 'GET',
+    path: '/api/v1/agent-tool-reviews',
+    operationId: 'toolSettings.pending',
+    summary: '查看待审批的工具请求',
+    responses: { 200: json('PendingToolReviews') }
+  },
+  {
+    group: 'agent',
+    tag: '智能体',
+    method: 'GET',
+    path: '/api/v1/extensions/web-research',
+    operationId: 'webResearch.settings',
+    summary: '查看联网查证服务',
+    responses: { 200: json('WebSettings') }
+  },
+  {
+    group: 'agent',
+    tag: '智能体',
+    method: 'PATCH',
+    path: '/api/v1/extensions/web-research',
+    operationId: 'webResearch.configure',
+    summary: '更新联网查证绑定',
+    request: { kind: 'json', schema: webConfigurationSchema },
+    responses: { 200: json('WebSettings') }
+  },
+  {
+    group: 'agent',
+    tag: '智能体',
+    method: 'GET',
+    path: '/api/v1/agent-runs/:runId/web-sources',
+    operationId: 'webResearch.sources',
+    summary: '查看运行中的网页来源',
+    params: params({ runId: id('arun') }),
+    responses: { 200: json('WebSourceListResponse') }
+  },
+
+  {
+    group: 'agent',
+    tag: '任务',
+    method: 'GET',
+    path: taskPath,
+    operationId: 'userTask.list',
+    summary: '查看个人待办',
+    params: userTaskScopeSchema,
+    responses: { 200: json('UserTaskListResponse') }
+  },
+  {
+    group: 'agent',
+    tag: '任务',
+    method: 'POST',
+    path: taskPath,
+    operationId: 'userTask.create',
+    summary: '创建个人待办',
+    params: userTaskScopeSchema,
+    request: { kind: 'json', schema: userTaskCreateSchema },
+    headers: ['idempotency-key'],
+    responses: { 200: json('UserTaskDto') }
+  },
+  {
+    ...taskChange,
+    method: 'PATCH',
+    path: taskPath + '/:taskId',
+    operationId: 'userTask.update',
+    summary: '更新个人待办',
+    request: { kind: 'json', schema: userTaskPatchSchema }
+  },
+  {
+    ...taskChange,
+    method: 'DELETE',
+    path: taskPath + '/:taskId',
+    operationId: 'userTask.cancel',
+    summary: '取消个人待办和关联提醒'
+  },
+  {
+    ...taskChange,
+    method: 'PUT',
+    path: taskPath + '/:taskId/reminder',
+    operationId: 'userTask.schedule',
+    summary: '设置或替换提醒',
+    request: { kind: 'json', schema: userTaskTimeSchema }
+  },
+  {
+    ...taskChange,
+    method: 'DELETE',
+    path: taskPath + '/:taskId/reminder',
+    operationId: 'userTask.cancelReminder',
+    summary: '取消提醒'
+  },
+  {
+    group: 'agent',
+    tag: '任务',
+    method: 'POST',
+    path: '/api/v1/user-reminders/claim',
+    operationId: 'userTask.claim',
+    summary: '领取一条到期提醒',
+    description: '指定桌宠时只领取该桌宠的提醒。省略时领取工作台的项目与调试提醒。',
+    request: { kind: 'json', schema: userTaskClaimSchema },
+    responses: { 200: json('UserTaskNoticeResponse') }
+  },
+
   {
     group: 'agent',
     method: 'GET',

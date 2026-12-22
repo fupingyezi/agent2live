@@ -2,8 +2,15 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createGenerator } from 'ts-json-schema-generator'
 import { zodToJsonSchema } from 'zod-to-json-schema'
-import type { z } from 'zod'
+import { z } from 'zod'
 import {
+  fileGrantTargetSchema,
+  fileRootSchema,
+  fileSourceSchema,
+  webSourceSchema,
+  toolSettingSchema,
+  userTaskDtoSchema,
+  userTaskNoticeSchema,
   AGENT_SESSION_RUN_LIMIT,
   CHILD_RUN_LIMIT,
   characterBriefVersionSchema,
@@ -25,6 +32,38 @@ export type JsonSchemaObject = Record<string, unknown>
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 
 const zodOverrides: Record<string, z.ZodTypeAny> = {
+  FileGrantCatalog: z.object({
+    targets: z.array(z.object({ target: fileGrantTargetSchema, label: z.string() })),
+    grants: z.array(fileRootSchema.extend({ target: fileGrantTargetSchema }))
+  }),
+  AssistantToolStatuses: z.array(toolSettingSchema.innerType().extend({ reason: z.string().nullable() })),
+  PendingToolReviews: z.array(
+    z.object({
+      id: z.string(),
+      toolId: z.string(),
+      assistant: z.string(),
+      scopeId: z.string(),
+      preview: z.string()
+    })
+  ),
+  WebSettings: z.object({
+    selected: z.string().nullable(),
+    available: z.boolean(),
+    candidates: z.array(
+      z.object({
+        modelName: z.string(),
+        schemaHash: z.string(),
+        serverHash: z.string(),
+        serverId: z.string(),
+        toolName: z.string(),
+        approved: z.boolean()
+      })
+    )
+  }),
+  WebSourceListResponse: z.object({ sources: z.array(webSourceSchema) }),
+  UserTaskDto: userTaskDtoSchema,
+  UserTaskListResponse: z.object({ items: z.array(userTaskDtoSchema) }),
+  UserTaskNoticeResponse: z.object({ items: z.array(userTaskNoticeSchema) }),
   CharacterBriefVersion: characterBriefVersionSchema,
   PromptRequirement: promptRequirementSchema,
   PromptSpecV2: promptSpecSchema,
@@ -39,11 +78,23 @@ const zodOverrides: Record<string, z.ZodTypeAny> = {
 
 const ref = (name: string): JsonSchemaObject => ({ $ref: `#/definitions/${name}` })
 
+const convertZodSchema = zodToJsonSchema as unknown as ZodToJsonSchema
+
 const propertyPatches: Array<{
   type: ResponseTypeName
   path: string[]
   schema: JsonSchemaObject
 }> = [
+  {
+    type: 'PromptSuggestionDto',
+    path: ['properties', 'fileSources'],
+    schema: zodSchemaToJsonSchema(z.array(fileSourceSchema))
+  },
+  {
+    type: 'PromptSuggestionDto',
+    path: ['properties', 'webSources'],
+    schema: zodSchemaToJsonSchema(z.array(webSourceSchema))
+  },
   { type: 'PromptDraftDto', path: ['properties', 'state'], schema: ref('PromptSpecV2') },
   { type: 'PromptVersionDto', path: ['properties', 'state'], schema: ref('PromptSpecV2') },
   {
@@ -153,8 +204,6 @@ type ZodToJsonSchema = (
   schema: z.ZodTypeAny,
   options: { target: 'openApi3'; $refStrategy: 'none' }
 ) => JsonSchemaObject
-
-const convertZodSchema = zodToJsonSchema as unknown as ZodToJsonSchema
 
 /**
  * zod-to-json-schema 把 tuple 写成数组式 items，OpenAPI 3.0 只接受单一 items schema。
