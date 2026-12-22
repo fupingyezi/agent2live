@@ -64,7 +64,6 @@ import { assertValidAgentCatalog, collectAgentDefinitions } from '../application
 import { createFileArtifactStore } from '../application/agent/artifacts'
 import { PET_BUILTIN_AGENTS } from '../application/agent/builtins'
 import { createExternalAgentService, type ExternalAgentService } from '../application/agent/external-agents'
-import { createExternalTaskSourceAdapters } from '../application/agent/external-task-sources'
 import { PET_BASIC_TOOL_IDS } from '../application/tools/basic-tools'
 import { utilitiesSource } from '../application/tools/utilities'
 import { createMcpClientFactory } from '../application/mcp/client'
@@ -235,6 +234,8 @@ export interface ServiceDeps {
   binder?: BinderAdapter
   /** 绑定预览适配器；测试注入假实现，生产使用隔离 PSD2Live 工程。 */
   rigPreview?: RigPreviewAdapter
+  /** 来源观测状态变化通知；Electron 内运行时用于提醒主进程刷新状态。 */
+  notifyHookSourceChanged?: ((source: 'claude' | 'codex') => void) | undefined
 }
 
 export interface Services {
@@ -377,14 +378,7 @@ function createAssistantServices(
 }
 
 function createExternalTasks(deps: ExternalTaskServiceDeps): ExternalTaskService {
-  const externalTasks = new ExternalTaskService(deps)
-  for (const adapter of createExternalTaskSourceAdapters()) {
-    const status = adapter.status()
-    if (!status.available && status.reasonCode !== null) {
-      externalTasks.markSourceUnavailable(status.source, status.reasonCode)
-    }
-  }
-  return externalTasks
+  return new ExternalTaskService(deps)
 }
 
 export function createServices(deps: ServiceDeps): Services {
@@ -1033,7 +1027,7 @@ export function createServices(deps: ServiceDeps): Services {
     previews: live2dModelPreviews
   })
 
-  const externalTasks = createExternalTasks({ db, clock, events, audit, pets })
+  const externalTasks = createExternalTasks({ ...deps, audit, pets })
   const petMemoryExtract = new PetMemoryExtractService({
     memoryEnabled: () => toolSettings.enabled('pet.direct_chat', 'memory'),
     agent: agent.harness,

@@ -30463,8 +30463,8 @@
         "tags": [
           "桌宠"
         ],
-        "summary": "上报归一化外部任务事件",
-        "description": "只接受已归一化的字段，按来源与事件 ID 去重；不解析 transcript，也不轮询进程名。",
+        "summary": "上报外部任务 Hook 信号",
+        "description": "只接受版本化白名单信号，凭证绑定来源与安装实例；不携带正文、路径或原始 stdin。",
         "parameters": [
           {
             "$ref": "#/components/parameters/IdempotencyKey"
@@ -30477,10 +30477,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "eventId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128
+                  "version": {
+                    "type": "number",
+                    "enum": [
+                      2
+                    ]
                   },
                   "source": {
                     "type": "string",
@@ -30489,56 +30490,86 @@
                       "codex"
                     ]
                   },
-                  "externalRunId": {
+                  "installationId": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 128
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$"
+                  },
+                  "deliveryId": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$"
+                  },
+                  "sessionKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$"
+                  },
+                  "turnKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$"
+                  },
+                  "nativeEventKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$"
+                  },
+                  "toolUseKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "submit",
+                      "toolStart",
+                      "toolEnd",
+                      "wait",
+                      "stop",
+                      "interrupt",
+                      "sessionEnd",
+                      "failure"
+                    ]
+                  },
+                  "observedAt": {
+                    "type": "integer",
+                    "minimum": 0
                   },
                   "projectLabel": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 200
                   },
-                  "activityLabel": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200,
-                    "nullable": true
-                  },
-                  "status": {
+                  "activity": {
                     "type": "string",
                     "enum": [
-                      "working",
-                      "waiting",
-                      "completed",
-                      "failed",
-                      "cancelled",
-                      "unknown"
-                    ]
-                  },
-                  "startedAt": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "updatedAt": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "durationMs": {
-                    "type": "integer",
-                    "minimum": 0
+                      "read",
+                      "edit",
+                      "run",
+                      "search",
+                      "other"
+                    ],
+                    "nullable": true
                   }
                 },
                 "required": [
-                  "eventId",
+                  "version",
                   "source",
-                  "externalRunId",
+                  "installationId",
+                  "deliveryId",
+                  "sessionKey",
+                  "kind",
+                  "observedAt",
                   "projectLabel",
-                  "activityLabel",
-                  "status",
-                  "startedAt",
-                  "updatedAt",
-                  "durationMs"
+                  "activity"
                 ],
                 "additionalProperties": false
               }
@@ -30671,6 +30702,320 @@
         }
       }
     },
+    "/api/v1/external-task-sources": {
+      "get": {
+        "operationId": "externalTaskSources.list",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "列出来源安装与观测状态",
+        "responses": {
+          "200": {
+            "description": "ExternalTaskSourceListResult response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalTaskSourceListResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/external-task-sources/{source}": {
+      "patch": {
+        "operationId": "externalTaskSources.patch",
+        "tags": [
+          "桌宠"
+        ],
+        "summary": "同步来源安装状态",
+        "description": "main 校准本地 CLI 配置后同步启用意图、安装实例与配置状态；可用性由有效信号观测得出。",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "claude",
+                "codex"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "installationId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9._:-]+$",
+                    "nullable": true
+                  },
+                  "configState": {
+                    "type": "string",
+                    "enum": [
+                      "unsupported",
+                      "not_installed",
+                      "pending_trust",
+                      "installed",
+                      "error"
+                    ]
+                  },
+                  "reasonCode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "enabled",
+                  "installationId",
+                  "configState",
+                  "reasonCode"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ExternalTaskSourceDto response",
+            "headers": {
+              "etag": {
+                "description": "Entity tag",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalTaskSourceDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/pets/{id}/tasks": {
       "get": {
         "operationId": "pets.tasks.list",
@@ -30678,7 +31023,7 @@
           "桌宠"
         ],
         "summary": "列出桌宠任务状态",
-        "description": "来源不可用时返回空列表与来源健康信息，不沿用旧任务。",
+        "description": "只返回可用来源的 working/waiting 任务与到期剩余时间，不沿用失效来源的旧任务。",
         "parameters": [
           {
             "name": "id",
@@ -41452,6 +41797,11 @@
             "nullable": true,
             "description": "完成时间"
           },
+          "expiresInMs": {
+            "type": "number",
+            "nullable": true,
+            "description": "距离活动过期的剩余时间"
+          },
           "rowVersion": {
             "type": "number",
             "description": "乐观并发版本"
@@ -41469,6 +41819,7 @@
           "updatedAt",
           "durationMs",
           "completedAt",
+          "expiresInMs",
           "rowVersion"
         ],
         "additionalProperties": false,
@@ -41486,8 +41837,36 @@
           "updatedAt": "2026-12-14T12:01:00+08:00",
           "durationMs": 60000,
           "completedAt": null,
+          "expiresInMs": 240000,
           "rowVersion": 2
         }
+      },
+      "ExternalTaskSourceStatus": {
+        "type": "string",
+        "enum": [
+          "unsupported",
+          "not_installed",
+          "pending_trust",
+          "installed",
+          "active",
+          "error"
+        ],
+        "title": "外部任务来源综合状态",
+        "description": "结合安装配置与有效信号观测得出的来源状态。取值：`unsupported` 当前平台或版本暂不支持；`not_installed` 未安装监听；`pending_trust` 已写入配置，等待用户在 CLI 审核信任；`installed` 配置完整，等待有效信号验证；`active` 已收到有效信号，可以展示任务；`error` 配置缺失、损坏或同步失败。",
+        "example": "active"
+      },
+      "ExternalTaskSourceConfigState": {
+        "type": "string",
+        "enum": [
+          "unsupported",
+          "not_installed",
+          "pending_trust",
+          "installed",
+          "error"
+        ],
+        "title": "外部任务来源配置状态",
+        "description": "main 校准本地 CLI 配置后同步的安装状态。取值：`unsupported` 当前平台或版本暂不支持；`not_installed` 未安装监听；`pending_trust` 已写入配置，等待用户在 CLI 审核信任；`installed` 配置完整，等待有效信号验证；`error` 配置缺失、损坏或同步失败。",
+        "example": "installed"
       },
       "ExternalTaskSourceHealth": {
         "type": "object",
@@ -41500,6 +41879,10 @@
             ],
             "description": "外部任务来源。取值：`claude` Claude Code；`codex` Codex CLI。"
           },
+          "status": {
+            "$ref": "#/components/schemas/ExternalTaskSourceStatus",
+            "description": "来源综合状态。取值：`unsupported` 当前平台或版本暂不支持；`not_installed` 未安装监听；`pending_trust` 已写入配置，等待用户在 CLI 审核信任；`installed` 配置完整，等待有效信号验证；`active` 已收到有效信号，可以展示任务；`error` 配置缺失、损坏或同步失败。"
+          },
           "available": {
             "type": "boolean",
             "description": "来源是否可用"
@@ -41510,25 +41893,28 @@
             "description": "不可用原因码"
           },
           "lastSyncAt": {
-            "type": "number",
+            "type": "string",
+            "format": "date-time",
             "nullable": true,
-            "description": "最近同步时间"
+            "description": "最近有效信号时间"
           }
         },
         "required": [
           "source",
+          "status",
           "available",
           "reasonCode",
           "lastSyncAt"
         ],
         "additionalProperties": false,
         "title": "外部任务来源健康",
-        "description": "来源可用性与不可用原因码",
+        "description": "来源状态、可用性与不可用原因码",
         "example": {
           "source": "codex",
+          "status": "pending_trust",
           "available": false,
-          "reasonCode": "NO_STABLE_EVENT_SOURCE",
-          "lastSyncAt": "2026-12-14T12:00:00+08:00"
+          "reasonCode": "HOOK_TRUST_REQUIRED",
+          "lastSyncAt": null
         }
       },
       "ExternalTaskListResult": {
@@ -41565,6 +41951,108 @@
           "available": false,
           "items": [],
           "sources": []
+        }
+      },
+      "ExternalTaskSourceDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ],
+            "description": "外部任务来源。取值：`claude` Claude Code；`codex` Codex CLI。"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "是否启用监听"
+          },
+          "installationId": {
+            "type": "string",
+            "nullable": true,
+            "description": "当前安装实例 ID"
+          },
+          "configState": {
+            "$ref": "#/components/schemas/ExternalTaskSourceConfigState",
+            "description": "main 校准出的配置状态。取值：`unsupported` 当前平台或版本暂不支持；`not_installed` 未安装监听；`pending_trust` 已写入配置，等待用户在 CLI 审核信任；`installed` 配置完整，等待有效信号验证；`error` 配置缺失、损坏或同步失败。"
+          },
+          "reasonCode": {
+            "type": "string",
+            "nullable": true,
+            "description": "不可用原因码"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExternalTaskSourceStatus",
+            "description": "来源综合状态。取值：`unsupported` 当前平台或版本暂不支持；`not_installed` 未安装监听；`pending_trust` 已写入配置，等待用户在 CLI 审核信任；`installed` 配置完整，等待有效信号验证；`active` 已收到有效信号，可以展示任务；`error` 配置缺失、损坏或同步失败。"
+          },
+          "available": {
+            "type": "boolean",
+            "description": "是否已收到有效信号"
+          },
+          "lastSyncAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "最近有效信号时间"
+          },
+          "rowVersion": {
+            "type": "number",
+            "description": "乐观并发版本"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "更新时间"
+          }
+        },
+        "required": [
+          "source",
+          "enabled",
+          "installationId",
+          "configState",
+          "reasonCode",
+          "status",
+          "available",
+          "lastSyncAt",
+          "rowVersion",
+          "updatedAt"
+        ],
+        "additionalProperties": false,
+        "title": "外部任务来源",
+        "description": "来源安装意图、配置状态与观测出的可用性",
+        "example": {
+          "source": "claude",
+          "enabled": true,
+          "installationId": "ins_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0",
+          "configState": "installed",
+          "reasonCode": null,
+          "status": "installed",
+          "available": false,
+          "lastSyncAt": null,
+          "rowVersion": 2,
+          "updatedAt": "2026-12-22T12:00:00+08:00"
+        }
+      },
+      "ExternalTaskSourceListResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalTaskSourceDto"
+            },
+            "description": "来源状态条目"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "title": "外部任务来源列表",
+        "description": "两个来源的安装与观测状态",
+        "example": {
+          "items": []
         }
       },
       "IngestExternalTaskResult": {

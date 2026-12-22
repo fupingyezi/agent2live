@@ -36,6 +36,47 @@ function listenForFileGrants(
   })
 }
 
+function notifyHookSourceChanged(source: 'claude' | 'codex'): void {
+  try {
+    parentPort?.postMessage({ type: 'hook.source.changed', source })
+  } catch {
+    // 主进程已断开时忽略通知，状态仍可通过后续查询重新读取。
+  }
+}
+
+type ServerServices = ReturnType<typeof createServices>
+type ServerApp = ReturnType<typeof buildApp>
+type ServerDatabase = ReturnType<typeof openDatabase>
+
+function createShutdown(deps: {
+  app: ServerApp
+  db: ServerDatabase
+  services: ServerServices
+  stopLeaseSweep: () => void
+  endpointFile: string
+}): () => Promise<void> {
+  let closing = false
+  return async () => {
+    if (closing) return
+    closing = true
+    removeEndpointFile(deps.endpointFile)
+    deps.services.externalTasks.dispose()
+    deps.stopLeaseSweep()
+    try {
+      deps.services.userTasks.stop()
+      await deps.services.jobs.stop()
+      await deps.services.agent.harness.close()
+      await deps.services.agent.waitForToolSourceSync(1_000)
+      await deps.services.agent.toolSource?.close()
+      await deps.services.live2dWorkers.close().catch(() => undefined)
+      await deps.app.close()
+    } finally {
+      deps.db.close()
+      process.exit(0)
+    }
+  }
+}
+
 async function main(): Promise<void> {
   const config = loadConfig()
   // 随包 Skill 在构造磁盘来源和运行时定义前落盘；安装失败按 SKILL_INVALID 终止启动。
@@ -53,7 +94,8 @@ async function main(): Promise<void> {
       events: eventStore,
       clock: systemClock,
       secrets,
-      workerId: 'sidecar'
+      workerId: 'sidecar',
+      notifyHookSourceChanged
     })
     listenForFileGrants(db, services.fileGrants)
     // 监听前完成中断扫描：不可安全恢复的运行必须在服务接受请求前收敛，扫描失败直接终止启动。
@@ -72,6 +114,7 @@ async function main(): Promise<void> {
     const address = await app.listen({ host: '127.0.0.1', port: config.port })
     const port = new URL(address).port
     const baseUrl = `http://127.0.0.1:${port}`
+    services.externalTasks.setBaseUrl(baseUrl)
     writeEndpointFile(endpointFile, {
       baseUrl,
       token: config.token,
@@ -85,29 +128,7 @@ async function main(): Promise<void> {
     // 外部工具来源连接可能较慢：就绪后再后台同步，注册完成前创建的运行只看到宿主工具。
     services.agent.startToolSourceSync()
 
-    const running = services
-    let closing = false
-    const shutdown = async (): Promise<void> => {
-      if (closing) return
-      closing = true
-      removeEndpointFile(endpointFile)
-      stopLeaseSweep()
-      try {
-        running.userTasks.stop()
-        await running.jobs.stop()
-        // Agent 循环持有存储写入：先中止并等它们退出，再关闭外部工具子进程、HTTP 与 SQLite。
-        await running.agent.harness.close()
-        // 后台来源同步同样写库：限时等待其结束，避免 SQLite 在写入过程中被关闭。
-        await running.agent.waitForToolSourceSync(1_000)
-        await running.agent.toolSource?.close()
-        // 绑定与预览 worker 是脱离 Node 事件循环的子进程，必须显式终止。
-        await running.live2dWorkers.close().catch(() => undefined)
-        await app.close()
-      } finally {
-        db.close()
-        process.exit(0)
-      }
-    }
+    const shutdown = createShutdown({ app, db, services, stopLeaseSweep, endpointFile })
     process.on('SIGTERM', () => void shutdown())
     process.on('SIGINT', () => void shutdown())
   } catch (error) {

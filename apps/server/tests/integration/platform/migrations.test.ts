@@ -59,7 +59,8 @@ const EXPECTED_MIGRATIONS = [
   '0043_agent_tool_settings',
   '0044_user_tasks',
   '0045_pet_memory_revisions',
-  '0046_web'
+  '0046_web',
+  '0047_external_task_hooks'
 ] as const
 
 let db: Database.Database | null = null
@@ -806,7 +807,8 @@ describe('agent orchestration migration', () => {
       '0043_agent_tool_settings',
       '0044_user_tasks',
       '0045_pet_memory_revisions',
-      '0046_web'
+      '0046_web',
+      '0047_external_task_hooks'
     ])
     expect(legacy.prepare('select id from agent_runs where id = ?').get('arun_legacy')).toBeUndefined()
 
@@ -1424,7 +1426,8 @@ describe('Pet model binding migration', () => {
         '0043_agent_tool_settings',
         '0044_user_tasks',
         '0045_pet_memory_revisions',
-        '0046_web'
+        '0046_web',
+        '0047_external_task_hooks'
       ])
       assertMigratedPetModels(database)
     } finally {

@@ -1160,11 +1160,28 @@ export interface ExternalTaskDto {
   updatedAt: number
   durationMs: number
   completedAt: number | null
+  expiresInMs: number | null
   rowVersion: number
 }
 
+export type ExternalTaskSourceStatus =
+  | 'unsupported'
+  | 'not_installed'
+  | 'pending_trust'
+  | 'installed'
+  | 'active'
+  | 'error'
+
+export type ExternalTaskSourceConfigState =
+  | 'unsupported'
+  | 'not_installed'
+  | 'pending_trust'
+  | 'installed'
+  | 'error'
+
 export interface ExternalTaskSourceHealth {
   source: 'claude' | 'codex'
+  status: ExternalTaskSourceStatus
   available: boolean
   reasonCode: string | null
   lastSyncAt: number | null
@@ -1174,6 +1191,23 @@ export interface ExternalTaskListResult {
   available: boolean
   items: ExternalTaskDto[]
   sources: ExternalTaskSourceHealth[]
+}
+
+export interface ExternalTaskSourceDto {
+  source: 'claude' | 'codex'
+  enabled: boolean
+  installationId: string | null
+  configState: ExternalTaskSourceConfigState
+  reasonCode: string | null
+  status: ExternalTaskSourceStatus
+  available: boolean
+  lastSyncAt: number | null
+  rowVersion: number
+  updatedAt: number
+}
+
+export interface ExternalTaskSourceListResult {
+  items: ExternalTaskSourceDto[]
 }
 
 export interface IngestExternalTaskResult {
@@ -1335,6 +1369,8 @@ export const responseTypeNames = [
   'ExternalTaskDto',
   'ExternalTaskSourceHealth',
   'ExternalTaskListResult',
+  'ExternalTaskSourceDto',
+  'ExternalTaskSourceListResult',
   'IngestExternalTaskResult',
   'PetMonitorSettings',
   'PetRuntimeDto',

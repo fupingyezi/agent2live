@@ -208,6 +208,7 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
       updatedAt: '2026-12-14T12:01:00+08:00',
       durationMs: 60000,
       completedAt: null,
+      expiresInMs: 240000,
       rowVersion: 2
     },
     properties: {
@@ -222,24 +223,71 @@ export const petSchemaMeta: Record<string, SchemaMeta> = {
       updatedAt: '最近事件时间',
       durationMs: '累计时长',
       completedAt: '完成时间',
+      expiresInMs: '距离活动过期的剩余时间',
       rowVersion: '乐观并发版本'
     }
   },
+  ExternalTaskSourceStatus: {
+    title: '外部任务来源综合状态',
+    description: '结合安装配置与有效信号观测得出的来源状态',
+    example: 'active'
+  },
+  ExternalTaskSourceConfigState: {
+    title: '外部任务来源配置状态',
+    description: 'main 校准本地 CLI 配置后同步的安装状态',
+    example: 'installed'
+  },
   ExternalTaskSourceHealth: {
     title: '外部任务来源健康',
-    description: '来源可用性与不可用原因码',
+    description: '来源状态、可用性与不可用原因码',
     example: {
       source: 'codex',
+      status: 'pending_trust',
       available: false,
-      reasonCode: 'NO_STABLE_EVENT_SOURCE',
-      lastSyncAt: '2026-12-14T12:00:00+08:00'
+      reasonCode: 'HOOK_TRUST_REQUIRED',
+      lastSyncAt: null
     },
     properties: {
       source: '外部任务来源',
+      status: '来源综合状态',
       available: '来源是否可用',
       reasonCode: '不可用原因码',
-      lastSyncAt: '最近同步时间'
+      lastSyncAt: '最近有效信号时间'
     }
+  },
+  ExternalTaskSourceDto: {
+    title: '外部任务来源',
+    description: '来源安装意图、配置状态与观测出的可用性',
+    example: {
+      source: 'claude',
+      enabled: true,
+      installationId: 'ins_01M9Q76H8A7FJ6Q4C1Z3Y5X2V0',
+      configState: 'installed',
+      reasonCode: null,
+      status: 'installed',
+      available: false,
+      lastSyncAt: null,
+      rowVersion: 2,
+      updatedAt: '2026-12-22T12:00:00+08:00'
+    },
+    properties: {
+      source: '外部任务来源',
+      enabled: '是否启用监听',
+      installationId: '当前安装实例 ID',
+      configState: 'main 校准出的配置状态',
+      reasonCode: '不可用原因码',
+      status: '来源综合状态',
+      available: '是否已收到有效信号',
+      lastSyncAt: '最近有效信号时间',
+      rowVersion: '乐观并发版本',
+      updatedAt: '更新时间'
+    }
+  },
+  ExternalTaskSourceListResult: {
+    title: '外部任务来源列表',
+    description: '两个来源的安装与观测状态',
+    example: { items: [] },
+    properties: { items: '来源状态条目' }
   },
   ExternalTaskListResult: {
     title: '桌宠任务状态列表',

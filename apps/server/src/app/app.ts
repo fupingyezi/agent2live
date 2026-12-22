@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance, type RouteOptions } from 'fastify'
+import Fastify, { type FastifyInstance, type FastifyRequest, type RouteOptions } from 'fastify'
 import cors from '@fastify/cors'
 import type Database from 'better-sqlite3'
 import { newId } from '@agent2live/contracts'
@@ -65,11 +65,14 @@ export interface AppOptions {
   /** 仅供内部调试控制台；生产默认不注册工作台定义目录。 */
   exposeDefinitionDebug?: boolean
   onRoute?: (route: RouteOptions) => void
+  /** 受限上报凭证校验；默认使用组合根中外部任务服务的凭证表。 */
+  verifyReporterToken?: (token: string) => { source: 'claude' | 'codex'; installationId: string } | null
 }
 
 declare module 'fastify' {
   interface FastifyRequest {
     traceId: string
+    reporterBinding: { source: 'claude' | 'codex'; installationId: string } | null
   }
   interface FastifyInstance {
     eventStore: EventStore | null
@@ -77,6 +80,40 @@ declare module 'fastify' {
 }
 
 const log = createLogger({ level: process.env.LOG_LEVEL ?? 'info' })
+
+type ReporterVerifier = (token: string) => { source: 'claude' | 'codex'; installationId: string } | null
+
+function resolveReporterVerifier(options: AppOptions): ReporterVerifier | undefined {
+  if (options.verifyReporterToken !== undefined) return options.verifyReporterToken
+  const services = options.services
+  return services === undefined
+    ? undefined
+    : (token: string) => services.externalTasks.verifyReporterToken(token)
+}
+
+function isReporterRoute(request: FastifyRequest): boolean {
+  return request.method === 'POST' && request.url.split('?')[0] === '/api/v1/external-task-events'
+}
+
+function installRequestAuth(app: FastifyInstance, options: AppOptions): void {
+  const verifyReporterToken = resolveReporterVerifier(options)
+  app.addHook('onRequest', async (request, reply) => {
+    request.traceId = newId('trace')
+    reply.header('x-request-id', request.id)
+    reply.header('x-trace-id', request.traceId)
+    reply.header('cache-control', 'no-store')
+    if (request.method === 'OPTIONS') return
+    const supplied = bearerToken(request.headers.authorization)
+    if (supplied && tokenMatches(options.token, supplied)) return
+    if (supplied && verifyReporterToken !== undefined && isReporterRoute(request)) {
+      const binding = verifyReporterToken(supplied)
+      if (binding === null) throw new AppError('AUTH_LOCAL_TOKEN_INVALID')
+      request.reporterBinding = binding
+      return
+    }
+    throw new AppError('AUTH_LOCAL_TOKEN_INVALID')
+  })
+}
 
 export function buildApp(options: AppOptions): FastifyInstance {
   const app = Fastify({
@@ -87,6 +124,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   if (options.onRoute) app.addHook('onRoute', options.onRoute)
 
   app.decorateRequest('traceId', '')
+  app.decorateRequest('reporterBinding', null)
   // API JSON is the only HTTP boundary that converts domain milliseconds to RFC 3339.
   // SSE frames bypass this serializer because they are written to the hijacked raw stream.
   app.setReplySerializer(apiJsonSerializer)
@@ -104,17 +142,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     maxAge: 600
   })
 
-  app.addHook('onRequest', async (request, reply) => {
-    request.traceId = newId('trace')
-    reply.header('x-request-id', request.id)
-    reply.header('x-trace-id', request.traceId)
-    reply.header('cache-control', 'no-store')
-    if (request.method === 'OPTIONS') return
-    const supplied = bearerToken(request.headers.authorization)
-    if (!supplied || !tokenMatches(options.token, supplied)) {
-      throw new AppError('AUTH_LOCAL_TOKEN_INVALID')
-    }
-  })
+  installRequestAuth(app, options)
 
   app.addHook('onResponse', async (request, reply) => {
     log.info(

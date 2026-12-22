@@ -95,6 +95,38 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
     cancelled: '已取消',
     unknown: '状态未知'
   },
+  'unsupported|not_installed|pending_trust|installed|error': {
+    unsupported: '当前平台或版本暂不支持',
+    not_installed: '未安装监听',
+    pending_trust: '已写入配置，等待用户在 CLI 审核信任',
+    installed: '配置完整，等待有效信号验证',
+    error: '配置缺失、损坏或同步失败'
+  },
+  'unsupported|not_installed|pending_trust|installed|active|error': {
+    unsupported: '当前平台或版本暂不支持',
+    not_installed: '未安装监听',
+    pending_trust: '已写入配置，等待用户在 CLI 审核信任',
+    installed: '配置完整，等待有效信号验证',
+    active: '已收到有效信号，可以展示任务',
+    error: '配置缺失、损坏或同步失败'
+  },
+  'submit|toolStart|toolEnd|wait|stop|interrupt|sessionEnd|failure': {
+    submit: '用户提交新轮次',
+    toolStart: '工具调用开始',
+    toolEnd: '工具调用结束',
+    wait: '等待用户操作',
+    stop: '轮次正常结束',
+    interrupt: '轮次被中断',
+    sessionEnd: '会话结束',
+    failure: '轮次明确失败'
+  },
+  'read|edit|run|search|other': {
+    read: '读取',
+    edit: '编辑',
+    run: '运行命令',
+    search: '搜索',
+    other: '其他工具'
+  },
   'pending|active|superseded|deleted': {
     pending: '待审核',
     active: '生效中',
