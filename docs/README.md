@@ -51,6 +51,7 @@
 
 - [已验证依赖版本](./versions.md)
 - [See-through worker 契约](./contracts/see-through-worker-v1.md)
+- [内置 Agent 工具能力表](./contracts/tool-ability.md)
 - [本地 API 与 OpenAPI 说明](./api/README.md)
 - [OpenAPI 文档](./api/openapi.json)
 
