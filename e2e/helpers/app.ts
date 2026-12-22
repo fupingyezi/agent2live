@@ -1,5 +1,5 @@
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -59,6 +59,31 @@ export async function waitForEndpoint(dataDir: string, timeoutMs = 20_000): Prom
     await delay(100)
   }
   throw new Error(`sidecar endpoint was not ready within ${timeoutMs}ms: ${lastError}`)
+}
+
+export interface HookE2eConfig {
+  homeDir: string
+  claudeConfigDir: string
+  codexHome: string
+  env: Record<string, string>
+}
+
+/** 为 Hook 链路测试准备隔离的 HOME 与 CLI 配置目录，避免接触开发者真实配置。 */
+export function createHookE2eConfig(root: string): HookE2eConfig {
+  const homeDir = join(root, 'home')
+  const claudeConfigDir = join(root, 'claude')
+  const codexHome = join(root, 'codex')
+  mkdirSync(homeDir, { recursive: true })
+  return {
+    homeDir,
+    claudeConfigDir,
+    codexHome,
+    env: {
+      HOME: homeDir,
+      CLAUDE_CONFIG_DIR: claudeConfigDir,
+      CODEX_HOME: codexHome
+    }
+  }
 }
 
 export interface LaunchStudioOptions {
