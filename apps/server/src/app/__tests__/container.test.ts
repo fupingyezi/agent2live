@@ -7,7 +7,7 @@ import { openDatabase } from '../../platform/db/client'
 import { migrate } from '../../platform/db/migrate'
 import { EventStore } from '../../platform/events/store'
 import { systemClock } from '../../platform/services/clock'
-import { createServices } from '../container'
+import { createServices, warnLive2DDocumentConversion } from '../container'
 import { StaticSecretResolver } from '../../platform/services/secret-resolver'
 
 const migrations = fileURLToPath(new URL('../../../migrations', import.meta.url))
@@ -17,6 +17,40 @@ const cleanups: Array<() => Promise<void> | void> = []
 afterEach(async () => {
   vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0)) await cleanup()
+})
+
+describe('warnLive2DDocumentConversion', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  const report = (
+    patch: Partial<Parameters<typeof warnLive2DDocumentConversion>[0]>
+  ): Parameters<typeof warnLive2DDocumentConversion>[0] => ({
+    mode: 'apply',
+    rigDocuments: 0,
+    selectionMasks: 0,
+    clearedSelections: 0,
+    editRunContexts: 0,
+    runContexts: 0,
+    skipped: [],
+    ...patch
+  })
+
+  it('logs when a legacy selection was cleared without skipped rows', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    warnLive2DDocumentConversion(report({ clearedSelections: 1 }))
+    expect(warn).toHaveBeenCalledWith(
+      'live2d document conversion completed',
+      expect.objectContaining({ clearedSelections: 1 })
+    )
+  })
+
+  it('stays quiet when nothing was cleared or skipped', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    warnLive2DDocumentConversion(report({}))
+    expect(warn).not.toHaveBeenCalled()
+  })
 })
 
 describe('createServices', () => {

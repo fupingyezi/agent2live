@@ -386,8 +386,8 @@ function warnLayerArtConversion(report: ReturnType<typeof applyLayerArtKeyConver
   })
 }
 
-function warnLive2DDocumentConversion(report: ReturnType<typeof applyLive2DDocumentConversion>): void {
-  if (report.skipped.length === 0) return
+export function warnLive2DDocumentConversion(report: ReturnType<typeof applyLive2DDocumentConversion>): void {
+  if (report.skipped.length === 0 && report.clearedSelections === 0) return
   console.warn('live2d document conversion completed', {
     rigDocuments: report.rigDocuments,
     selectionMasks: report.selectionMasks,

@@ -1,23 +1,16 @@
 import type Database from 'better-sqlite3'
-import { hashCanonical } from '@agent2live/contracts'
+import { PENDING_RUN_STATUSES, runContextHash } from '../run-conversion'
 import { hashLive2DDocumentState } from '../state'
 
 const LEGACY_KEY = 'layerReadyArtAssetId'
 
 const MAIN_KEY = 'boardArtAssetId'
 
-/** 只有这些状态的运行会在下次启动时恢复；准备文档存在它们时先不转换基底。 */
-const PENDING_RUN_STATUSES = [
-  'queued',
-  'running',
-  'waiting_approval',
-  'waiting_user',
-  'waiting_child'
-] as const
-
 export interface LayerArtKeyConflict {
   documentId: string
   keptAssetId: string
+  /** 冲突发生时文档原有的主图键；主图失效退回旧键时保留被替换的原值。 */
+  boardAssetId: string
   legacyAssetId: string
 }
 
@@ -182,8 +175,13 @@ function resolveDocumentState(
     kept = converted.legacyAssetId
   }
   const conflict =
-    converted.conflict && kept !== null && converted.legacyAssetId !== null
-      ? { documentId, keptAssetId: kept, legacyAssetId: converted.legacyAssetId }
+    converted.conflict && kept !== null && converted.legacyAssetId !== null && board !== null
+      ? {
+          documentId,
+          keptAssetId: kept,
+          boardAssetId: board,
+          legacyAssetId: converted.legacyAssetId
+        }
       : null
   return { skipped: null, state: next, changed: true, conflict }
 }
@@ -448,15 +446,6 @@ function planRunInput(db: Database.Database, input: unknown): RunInputPlan {
   return { input: converted.state, changed: true, skipped: false }
 }
 
-function runInputHash(row: AgentRunRow, context: unknown): string {
-  return hashCanonical({
-    definitionId: row.definition_id,
-    definitionVersion: row.definition_version,
-    scope: { kind: row.scope_kind, id: row.scope_id },
-    context
-  })
-}
-
 interface AgentRunPlan {
   update: AgentRunUpdate | null
   skip: LayerArtKeySkip | null
@@ -493,7 +482,17 @@ function planAgentRunRow(
     update: {
       id: row.id,
       contextJson: JSON.stringify(nextContext),
-      inputHash: input.changed ? runInputHash(row, input.input) : row.input_hash
+      inputHash: input.changed
+        ? runContextHash(
+            {
+              definitionId: row.definition_id,
+              definitionVersion: row.definition_version,
+              scopeKind: row.scope_kind,
+              scopeId: row.scope_id
+            },
+            input.input
+          )
+        : row.input_hash
     },
     skip: null,
     runContexts: input.changed,

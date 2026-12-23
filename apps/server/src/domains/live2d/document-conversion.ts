@@ -2,22 +2,14 @@ import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import {
   createLive2DRigDocumentState,
-  hashCanonical,
   live2dLayerDocumentStateSchema,
   type Live2DRigDocumentState
 } from '@agent2live/contracts'
 import type { AssetService } from '../../platform/services/assets'
 import { readVerifiedContentAddressedFile } from '../../platform/services/content-addressed-file'
 import { decodePngRgba, encodePngRgba } from './layers/mask-png'
+import { PENDING_RUN_STATUSES, runContextHash } from './run-conversion'
 import { hashLive2DDocumentState } from './state'
-
-const PENDING_RUN_STATUSES = [
-  'queued',
-  'running',
-  'waiting_approval',
-  'waiting_user',
-  'waiting_child'
-] as const
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
 
@@ -274,15 +266,6 @@ function normalizeLegacyRigState(state: Record<string, unknown>): Live2DRigDocum
     sourceLayerContentHash,
     binderStateAssetId
   }
-}
-
-function runContextHash(row: RunRow, input: Record<string, unknown>): string {
-  return hashCanonical({
-    definitionId: row.definitionId,
-    definitionVersion: row.definitionVersion,
-    scope: { kind: row.scopeKind, id: row.scopeId },
-    context: input
-  })
 }
 
 function pinnedRefsOf(input: Record<string, unknown>): string[] {
@@ -624,7 +607,19 @@ function runUpdate(
     contextJson: '',
     inputHash: ''
   }
-  return { id: run.id, input: nextInput, inputHash: runContextHash(row, nextInput) }
+  return {
+    id: run.id,
+    input: nextInput,
+    inputHash: runContextHash(
+      {
+        definitionId: row.definitionId,
+        definitionVersion: row.definitionVersion,
+        scopeKind: row.scopeKind,
+        scopeId: row.scopeId
+      },
+      nextInput
+    )
+  }
 }
 
 function executePlan(

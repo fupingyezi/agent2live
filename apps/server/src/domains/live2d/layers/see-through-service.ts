@@ -372,7 +372,7 @@ export class SeeThroughService {
           providerMode: proposal.providerMode,
           providerVersion: proposal.providerVersion,
           ...(proposal.providerRevision === undefined ? {} : { providerRevision: proposal.providerRevision }),
-          ...(proposal.elapsedMs === undefined ? {} : { elapsedMs: proposal.elapsedMs }),
+          elapsedMs: proposal.elapsedMs,
           parametersHash: proposal.parametersHash,
           warnings: proposal.warnings,
           width: psdAsset.width,

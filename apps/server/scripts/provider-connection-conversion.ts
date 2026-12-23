@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import Database from 'better-sqlite3'
 import {
   applyProviderConnectionConversion,
   preflightProviderConnectionConversion
 } from '../src/domains/provider'
+import { openMigratedDatabase } from './conversion-database'
 
 const args = process.argv.slice(2)
 
@@ -24,7 +24,7 @@ if (!existsSync(file)) {
   process.exit(1)
 }
 
-const db = new Database(file, { readonly: !apply })
+const db = openMigratedDatabase(file)
 
 try {
   const report = apply ? applyProviderConnectionConversion(db) : preflightProviderConnectionConversion(db)

@@ -319,7 +319,12 @@ describe('legacy layer art key conversion', () => {
         skipped: []
       })
       expect(preflight.conflicts).toEqual([
-        { documentId: f.documentId, keptAssetId: f.boardAssetId, legacyAssetId: f.legacyAssetId }
+        {
+          documentId: f.documentId,
+          keptAssetId: f.boardAssetId,
+          boardAssetId: f.boardAssetId,
+          legacyAssetId: f.legacyAssetId
+        }
       ])
       expect(dumpRows(f.ctx.db)).toBe(before)
 
@@ -505,7 +510,7 @@ describe('legacy layer art key document migration', () => {
 })
 
 describe('legacy layer art key asset guards', () => {
-  it('skips a document when no referenced asset resolves and reports the reason', async () => {
+  it('falls back to the legacy asset when the board asset cannot be resolved and reports the conflict', async () => {
     const { ctx, seed } = await fixture()
     try {
       const legacyAssetId = await uploadImage(ctx, { r: 30, g: 70, b: 110 })
@@ -519,7 +524,12 @@ describe('legacy layer art key asset guards', () => {
       const report = preflightLayerArtKeyConversion(ctx.db)
       expect(report.documents).toBe(1)
       expect(report.conflicts).toEqual([
-        { documentId: seed.documentIds.preparation, keptAssetId: legacyAssetId, legacyAssetId }
+        {
+          documentId: seed.documentIds.preparation,
+          keptAssetId: legacyAssetId,
+          boardAssetId: 'ast_missing',
+          legacyAssetId
+        }
       ])
       applyLayerArtKeyConversion(ctx.db)
       const converted = documents.get(seed.documentIds.preparation)
