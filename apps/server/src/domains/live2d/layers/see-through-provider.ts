@@ -48,14 +48,13 @@ export function resolveSeeThroughParameters(
   }
 }
 
-/** 分解输入只携带当前接受的分层用立绘字节、运行参数与上传授权；资产与版本由宿主解析。 */
+/** 分解输入只携带当前接受的主图字节与运行参数；资产与版本由宿主解析。 */
 export interface SeeThroughProviderInput {
   imageBytes: Buffer
   contentType: 'image/png' | 'image/jpeg' | 'image/webp'
   originalName: string
   /** 运行路径传入冻结后的确定值；直接调用适配器时按缺省参数补齐。 */
   parameters?: Live2DDecomposeParameters
-  consentHash: string | null
 }
 
 export interface SeeThroughProviderResult {

@@ -23,6 +23,7 @@ import { ProviderError, type ImageProvider } from '@agent2live/providers'
 import { sha256Hex } from '@agent2live/contracts'
 import { LIVE2D_BOARD_GENERATE_AGENT_ID, LIVE2D_PREPARATION_DEFINITION_VERSION } from './agent-definitions'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
+import { withoutLegacyLayerArtKey } from './layer-art'
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
 import type { Clock } from '../../../platform/services/clock'
@@ -322,7 +323,7 @@ export class BoardGenerationService {
         ? (output.mainContentHash ?? stringOf(document.state.boardArtContentHash))
         : retry.retryMainHash
     const candidateState: Record<string, unknown> = {
-      ...document.state,
+      ...withoutLegacyLayerArtKey(document.state),
       boardArtAssetId: nextArtAssetId,
       ...(nextArtContentHash === null ? {} : { boardArtContentHash: nextArtContentHash }),
       boardReferenceAssets: references,

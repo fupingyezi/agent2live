@@ -21,7 +21,6 @@ import {
 import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
 import {
   LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-  LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS,
   LIVE2D_LAYERS_OPTIMIZE_ID,
   LIVE2D_LAYERS_STATE_ID
 } from './agent-definitions'
@@ -377,21 +376,16 @@ export class LayerAgentService {
 
   /** 启动扫描补齐崩溃窗口：已完成但没有候选的运行按同一收尾逻辑补记一次。 */
   async reconcile(): Promise<void> {
-    const supportedVersions = [
-      LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
-      ...LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS
-    ]
-    const versionPlaceholders = supportedVersions.map(() => '?').join(', ')
     const optimizeRows = this.deps.db
       .prepare(
         `select id from agent_runs
-         where definition_id = ? and definition_version in (${versionPlaceholders})
+         where definition_id = ? and definition_version = ?
            and status = 'completed' and scope_kind = 'live2dDocument'
            and not exists (select 1 from live2d_edit_runs where agent_run_id = agent_runs.id)
          order by created_at asc
          limit ?`
       )
-      .all(LIVE2D_LAYERS_OPTIMIZE_ID, ...supportedVersions, RECONCILE_LIMIT) as Array<{
+      .all(LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, RECONCILE_LIMIT) as Array<{
       id: string
     }>
     for (const row of optimizeRows) {
@@ -410,12 +404,12 @@ export class LayerAgentService {
     const stateRows = this.deps.db
       .prepare(
         `select id from agent_runs
-         where definition_id = ? and definition_version in (${versionPlaceholders})
+         where definition_id = ? and definition_version = ?
            and status = 'completed' and scope_kind = 'live2dDocument'
          order by created_at desc
          limit ?`
       )
-      .all(LIVE2D_LAYERS_STATE_ID, ...supportedVersions, RECONCILE_LIMIT) as Array<{
+      .all(LIVE2D_LAYERS_STATE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, RECONCILE_LIMIT) as Array<{
       id: string
     }>
     for (const row of stateRows) {

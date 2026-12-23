@@ -53,11 +53,10 @@ interface DecomposeRunContext {
   documentId: string
   projectVersionId: string
   preparationDocumentId: string
-  layerReadyArtAssetId: string
+  boardArtAssetId: string
   providerMode: 'private_worker' | 'hf_space'
   providerConfig: Live2DDecomposeProviderConfig | null
   parameters: Live2DDecomposeParameters | null
-  consentHash: string | null
 }
 
 const RECENT_RUN_LIMIT = 20
@@ -73,8 +72,6 @@ const LAYER_RUN_DEFINITION_IDS = [
   LIVE2D_LAYERS_DECOMPOSE_ID,
   LIVE2D_LAYERS_STATE_ID
 ]
-
-const CONSENT_HASH_PATTERN = /^[a-f0-9]{64}$/
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -98,7 +95,7 @@ function internalIds(): RequestIds {
 
 /**
  * See-through 运行只创建共享 Harness 运行并立即返回；候选由宿主在请求之外收尾。
- * 输入固定为准备文档当前接受的分层用立绘，原始 ArtVersion 从不作为分解来源。
+ * 输入固定为准备文档当前接受的主图，原始 ArtVersion 与其他参考图从不作为分解来源。
  */
 export class SeeThroughService {
   constructor(private readonly deps: SeeThroughServiceDeps) {}
@@ -121,32 +118,27 @@ export class SeeThroughService {
         reason: 'not_configured'
       })
     }
-    const consentHash = this.optionalConsent(input)
     const providerConfig = input.providerConfig ?? null
     const parameters = this.validParameters(input)
     const preparation = this.versionDocument(version.id, 'preparation')
     const layers = this.versionDocument(version.id, 'layers')
-    const layerReadyArtAssetId = preparationLayerArtAssetId(preparation.state)
-    if (layerReadyArtAssetId === null) {
+    const boardArtAssetId = preparationLayerArtAssetId(preparation.state)
+    if (boardArtAssetId === null) {
       throw new AppError('REQUEST_INVALID', {
-        reason: 'preparation layer-ready art is required before See-through'
+        reason: 'preparation main art is required before See-through'
       })
     }
-    const asset = this.deps.assets.getAsset(layerReadyArtAssetId)
-    if (!asset.mediaType.startsWith('image/')) {
-      throw new AppError('REQUEST_INVALID', { reason: 'layer-ready art must be an image asset' })
-    }
+    this.resolvedMainAsset(boardArtAssetId)
     const context: Record<string, unknown> = {
       projectVersionId: version.id,
       documentId: layers.id,
       documentKind: 'layers',
       preparationDocumentId: preparation.id,
-      layerReadyArtAssetId,
+      boardArtAssetId,
       providerMode: input.providerMode
     }
     if (providerConfig !== null) context.providerConfig = providerConfig
     if (parameters !== null) context.parameters = parameters
-    if (consentHash !== null) context.consentHash = consentHash
 
     let run: AgentRunRecord
     try {
@@ -160,11 +152,10 @@ export class SeeThroughService {
           projectVersionId: version.id,
           documentId: layers.id,
           preparationDocumentId: preparation.id,
-          layerReadyArtAssetId,
+          boardArtAssetId,
           providerMode: input.providerMode,
           providerConfig,
           parameters,
-          consentHash,
           idempotencyKey
         }).slice(0, 64)}`
       })
@@ -258,10 +249,17 @@ export class SeeThroughService {
     }
   }
 
-  /** 单机部署里发起运行本身就是授权；历史调用携带的 consentHash 只作为审计备注保留。 */
-  private optionalConsent(input: StartLive2DSeeThroughRunInput): string | null {
-    const consentHash = input.consentHash ?? ''
-    return CONSENT_HASH_PATTERN.test(consentHash) ? consentHash : null
+  /** 主图必须登记为图片资产；资产缺失时按无法发起运行处理，而不是暴露底层 404。 */
+  private resolvedMainAsset(assetId: string): void {
+    let asset: { mediaType: string }
+    try {
+      asset = this.deps.assets.getAsset(assetId)
+    } catch {
+      throw new AppError('REQUEST_INVALID', { reason: 'preparation main art asset is missing' })
+    }
+    if (!asset.mediaType.startsWith('image/')) {
+      throw new AppError('REQUEST_INVALID', { reason: 'preparation main art must be an image asset' })
+    }
   }
 
   /** 参数在创建运行前校验并冻结进上下文；缺省字段由提供方适配器补齐。 */
@@ -309,7 +307,7 @@ export class SeeThroughService {
     if (
       preparation.kind !== 'preparation' ||
       preparation.live2dProjectVersionId !== expected.projectVersionId ||
-      preparationLayerArtAssetId(preparation.state) !== expected.layerReadyArtAssetId
+      preparationLayerArtAssetId(preparation.state) !== expected.boardArtAssetId
     ) {
       return
     }
@@ -363,8 +361,7 @@ export class SeeThroughService {
           warnings: proposal.warnings,
           projectVersionId: expected.projectVersionId,
           preparationDocumentId: expected.preparationDocumentId,
-          layerReadyArtAssetId: expected.layerReadyArtAssetId,
-          ...(expected.consentHash === null ? {} : { consentHash: expected.consentHash })
+          boardArtAssetId: expected.boardArtAssetId
         },
         candidateState: candidate as unknown as Record<string, unknown>,
         beforeAssetIds,
@@ -409,7 +406,7 @@ export class SeeThroughService {
     const documentId = stringOf(context.documentId)
     const projectVersionId = stringOf(context.projectVersionId)
     const preparationDocumentId = stringOf(context.preparationDocumentId)
-    const layerReadyArtAssetId = stringOf(context.layerReadyArtAssetId)
+    const boardArtAssetId = stringOf(context.boardArtAssetId)
     const providerMode = live2dDecomposeRunProviderModeSchema.safeParse(context.providerMode)
     const providerConfig =
       context.providerConfig === undefined
@@ -417,17 +414,15 @@ export class SeeThroughService {
         : live2dDecomposeProviderConfigSchema.safeParse(context.providerConfig)
     const parameters =
       context.parameters === undefined ? null : live2dDecomposeParametersSchema.safeParse(context.parameters)
-    const consentHash = context.consentHash === undefined ? null : stringOf(context.consentHash)
     if (
       documentId === null ||
       documentId !== run.scope.id ||
       projectVersionId === null ||
       preparationDocumentId === null ||
-      layerReadyArtAssetId === null ||
+      boardArtAssetId === null ||
       !providerMode.success ||
       (providerConfig !== null && !providerConfig.success) ||
-      (parameters !== null && !parameters.success) ||
-      (context.consentHash !== undefined && consentHash === null)
+      (parameters !== null && !parameters.success)
     ) {
       return null
     }
@@ -435,11 +430,10 @@ export class SeeThroughService {
       documentId,
       projectVersionId,
       preparationDocumentId,
-      layerReadyArtAssetId,
+      boardArtAssetId,
       providerMode: providerMode.data,
       providerConfig: providerConfig === null ? null : providerConfig.data,
-      parameters: parameters === null ? null : parameters.data,
-      consentHash
+      parameters: parameters === null ? null : parameters.data
     }
   }
 

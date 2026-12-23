@@ -81,8 +81,6 @@ const API_STAGE: Record<Live2DUIStage, Live2DStage> = {
   rig: 'rig'
 }
 
-const SEE_THROUGH_CONSENT_HASH = 'a'.repeat(64)
-
 const LAYER_AGENT_PROPOSAL_SCHEMA = 'live2d-layer-agent-proposal/2'
 
 async function currentVersion(
@@ -229,10 +227,7 @@ async function approveIfRequested(api: ApiClient, runId: string): Promise<void> 
 
 async function seedLayerFailed(api: ApiClient): Promise<Live2DUIState> {
   const seed = await seedLayeredBase(api)
-  const started = await startSeeThroughRun(api, seed.versionId, {
-    providerMode: 'hf_space',
-    consentHash: SEE_THROUGH_CONSENT_HASH
-  })
+  const started = await startSeeThroughRun(api, seed.versionId, { providerMode: 'hf_space' })
   await approveIfRequested(api, started.agentRunId)
   const run = await waitForAgentRun(api, started.agentRunId, ['failed', 'cancelled', 'unknown_outcome'])
   if (run.status !== 'failed') {

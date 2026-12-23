@@ -960,3 +960,32 @@ describe('live2d document routes', () => {
     }
   })
 })
+
+describe('live2d preparation main art history', () => {
+  it('keeps the board main art state and hashes consistent through undo and redo', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const initial = documentOf(ctx, seed.documentIds.preparation)
+      const first = ctx.services.live2dDocuments.patch(
+        initial.id,
+        { state: { boardArtAssetId: 'asset_a' } },
+        initial.rowVersion,
+        IDS
+      )
+      const second = ctx.services.live2dDocuments.patch(
+        initial.id,
+        { state: { boardArtAssetId: 'asset_b' } },
+        first.rowVersion,
+        IDS
+      )
+      const undone = ctx.services.live2dDocuments.undo(initial.id, second.rowVersion, IDS)
+      expect(undone.state).toEqual({ boardArtAssetId: 'asset_a' })
+      expect(undone.contentHash).toBe(hashLive2DDocumentState({ boardArtAssetId: 'asset_a' }))
+      const redone = ctx.services.live2dDocuments.redo(initial.id, undone.rowVersion, IDS)
+      expect(redone.state).toEqual({ boardArtAssetId: 'asset_b' })
+      expect(redone.contentHash).toBe(hashLive2DDocumentState({ boardArtAssetId: 'asset_b' }))
+    } finally {
+      await ctx.close()
+    }
+  })
+})

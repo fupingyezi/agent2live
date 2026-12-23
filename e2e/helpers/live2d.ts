@@ -867,7 +867,7 @@ export async function listLayerRuns(api: ApiClient, versionId: string): Promise<
 export async function startSeeThroughRun(
   api: ApiClient,
   versionId: string,
-  input: { providerMode: 'private_worker' | 'hf_space'; consentHash?: string }
+  input: { providerMode: 'private_worker' | 'hf_space' }
 ): Promise<{ agentRunId: string }> {
   return (
     await api.json<{ agentRunId: string }>(

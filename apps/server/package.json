@@ -9,7 +9,8 @@
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "start": "node dist/index.cjs",
-    "bench:data": "tsx scripts/data-bench.ts"
+    "bench:data": "tsx scripts/data-bench.ts",
+    "live2d:convert-layer-art": "tsx scripts/live2d-layer-art-conversion.ts"
   },
   "dependencies": {
     "@agent2live/agent-runtime": "workspace:*",

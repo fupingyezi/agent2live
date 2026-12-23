@@ -65,9 +65,9 @@ function preparationSourceOf(value: unknown): Live2DPreparationSourceView {
   }
 }
 
-/** 新准备文档只保留当前全文、当前角色板和生成溯源；旧立绘字段仅用于只读回退。 */
+/** 准备文档视图只暴露当前全文、当前角色板与生成溯源；主图缺失时按缺素材处理。 */
 export function readLive2DPreparationV2(state: Record<string, unknown>): Live2DPreparationViewV2 {
-  const boardArtAssetId = stringOf(state.boardArtAssetId) ?? stringOf(state.layerReadyArtAssetId)
+  const boardArtAssetId = stringOf(state.boardArtAssetId)
   const references = boardReferenceAssetsSchema.safeParse(state.boardReferenceAssets)
   const failures = boardExpressionFailuresSchema.safeParse(state.boardExpressionFailures)
   const target = targetRequirementsSchema.safeParse(state.target)

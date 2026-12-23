@@ -85,8 +85,8 @@ function documentOf(
   }
 }
 
-function preparationDoc(layerReadyArtAssetId: string | null): Live2DDocumentDto {
-  return documentOf('preparation', layerReadyArtAssetId === null ? {} : { layerReadyArtAssetId }, 'hash_prep')
+function preparationDoc(boardArtAssetId: string | null): Live2DDocumentDto {
+  return documentOf('preparation', boardArtAssetId === null ? {} : { boardArtAssetId }, 'hash_prep')
 }
 
 function layersDoc(contentHash = 'hash_current_layers'): Live2DDocumentDto {
@@ -271,12 +271,30 @@ describe('layerSummary', () => {
 })
 
 describe('preparationLayerReadyAssetId', () => {
-  it('uses the accepted character board and falls back to the legacy layer-ready asset', () => {
+  it('reads only a non-empty board art asset id', () => {
     expect(
       preparationLayerReadyAssetId(documentOf('preparation', { boardArtAssetId: 'asset_board' }, 'hash'))
     ).toBe('asset_board')
-    expect(preparationLayerReadyAssetId(preparationDoc('asset_legacy'))).toBe('asset_legacy')
     expect(preparationLayerReadyAssetId(preparationDoc(null))).toBeNull()
+    expect(preparationLayerReadyAssetId(preparationDoc(''))).toBeNull()
+    expect(preparationLayerReadyAssetId(null)).toBeNull()
+  })
+
+  it('ignores the retired legacy key and keeps the board art on conflicts', () => {
+    expect(
+      preparationLayerReadyAssetId(
+        documentOf('preparation', { layerReadyArtAssetId: 'asset_legacy' }, 'hash')
+      )
+    ).toBeNull()
+    expect(
+      preparationLayerReadyAssetId(
+        documentOf(
+          'preparation',
+          { boardArtAssetId: 'asset_board', layerReadyArtAssetId: 'asset_legacy' },
+          'hash'
+        )
+      )
+    ).toBe('asset_board')
   })
 })
 

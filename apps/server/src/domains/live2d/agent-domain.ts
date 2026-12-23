@@ -61,13 +61,12 @@ interface Live2DDocumentSnapshot {
   imageSize: string | null
   /** 本次运行冻结的 PSD 资产；只有图层导入运行携带。 */
   psdAssetId: string | null
-  /** 分解运行冻结的准备文档、已接受立绘、提供方选择与分解参数；其余运行为 null。 */
+  /** 分解运行冻结的准备文档、已接受主图、提供方选择与分解参数；其余运行为 null。 */
   preparationDocumentId: string | null
-  layerReadyArtAssetId: string | null
+  boardArtAssetId: string | null
   providerMode: string | null
   providerConfig: Live2DDecomposeProviderConfig | null
   parameters: Live2DDecomposeParameters | null
-  consentHash: string | null
   /** 图层助手运行冻结的用户意图、选区与目标层；非图层助手运行为空。 */
   intent: string | null
   /** 用户手画的权威切分线；仅当次运行为该类运行且用户画了线时存在。 */
@@ -91,7 +90,7 @@ interface Live2DDocumentSnapshot {
   retryMainAssetId: string | null
   retryMainHash: string | null
   retryActions: BoardExpressionRetryAction[] | null
-  /** 脸部表情模式冻结的动作计划；通用状态与补层运行或旧运行为 null。 */
+  /** 脸部表情模式冻结的动作计划；通用状态与补层等普通模式运行可为 null。 */
   facialPlan: FacialExpressionPlan | null
   /** 准备文档冻结的目标要求；缺失时为 null。 */
   targetRequirements: TargetRequirements | null
@@ -408,11 +407,10 @@ export function createLive2DHostDomain(input: {
       const imageSize = nullableContextString(context, 'imageSize')
       const psdAssetId = optionalContextString(context, 'psdAssetId')
       const preparationDocumentId = nullableContextString(context, 'preparationDocumentId')
-      const layerReadyArtAssetId = nullableContextString(context, 'layerReadyArtAssetId')
+      const boardArtAssetId = nullableContextString(context, 'boardArtAssetId')
       const providerMode = nullableContextString(context, 'providerMode')
       const providerConfig = optionalProviderConfig(context)
       const parameters = optionalDecomposeParameters(context)
-      const consentHash = nullableContextString(context, 'consentHash')
       const intent = nullableContextString(context, 'intent')
       const cutPath = optionalCutPath(context)
       const selectionMaskAssetId = nullableContextString(context, 'selectionMaskAssetId')
@@ -473,11 +471,10 @@ export function createLive2DHostDomain(input: {
         imageSize,
         psdAssetId,
         preparationDocumentId,
-        layerReadyArtAssetId,
+        boardArtAssetId,
         providerMode,
         providerConfig,
         parameters,
-        consentHash,
         intent,
         cutPath,
         selectionMaskAssetId,

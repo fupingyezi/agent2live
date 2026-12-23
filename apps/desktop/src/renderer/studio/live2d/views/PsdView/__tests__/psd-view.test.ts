@@ -543,7 +543,7 @@ describe('psd gate items', () => {
 
 describe('layer document parsing', () => {
   it('returns null for records that are not layer documents', () => {
-    expect(readLayerDocumentState({ layerReadyArtAssetId: 'asset-1' })).toBeNull()
+    expect(readLayerDocumentState({ legacyLayerState: true })).toBeNull()
     expect(readLayerDocumentState(null)).toBeNull()
   })
 })

@@ -70,8 +70,10 @@ Agent 运行循环。
 
 - 来源 ArtVersion 与来源 PromptVersion。
 - 准备提示词规格和制作目标。
-- 当前分层用立绘资产。
-- 当前角色设定板资产。
+- 当前角色板主图资产 `boardArtAssetId`；分层输入只读取该字段，空值或缺失按缺素材处理并禁止发起分层。
+  旧文档的 `layerReadyArtAssetId` 在启动转换时并入 `boardArtAssetId`：两键冲突时保留当前有效主图
+  （资产缺失时退回另一有效键并记录冲突），引用不存在的资产保持原记录；撤销记录、候选状态与冻结
+  运行上下文按同一映射迁移并重算哈希，素材归属与哈希校验不变。
 - 当前角色板参考图 `boardReferenceAssets`：已接受主视图之外的只读参考资产列表，每项包含
   `assetId`、`role`（`expression/palette/detail/occlusion/view`）、`label` 与可选 `expressionKey`。
   主视图仍由 `boardArtAssetId` 承载，参考图只供状态/补层 Agent 只读查看与裁剪，不进入自动分层输入。
@@ -84,7 +86,9 @@ Agent 运行循环。
 - 角色板提示词、目标要求、生成计数与就绪标记。
 - AI 候选及操作历史引用。
 
-准备提示词和角色设定板不再各自生成版本；用户修改、AI 候选和撤销都在该文档内完成。
+准备提示词和角色设定板不再各自生成版本；用户修改、AI 候选和撤销都在该文档内完成。See-through
+运行请求只携带提供方选择与分解参数，冻结上下文记录 `boardArtAssetId`，不再接受 `consentHash` 字段；
+既有候选与运行上下文中的历史字段保持原样可读。
 
 ### 3.2 `Live2DLayerDocument`
 

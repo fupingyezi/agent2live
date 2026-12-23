@@ -36,7 +36,7 @@ interface RegistrationFixture {
   ctx: TestApp
   seed: Live2DM0Seed
   preparationId: string
-  layerReadyArtAssetId: string
+  boardArtAssetId: string
 }
 
 async function fixture(): Promise<RegistrationFixture> {
@@ -57,7 +57,7 @@ async function fixture(): Promise<RegistrationFixture> {
   ctx.services.live2dDocuments.applyEdit(
     preparation.id,
     {
-      state: { ...preparation.state, layerReadyArtAssetId: uploaded.asset.id },
+      state: { ...preparation.state, boardArtAssetId: uploaded.asset.id },
       source: 'manual',
       editRunId: null
     },
@@ -68,7 +68,7 @@ async function fixture(): Promise<RegistrationFixture> {
     ctx,
     seed,
     preparationId: preparation.id,
-    layerReadyArtAssetId: uploaded.asset.id
+    boardArtAssetId: uploaded.asset.id
   }
 }
 
@@ -89,11 +89,11 @@ function decomposeTool(ctx: TestApp): ToolHandle {
   return handle
 }
 
-function validInput(seed: Live2DM0Seed, preparationId: string, layerReadyArtAssetId: string) {
+function validInput(seed: Live2DM0Seed, preparationId: string, boardArtAssetId: string) {
   return {
     documentId: seed.documentIds.layers,
     preparationDocumentId: preparationId,
-    layerReadyArtAssetId,
+    boardArtAssetId,
     providerMode: 'private_worker' as const
   }
 }
@@ -109,7 +109,7 @@ async function rejectionMessage(run: Promise<unknown>): Promise<string> {
 
 describe('live2d layers decomposition registration', () => {
   it('registers the external decompose tool without per-call approval', async () => {
-    const { ctx, seed, preparationId, layerReadyArtAssetId } = await fixture()
+    const { ctx, seed, preparationId, boardArtAssetId } = await fixture()
     try {
       const tool = decomposeTool(ctx)
       const spec = toolSpecOfHandle(tool)
@@ -132,10 +132,9 @@ describe('live2d layers decomposition registration', () => {
       })
 
       const layersScope = { kind: 'live2dDocument', id: seed.documentIds.layers }
-      const binding = await spec!.scope!.resolveBinding(
-        validInput(seed, preparationId, layerReadyArtAssetId),
-        { run: { id: 'arun_scope', scope: layersScope } }
-      )
+      const binding = await spec!.scope!.resolveBinding(validInput(seed, preparationId, boardArtAssetId), {
+        run: { id: 'arun_scope', scope: layersScope }
+      })
       const document = ctx.services.live2dDocuments.get(seed.documentIds.layers)
       expect(binding).toEqual({
         rootScope: layersScope,
@@ -187,35 +186,33 @@ describe('live2d layers decomposition registration', () => {
     const snapshot = {
       documentId: 'l2ddoc_layers',
       preparationDocumentId: 'l2ddoc_prep',
-      layerReadyArtAssetId: 'ast_ready',
-      providerMode: 'hf_space',
-      consentHash: CONSENT_HASH
+      boardArtAssetId: 'ast_ready',
+      providerMode: 'hf_space'
     }
     expect(layersDecomposeInput(snapshot)).toEqual({
       documentId: 'l2ddoc_layers',
       preparationDocumentId: 'l2ddoc_prep',
-      layerReadyArtAssetId: 'ast_ready',
-      providerMode: 'hf_space',
-      consentHash: CONSENT_HASH
+      boardArtAssetId: 'ast_ready',
+      providerMode: 'hf_space'
     })
     expect(() => layersDecomposeInput({ ...snapshot, providerMode: null })).toThrow(/providerMode/)
-    expect(() => layersDecomposeInput({ ...snapshot, layerReadyArtAssetId: null })).toThrow(
-      /layerReadyArtAssetId/
-    )
+    expect(() => layersDecomposeInput({ ...snapshot, boardArtAssetId: null })).toThrow(/boardArtAssetId/)
     expect(layersDecomposeInputSchema.safeParse({ ...snapshot, extra: true }).success).toBe(false)
-    expect(layersDecomposeInputSchema.safeParse({ ...snapshot, consentHash: 'NOTHEX' }).success).toBe(false)
+    expect(layersDecomposeInputSchema.safeParse({ ...snapshot, consentHash: CONSENT_HASH }).success).toBe(
+      false
+    )
     expect(layersDecomposeInputSchema.safeParse({ ...snapshot, providerMode: 'manual_psd' }).success).toBe(
       false
     )
   })
 
   it('binds only the preparation document of the same version with the accepted art', async () => {
-    const { ctx, seed, preparationId, layerReadyArtAssetId } = await fixture()
+    const { ctx, seed, preparationId, boardArtAssetId } = await fixture()
     try {
       const tool = decomposeTool(ctx)
       const spec = toolSpecOfHandle(tool)!
       const layersScope = { kind: 'live2dDocument', id: seed.documentIds.layers }
-      const input = validInput(seed, preparationId, layerReadyArtAssetId)
+      const input = validInput(seed, preparationId, boardArtAssetId)
 
       await expect(
         spec.scope!.resolveBinding(input, {
@@ -241,10 +238,10 @@ describe('live2d layers decomposition registration', () => {
 
       await expect(
         spec.scope!.resolveBinding(
-          { ...input, layerReadyArtAssetId: 'ast_somewhere_else' },
+          { ...input, boardArtAssetId: 'ast_somewhere_else' },
           { run: { id: 'arun_scope', scope: layersScope } }
         )
-      ).rejects.toThrow(/layer-ready/)
+      ).rejects.toThrow(/board art/)
 
       const project = ctx.services.live2dProjects.getProject(seed.live2dProjectId)
       const otherVersion = ctx.services.live2dProjects.createVersion(
@@ -271,7 +268,7 @@ describe('live2d layers decomposition registration', () => {
   })
 
   it('exposes the decomposition context through the domain snapshot', async () => {
-    const { ctx, seed, preparationId, layerReadyArtAssetId } = await fixture()
+    const { ctx, seed, preparationId, boardArtAssetId } = await fixture()
     try {
       const domain = createLive2DHostDomain({
         documents: ctx.services.live2dDocuments,
@@ -287,15 +284,16 @@ describe('live2d layers decomposition registration', () => {
         documentKind: 'layers',
         projectVersionId: seed.live2dProjectVersionId,
         preparationDocumentId: preparationId,
-        layerReadyArtAssetId,
+        boardArtAssetId,
         providerMode: 'private_worker'
       })
       expect(resolved.snapshot).toMatchObject({
         preparationDocumentId: preparationId,
-        layerReadyArtAssetId,
-        providerMode: 'private_worker',
-        consentHash: null
+        boardArtAssetId,
+        providerMode: 'private_worker'
       })
+      expect(resolved.snapshot).not.toHaveProperty('consentHash')
+      expect(resolved.snapshot).not.toHaveProperty('layerReadyArtAssetId')
       const baseHashes = resolved.baseHashes
       expect(baseHashes.live2dDocument).toMatch(/^[0-9a-f]{64}$/)
       expect(hashCanonical(resolved.snapshot)).toMatch(/^[0-9a-f]{64}$/)
@@ -305,7 +303,7 @@ describe('live2d layers decomposition registration', () => {
   })
 
   it('creates decomposition runs on the shared harness through the See-through service', async () => {
-    const { ctx, seed, preparationId, layerReadyArtAssetId } = await fixture()
+    const { ctx, seed, preparationId, boardArtAssetId } = await fixture()
     try {
       const started = await ctx.services.live2dSeeThrough.start(
         seed.live2dProjectVersionId,
@@ -323,7 +321,7 @@ describe('live2d layers decomposition registration', () => {
         projectVersionId: seed.live2dProjectVersionId,
         documentId: seed.documentIds.layers,
         preparationDocumentId: preparationId,
-        layerReadyArtAssetId
+        boardArtAssetId
       })
       await ctx.services.agent.harness.interrupt(started.agentRunId)
       const settled = await ctx.services.agent.harness.awaitTerminal(started.agentRunId)

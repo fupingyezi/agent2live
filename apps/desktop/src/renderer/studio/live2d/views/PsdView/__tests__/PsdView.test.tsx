@@ -1192,7 +1192,7 @@ describe('PsdView', () => {
   it('renders a distinct design error state when the layer document is unreadable', async () => {
     queryApi.getLive2DDocument.mockReset().mockResolvedValue({
       ...layersDocument(),
-      state: { layerReadyArtAssetId: 'legacy-state' }
+      state: { legacyLayerState: true }
     })
     renderPage()
 

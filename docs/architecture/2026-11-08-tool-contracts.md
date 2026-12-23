@@ -269,31 +269,32 @@ Harness 内置工具提供的能力已在本节列出。
 > 接受后写入 `Live2DPreparationDocument`、`Live2DLayerDocument` 或 `Live2DRigDocument` 的
 > undo/redo 历史。
 
-| 工具                              | 类别              | 主要输入                                                                   | 输出                                         | 副作用       | 审批 |
-| --------------------------------- | ----------------- | -------------------------------------------------------------------------- | -------------------------------------------- | ------------ | ---- |
-| `asset.inspect@1.0`               | query             | assetId                                                                    | MIME、尺寸、hash、provenance                 | 无           | L0   |
-| `asset.link@1.0`                  | commit            | assetId, owner(prompt_input/prompt_version/model), role, weight            | asset link                                   | 关联资产     | L3   |
-| `l2d.edit_preparation@1.0`        | proposal          | live2dProjectVersionId, intent, targetChanges                              | Live2DEditRun + preparation preview          | 无           | L1   |
-| `l2d.generate_ready_art@1.0`      | external/artifact | live2dProjectVersionId, count, provider/model                              | candidate assets + character reference board | 生成费用     | L2   |
-| `l2d.accept_preparation_edit@1.0` | commit            | runId, expectedDocumentRowVersion                                          | preparation document + edit operation        | 工作文档修改 | L3   |
-| `l2d.decompose_image@1.0`         | external/artifact | live2dProjectVersionId, layerReadyArtAssetId, providerMode, qualityProfile | PSD candidate + preview                      | GPU/外部任务 | L2   |
-| `l2d.audit_layers@1.0`            | compute           | live2dProjectVersionId, candidateAssetId                                   | 必需角色、误差、坐标问题                     | 无           | L1   |
-| `l2d.edit_layers@1.0`             | proposal          | live2dProjectVersionId, layerIds, selectionMask, intent, pinned            | Layer operation preview                      | 临时沙箱     | L2   |
-| `l2d.accept_layer_edit@1.0`       | commit            | runId, expectedDocumentRowVersion                                          | live2d layer document + edit operation       | 工作文档修改 | L3   |
-| `l2d.inspect_psd@1.0`             | compute           | psdAssetId                                                                 | 图层树、不支持特性、bbox                     | 无           | L0   |
-| `l2d.undo_document@1.0`           | commit            | documentId, expectedRowVersion                                             | 前一文档状态                                 | undo         | L3   |
-| `l2d.redo_document@1.0`           | commit            | documentId, expectedRowVersion                                             | 后一文档状态                                 | redo         | L3   |
+| 工具                              | 类别              | 主要输入                                                              | 输出                                         | 副作用       | 审批 |
+| --------------------------------- | ----------------- | --------------------------------------------------------------------- | -------------------------------------------- | ------------ | ---- |
+| `asset.inspect@1.0`               | query             | assetId                                                               | MIME、尺寸、hash、provenance                 | 无           | L0   |
+| `asset.link@1.0`                  | commit            | assetId, owner(prompt_input/prompt_version/model), role, weight       | asset link                                   | 关联资产     | L3   |
+| `l2d.edit_preparation@1.0`        | proposal          | live2dProjectVersionId, intent, targetChanges                         | Live2DEditRun + preparation preview          | 无           | L1   |
+| `l2d.generate_ready_art@1.0`      | external/artifact | live2dProjectVersionId, count, provider/model                         | candidate assets + character reference board | 生成费用     | L2   |
+| `l2d.accept_preparation_edit@1.0` | commit            | runId, expectedDocumentRowVersion                                     | preparation document + edit operation        | 工作文档修改 | L3   |
+| `l2d.decompose_image@1.0`         | external/artifact | live2dProjectVersionId, boardArtAssetId, providerMode, qualityProfile | PSD candidate + preview                      | GPU/外部任务 | L2   |
+| `l2d.audit_layers@1.0`            | compute           | live2dProjectVersionId, candidateAssetId                              | 必需角色、误差、坐标问题                     | 无           | L1   |
+| `l2d.edit_layers@1.0`             | proposal          | live2dProjectVersionId, layerIds, selectionMask, intent, pinned       | Layer operation preview                      | 临时沙箱     | L2   |
+| `l2d.accept_layer_edit@1.0`       | commit            | runId, expectedDocumentRowVersion                                     | live2d layer document + edit operation       | 工作文档修改 | L3   |
+| `l2d.inspect_psd@1.0`             | compute           | psdAssetId                                                            | 图层树、不支持特性、bbox                     | 无           | L0   |
+| `l2d.undo_document@1.0`           | commit            | documentId, expectedRowVersion                                        | 前一文档状态                                 | undo         | L3   |
+| `l2d.redo_document@1.0`           | commit            | documentId, expectedRowVersion                                        | 后一文档状态                                 | redo         | L3   |
 
 `asset.link` 不能修改已提交 PromptVersion 或 ArtVersion。`l2d.prepare_prompt` 只接受用户在立绘
 工作台最终确认的 ArtVersion，并更新 `Live2DPreparationDocument`。`l2d.decompose_image` 只接受
-当前准备好的分层用立绘，不会直接读取原 ArtVersion，也不会把 PromptVersion references 自动并入
-See-through 输入。
+准备文档当前接受的角色板主图 `boardArtAssetId`；主图为空或缺失时拒绝发起运行，不会直接读取原
+ArtVersion，也不会把角色板参考图或 PromptVersion references 自动并入 See-through 输入。旧文档
+的 `layerReadyArtAssetId` 在启动转换时并入 `boardArtAssetId`，冻结运行上下文里的旧键同样迁移。
 
 `providerMode` 允许：
 
 - `private_worker`：生产默认，调用 worker v1。
 - `hf_space`：调用用户显式配置的 Hugging Face Gradio Space；本地单机部署中发起运行即视为授权，
-  历史调用携带的 `consentHash` 只作审计备注。
+  运行请求不接受单独的授权字段。历史编辑运行上下文里已有的 `consentHash` 保持原样可读。
 - `manual_psd`：跳过自动分解，改为用户上传 PSD。
 
 `hf_space` 的 `ZeroGPU quota exceeded` 映射为稳定错误并停止重试。浏览器自动化不属于该工具契约。
@@ -303,7 +304,8 @@ ModelBuild 冻结的 PSD 和图层状态，不重新读取当前文档或 active
 ### 6.1 `live2d.layers.optimize` 单 Agent 工具循环
 
 该工作流是 `kind: 'single'` 定义（当前版本 `7.4.0`），由唯一 `@agent2live/agent-runtime` Harness 的
-模型循环执行。模型在同一个 run 内读取冻结快照并调用宿主工具：`document.read`、
+模型循环执行。图层区定义只识别当前版本；更早定义版本的未完成运行不再恢复，已完成但未收尾的旧运行
+在启动收尾时保持跳过。模型在同一个 run 内读取冻结快照并调用宿主工具：`document.read`、
 `selection.inspect`、`layer.locate`、`layer.reference`、`layer.crop`、`layer.preview`、
 `layer.intersect_mask`、`layer.split_by_color`、`layer.split_by_occlusion`、
 `layer.split_by_path`、`asset.generate`（需审批）与 `layer.validate`。工具结果、图片与结构化

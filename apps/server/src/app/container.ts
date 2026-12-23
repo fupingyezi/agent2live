@@ -129,6 +129,7 @@ import {
   ModelImportSessionService,
   ModelPreviewService,
   preparationLayerArtAssetId,
+  applyLayerArtKeyConversion,
   Psd2LiveWorkerManager,
   PsdAssetService,
   resolveFakeBinderConfig,
@@ -373,8 +374,18 @@ function createExternalTasks(deps: ExternalTaskServiceDeps): ExternalTaskService
   return new ExternalTaskService(deps)
 }
 
+function warnLayerArtConversion(report: ReturnType<typeof applyLayerArtKeyConversion>): void {
+  if (report.conflicts.length === 0 && report.skipped.length === 0) return
+  console.warn('live2d layer art key conversion completed', {
+    conflicts: report.conflicts,
+    skipped: report.skipped
+  })
+}
+
 export function createServices(deps: ServiceDeps): Services {
   const { db, clock, events, secrets } = deps
+  // 旧主图键与冻结运行上下文在服务装配前归一；没有旧键的重复启动不产生写入。
+  warnLayerArtConversion(applyLayerArtKeyConversion(db))
   // 伪 Binder 与伪预览共享同一开关：两者都在构建/绑定执行时读取黄金模型与本地图片。
   const fakeBinderConfig = resolveFakeBinderConfig(
     deps.fakeBinder === true ? { ...process.env, AGENT2LIVE_FAKE_BINDER: '1' } : process.env
@@ -512,15 +523,15 @@ export function createServices(deps: ServiceDeps): Services {
     (deps.seeThrough?.factory !== undefined && deps.seeThrough.config === undefined
       ? [...LIVE2D_DECOMPOSE_RUN_PROVIDER_MODES]
       : seeThroughConfiguredModes(seeThroughConfig))
-  // 分解回调只读取准备文档当前接受的分层用立绘；工具作用域已证明该资产与请求一致。
+  // 分解回调只读取准备文档当前接受的主图；工具作用域已证明该资产与请求一致。
   const decomposeLayers: DecomposeCallback = async (input, context) => {
     try {
       const preparation = live2dDocuments.get(input.preparationDocumentId)
       const accepted = preparationLayerArtAssetId(preparation.state)
-      if (preparation.kind !== 'preparation' || accepted !== input.layerReadyArtAssetId) {
-        throw new Error('layer-ready art no longer matches the preparation document')
+      if (preparation.kind !== 'preparation' || accepted !== input.boardArtAssetId) {
+        throw new Error('board art no longer matches the preparation document')
       }
-      const { asset, bytes } = assets.openContent(input.layerReadyArtAssetId)
+      const { asset, bytes } = assets.openContent(input.boardArtAssetId)
       const resolvedConfig =
         input.providerConfig === undefined
           ? undefined
@@ -539,9 +550,8 @@ export function createServices(deps: ServiceDeps): Services {
         {
           imageBytes: bytes,
           contentType: asset.mediaType,
-          originalName: 'layer-ready-art',
-          parameters,
-          consentHash: input.consentHash ?? null
+          originalName: 'board-main-art',
+          parameters
         },
         context.signal
       )
@@ -564,7 +574,7 @@ export function createServices(deps: ServiceDeps): Services {
       const parametersHash = hashCanonical({
         documentId: input.documentId,
         preparationDocumentId: input.preparationDocumentId,
-        layerReadyArtAssetId: input.layerReadyArtAssetId,
+        boardArtAssetId: input.boardArtAssetId,
         providerMode: input.providerMode,
         providerVersion: result.providerVersion,
         ...(resolvedConfig === undefined
@@ -576,8 +586,7 @@ export function createServices(deps: ServiceDeps): Services {
                   ''
                 ) ?? null
             }),
-        parameters,
-        consentHash: input.consentHash ?? null
+        parameters
       })
       return live2dLayerDecompositionSchema.parse({
         schemaVersion: LIVE2D_LAYER_DECOMPOSITION_SCHEMA,

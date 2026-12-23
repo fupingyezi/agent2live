@@ -265,7 +265,7 @@ function layersDocument(): Live2DDocumentDto {
 }
 
 function resetFixtures(): void {
-  preparationState = { layerReadyArtAssetId: 'asset_ready' }
+  preparationState = { boardArtAssetId: 'asset_ready' }
   layersState = layerState()
   layersContentHash = 'hash_layers_1'
   candidates = []
@@ -1013,5 +1013,32 @@ describe('LayerView', () => {
     const location = screen.getByTestId('location-display').textContent ?? ''
     expect(location).toContain('stage=layers')
     expect(location).not.toContain('stage=psd')
+  })
+})
+
+describe('LayerView material guards', () => {
+  it('blocks starting decomposition when only the retired legacy art key exists', async () => {
+    preparationState = { layerReadyArtAssetId: 'asset_legacy' }
+    layersState = {}
+    renderPage()
+
+    const page = await screen.findByTestId('layer-page')
+    expect(page).toHaveAttribute('data-state', 'empty')
+    expect(screen.queryByRole('button', { name: '选择分解方式' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '重新分层' })).not.toBeInTheDocument()
+  })
+
+  it('hides the decomposition entry when direct source use has no source art', async () => {
+    preparationState = { useSourceDirectly: true }
+    queryApi.getLive2DVersion.mockReset().mockImplementation(async () => ({
+      ...versionOf(),
+      sourceArtVersionId: 'artv_missing'
+    }))
+    layersState = {}
+    renderPage()
+    await waitForLayerPage()
+
+    expect(screen.queryByRole('button', { name: '选择分解方式' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })

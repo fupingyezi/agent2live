@@ -89,6 +89,21 @@ describe('Live2D preparation V2 view', () => {
   })
 })
 
+describe('readLive2DPreparationV2 board art key', () => {
+  it('reads only the board art key and ignores the retired legacy key', () => {
+    expect(readLive2DPreparationV2({ layerReadyArtAssetId: 'asset_legacy' })).toMatchObject({
+      boardArtAssetId: null,
+      ready: false
+    })
+    expect(readLive2DPreparationV2({ boardArtAssetId: '' }).boardArtAssetId).toBeNull()
+    expect(
+      readLive2DPreparationV2({ boardArtAssetId: 'asset_board', layerReadyArtAssetId: 'asset_legacy' })
+        .boardArtAssetId
+    ).toBe('asset_board')
+    expect(readLive2DPreparationV2({ boardArtAssetId: 'asset_board' }).ready).toBe(true)
+  })
+})
+
 describe('boardPromptSections', () => {
   it('groups bracketed headings with the paragraph that follows them', () => {
     expect(boardPromptSections('【角色与气质】\n银白长发。\n\n【画面构成】\n正面全身。')).toEqual([

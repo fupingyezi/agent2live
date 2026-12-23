@@ -401,13 +401,7 @@ describe('RigView', () => {
 
   it('shows a distinct layer-document error state before the rig workbench', async () => {
     documents = [
-      documentOf(
-        'doc_layers',
-        'layers',
-        { layerReadyArtAssetId: 'legacy-layer-state' },
-        'invalid-layer-hash',
-        1
-      ),
+      documentOf('doc_layers', 'layers', { legacyLayerState: true }, 'invalid-layer-hash', 1),
       documentOf('doc_rig', 'rig', rigDocumentState(), 'invalid-layer-hash', 1)
     ]
     renderPage()

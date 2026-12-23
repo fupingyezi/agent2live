@@ -56,14 +56,10 @@ export const layersDecomposeInputSchema = z
   .object({
     documentId: entityIdSchema,
     preparationDocumentId: entityIdSchema,
-    layerReadyArtAssetId: entityIdSchema,
+    boardArtAssetId: entityIdSchema,
     providerMode: live2dDecomposeRunProviderModeSchema,
     providerConfig: live2dDecomposeProviderConfigSchema.optional(),
-    parameters: live2dDecomposeParametersSchema.optional(),
-    consentHash: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .optional()
+    parameters: live2dDecomposeParametersSchema.optional()
   })
   .strict()
 
@@ -128,7 +124,7 @@ function layersImportScope(input: LayerToolHandlesInput): ToolScope {
 }
 
 /**
- * 分解只读取准备文档当前接受的分层用立绘：同一版本的准备文档、资产 id 与请求三者
+ * 分解只读取准备文档当前接受的主图：同一版本的准备文档、主图资产 id 与请求三者
  * 必须一致，准备文档被替换后旧运行在远程调用前即失去绑定。
  */
 function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
@@ -154,13 +150,9 @@ function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
       if (preparation.live2dProjectVersionId !== document.live2dProjectVersionId) {
         throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} preparation document belongs to another version`)
       }
-      const acceptedLayerReadyArt = preparationLayerArtAssetId(preparation.state)
-      if (
-        typeof acceptedLayerReadyArt !== 'string' ||
-        acceptedLayerReadyArt.length === 0 ||
-        acceptedLayerReadyArt !== parsed.layerReadyArtAssetId
-      ) {
-        throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} layer-ready art does not match the preparation document`)
+      const acceptedBoardArt = preparationLayerArtAssetId(preparation.state)
+      if (acceptedBoardArt === null || acceptedBoardArt !== parsed.boardArtAssetId) {
+        throw new Error(`${LAYERS_DECOMPOSE_TOOL_ID} board art does not match the preparation document`)
       }
       return {
         rootScope: context.run.scope,

@@ -105,7 +105,7 @@ function preparationLines(view: Live2DPreparationSnapshot, state: Record<string,
     `documentId=${view.documentId} kind=${view.documentKind}`,
     `subjectAssetId=${stringOf(state.subjectAssetId) ?? NOT_AVAILABLE}`,
     `sourceArtVersionId=${stringOf(state.sourceArtVersionId) ?? NOT_AVAILABLE}`,
-    `layerReadyArtAssetId=${stringOf(state.layerReadyArtAssetId) ?? NOT_AVAILABLE}`,
+    `boardArtAssetId=${stringOf(state.boardArtAssetId) ?? NOT_AVAILABLE}`,
     `characterReferenceBoardAssetId=${stringOf(state.characterReferenceBoardAssetId) ?? NOT_AVAILABLE}`
   ]
 }

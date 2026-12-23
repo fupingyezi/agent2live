@@ -9,6 +9,7 @@ import {
 import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
 import { LIVE2D_BOARD_PROMPT_AGENT_ID, LIVE2D_PREPARATION_DEFINITION_VERSION } from './agent-definitions'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
+import { withoutLegacyLayerArtKey } from './layer-art'
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
 import type { Clock } from '../../../platform/services/clock'
@@ -169,7 +170,7 @@ export class BoardPromptService {
       document.id,
       {
         state: {
-          ...document.state,
+          ...withoutLegacyLayerArtKey(document.state),
           boardPrompt: parsed.prompt,
           boardPromptHash: live2dBoardPromptHash(parsed.prompt)
         }
@@ -204,7 +205,7 @@ export class BoardPromptService {
       document.id,
       {
         state: {
-          ...document.state,
+          ...withoutLegacyLayerArtKey(document.state),
           source: {
             kind: 'uploaded_asset',
             assetId: ingested.asset.id,
@@ -324,7 +325,7 @@ export class BoardPromptService {
         feedback: expected.feedback
       },
       candidateState: {
-        ...document.state,
+        ...withoutLegacyLayerArtKey(document.state),
         source:
           source.art_version_id === null
             ? {

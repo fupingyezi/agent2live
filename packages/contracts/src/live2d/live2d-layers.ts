@@ -319,8 +319,6 @@ export type Live2DDecomposeRunProviderMode = (typeof LIVE2D_DECOMPOSE_RUN_PROVID
 
 export const live2dDecomposeRunProviderModeSchema = z.enum(LIVE2D_DECOMPOSE_RUN_PROVIDER_MODES)
 
-const consentHashSchema = z.string().regex(/^[a-f0-9]{64}$/)
-
 /** 远程分解的可调参数；缺省值由提供方适配器补齐（分辨率 1280、种子 0、不拆分）。 */
 export const live2dDecomposeParametersSchema = z
   .object({
@@ -349,13 +347,12 @@ export const live2dDecomposeProviderConfigSchema = z
 
 export type Live2DDecomposeProviderConfig = z.infer<typeof live2dDecomposeProviderConfigSchema>
 
-/** 分解请求冻结提供方、参数与上传授权；图层文档与立绘资产由版本与准备文档在服务端解析。 */
+/** 分解请求冻结提供方与参数；图层文档与主图资产由版本与准备文档在服务端解析。 */
 export const startLive2DSeeThroughRunInputSchema = z
   .object({
     providerMode: live2dDecomposeProviderModeSchema,
     providerConfig: live2dDecomposeProviderConfigSchema.optional(),
-    parameters: live2dDecomposeParametersSchema.optional(),
-    consentHash: consentHashSchema.optional()
+    parameters: live2dDecomposeParametersSchema.optional()
   })
   .strict()
 

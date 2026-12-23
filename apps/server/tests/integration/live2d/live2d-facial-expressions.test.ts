@@ -15,7 +15,7 @@ import type { RequestIds } from '../../../src/platform/services/request-ids'
 import { LayerPreviewService } from '../../../src/domains/live2d/layers/preview-service'
 import { LayerStateAdapter } from '../../../src/domains/live2d/layers/layer-state-adapter'
 import {
-  LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS,
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   LIVE2D_LAYERS_STATE_ID
 } from '../../../src/domains/live2d/layers/agent-definitions'
 import {
@@ -544,88 +544,111 @@ describe('facial expression plan freezing', () => {
   })
 })
 
-describe('legacy layer state runs', () => {
-  it('still finalizes runs created by the previous definition version without a facial plan', async () => {
+function stateAdapter(ctx: TestApp): LayerStateAdapter {
+  return new LayerStateAdapter({
+    db: ctx.db,
+    documents: ctx.services.live2dDocuments,
+    editRuns: ctx.services.live2dEditRuns,
+    previews: new LayerPreviewService({ assets: ctx.services.assets }),
+    assets: ctx.services.assets
+  })
+}
+
+async function completedStateRun(
+  ctx: TestApp,
+  fixture: Awaited<ReturnType<typeof seedFacialFixture>>,
+  definitionVersion: string
+) {
+  const payload = live2dLayerStateOutputSchema.parse({
+    schemaVersion: LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
+    results: [
+      {
+        id: 'eyes.closed',
+        kind: 'add_layer_state',
+        label: '闭眼',
+        status: 'ready',
+        hideLayerIds: ['eye_left_white'],
+        newLayers: [
+          {
+            role: 'eyes',
+            name: '闭眼',
+            bbox: [64, 96, 112, 104],
+            pixelAssetId: fixture.layerAssetIds['eye_left_lash'],
+            previewAssetId: fixture.layerAssetIds['eye_left_lash']
+          }
+        ],
+        evidence: { summary: '使用已有资产' }
+      }
+    ]
+  })
+  const runId = newId('agentRun')
+  const sessionId = newId('agentSession')
+  const now = ctx.clock.now()
+  ctx.db.prepare('insert into agent_sessions (id, created_at) values (?, ?)').run(sessionId, now)
+  ctx.db
+    .prepare(
+      `insert into agent_runs
+       (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+        status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
+        output_json, error_code, created_at, finished_at)
+       values (?, ?, null, ?, ?, 'live2dDocument', ?, 'completed', ?, ?, null, null, ?, ?, null, ?, ?)`
+    )
+    .run(
+      runId,
+      sessionId,
+      LIVE2D_LAYERS_STATE_ID,
+      definitionVersion,
+      fixture.documentId,
+      hashCanonical({ runId }),
+      JSON.stringify({
+        input: {
+          projectVersionId: fixture.seed.live2dProjectVersionId,
+          documentId: fixture.documentId,
+          documentKind: 'layers',
+          intent: '生成脸部表情',
+          source: 'agent',
+          boardReferenceAssets: []
+        },
+        baseHashes: { live2dDocument: fixture.document.contentHash },
+        snapshotRef: null
+      }),
+      `version-${definitionVersion}-${runId}`,
+      JSON.stringify({
+        kind: 'proposal',
+        proposalSchema: LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
+        proposalHash: hashCanonical(payload),
+        payload
+      }),
+      now,
+      now
+    )
+  return ctx.services.agent.harness.getRun(runId)
+}
+
+describe('layer state definition version recovery', () => {
+  it('finalizes a current-version normal-mode run without a facial plan', async () => {
     const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
-      const legacyVersion = LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS[0]
-      const payload = live2dLayerStateOutputSchema.parse({
-        schemaVersion: LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
-        results: [
-          {
-            id: 'eyes.closed',
-            kind: 'add_layer_state',
-            label: '闭眼',
-            status: 'ready',
-            hideLayerIds: ['eye_left_white'],
-            newLayers: [
-              {
-                role: 'eyes',
-                name: '闭眼',
-                bbox: [64, 96, 112, 104],
-                pixelAssetId: fixture.layerAssetIds['eye_left_lash'],
-                previewAssetId: fixture.layerAssetIds['eye_left_lash']
-              }
-            ],
-            evidence: { summary: '使用已有资产' }
-          }
-        ]
-      })
-      const runId = newId('agentRun')
-      const sessionId = newId('agentSession')
-      const now = ctx.clock.now()
-      ctx.db.prepare('insert into agent_sessions (id, created_at) values (?, ?)').run(sessionId, now)
-      ctx.db
-        .prepare(
-          `insert into agent_runs
-           (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
-            status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
-            output_json, error_code, created_at, finished_at)
-           values (?, ?, null, ?, ?, 'live2dDocument', ?, 'completed', ?, ?, null, null, ?, ?, null, ?, ?)`
-        )
-        .run(
-          runId,
-          sessionId,
-          LIVE2D_LAYERS_STATE_ID,
-          legacyVersion,
-          fixture.documentId,
-          hashCanonical({ runId }),
-          JSON.stringify({
-            input: {
-              projectVersionId: fixture.seed.live2dProjectVersionId,
-              documentId: fixture.documentId,
-              documentKind: 'layers',
-              intent: '生成脸部表情',
-              source: 'agent',
-              boardReferenceAssets: []
-            },
-            baseHashes: { live2dDocument: fixture.document.contentHash },
-            snapshotRef: null
-          }),
-          `legacy-${runId}`,
-          JSON.stringify({
-            kind: 'proposal',
-            proposalSchema: LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
-            proposalHash: hashCanonical(payload),
-            payload
-          }),
-          now,
-          now
-        )
-      const run = await ctx.services.agent.harness.getRun(runId)
-      expect(run?.definitionVersion).toBe(legacyVersion)
-      const adapter = new LayerStateAdapter({
-        db: ctx.db,
-        documents: ctx.services.live2dDocuments,
-        editRuns: ctx.services.live2dEditRuns,
-        previews: new LayerPreviewService({ assets: ctx.services.assets }),
-        assets: ctx.services.assets
-      })
-      expect(await adapter.finalizeCompletedRun(run!)).toBe('recorded')
+      const run = await completedStateRun(ctx, fixture, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION)
+      expect(run?.definitionVersion).toBe(LIVE2D_LAYERS_AGENT_DEFINITION_VERSION)
+      expect(await stateAdapter(ctx).finalizeCompletedRun(run!)).toBe('recorded')
       const candidates = ctx.services.live2dEditRuns.listForDocument(fixture.documentId)
       expect(candidates).toHaveLength(1)
       expect(candidates[0]?.resultId).toBe('eyes.closed')
+      expect(candidates[0]?.context).not.toHaveProperty('facialPlan')
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it.each(['7.2.0', '7.3.0'])('ignores completed runs from the retired %s definition', async (version) => {
+    const ctx = await createTestApp()
+    try {
+      const fixture = await seedFacialFixture(ctx)
+      const run = await completedStateRun(ctx, fixture, version)
+      expect(await stateAdapter(ctx).finalizeCompletedRun(run!)).toBe('skipped')
+      expect(ctx.services.live2dEditRuns.listForDocument(fixture.documentId)).toEqual([])
     } finally {
       await ctx.close()
     }

@@ -11,6 +11,7 @@ import {
   LIVE2D_LAYERS_OPTIMIZE_ID,
   LIVE2D_LAYERS_STATE_ID,
   LAYER_STATE_TOOL_IDS,
+  isSupportedLive2DLayersDefinitionVersion,
   live2dLayerAgentDefinitions,
   live2dLayerOptimizeDefinition,
   live2dLayerStateDefinition
@@ -82,6 +83,14 @@ describe('live2d layer optimize definition', () => {
     expect(live2dLayerOptimizeDefinition.systemPrompt).not.toContain('verification/1')
     expect(live2dLayerOptimizeDefinition.systemPrompt).toContain('User-facing fields')
     expect(live2dLayerOptimizeDefinition.systemPrompt).toContain('Lead with the outcome')
+  })
+})
+
+describe('layer definition versions', () => {
+  it('recognizes only the current layer definition version', () => {
+    expect(isSupportedLive2DLayersDefinitionVersion(LIVE2D_LAYERS_AGENT_DEFINITION_VERSION)).toBe(true)
+    expect(isSupportedLive2DLayersDefinitionVersion('7.2.0')).toBe(false)
+    expect(isSupportedLive2DLayersDefinitionVersion('7.3.0')).toBe(false)
   })
 })
 

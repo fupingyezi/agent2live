@@ -8,7 +8,14 @@ export { Live2DProjectService } from './projects'
 export { createPreparationBoardToolHandles } from './preparation/agent-tools'
 export { BoardGenerationService, createBoardGenerateCallback } from './preparation/board-generation'
 export { BoardPromptService } from './preparation/board-prompt'
-export { preparationLayerArtAssetId } from './preparation/layer-art'
+export { preparationLayerArtAssetId, withoutLegacyLayerArtKey } from './preparation/layer-art'
+export {
+  applyLayerArtKeyConversion,
+  preflightLayerArtKeyConversion,
+  type LayerArtKeyConflict,
+  type LayerArtKeyConversionReport,
+  type LayerArtKeySkip
+} from './preparation/layer-art-conversion'
 
 /** 图层导入、PSD 解析、图层助手与 see-through 分解。 */
 export { createLayerAgentToolHandles, createLayerAssetGenerateCallback } from './layers/agent-tools'

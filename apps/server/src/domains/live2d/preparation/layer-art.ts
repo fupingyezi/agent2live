@@ -1,14 +1,22 @@
 import type { Live2DDocumentService } from '../documents'
 
-/** 新角色板字段是分层输入；旧文档继续读取遗留分层用立绘字段。 */
+const LEGACY_LAYER_ART_KEY = 'layerReadyArtAssetId'
+
+/** 分层输入只读取准备文档当前接受的主图；空串和非字符串都按缺素材处理。 */
 export function preparationLayerArtAssetId(state: Record<string, unknown>): string | null {
   const board = state.boardArtAssetId
-  if (typeof board === 'string' && board.length > 0) return board
-  const legacy = state.layerReadyArtAssetId
-  return typeof legacy === 'string' && legacy.length > 0 ? legacy : null
+  return typeof board === 'string' && board.length > 0 ? board : null
 }
 
-/** 同一项目版本的分层用原画：准备文档缺失或还没接受立绘时返回 null。 */
+/** 写入方沿用旧文档状态时丢弃已退役的旧主图键，保证持久化状态只保留一种字段。 */
+export function withoutLegacyLayerArtKey(state: Record<string, unknown>): Record<string, unknown> {
+  if (!(LEGACY_LAYER_ART_KEY in state)) return state
+  const next: Record<string, unknown> = { ...state }
+  delete next[LEGACY_LAYER_ART_KEY]
+  return next
+}
+
+/** 同一项目版本的分层用原画：准备文档缺失或还没接受主图时返回 null。 */
 export function sourceArtAssetIdOf(
   documents: Pick<Live2DDocumentService, 'listVersionDocuments'>,
   projectVersionId: string

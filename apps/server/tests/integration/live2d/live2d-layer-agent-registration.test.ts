@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { LAYER_VALIDATE_TOOL_ID } from '@agent2live/contracts'
+import { LAYER_VALIDATE_TOOL_ID, hashCanonical, newId } from '@agent2live/contracts'
 import { createSkillRuntime, toolSpecOfHandle, validateAgentDefinition } from '@agent2live/agent-runtime'
 import type { SkillFile, SkillStore } from '@agent2live/agent-runtime'
 import {
@@ -34,7 +34,10 @@ import {
   live2dLayerOptimizeDefinition
 } from '../../../src/domains/live2d/layers/agent-definitions'
 import { createLive2DHostDomain } from '../../../src/domains/live2d/agent-domain'
+import { LayerAgentAdapter } from '../../../src/domains/live2d/layers/layer-agent-adapter'
+import { LayerPreviewService } from '../../../src/domains/live2d/layers/preview-service'
 import { createTestApp } from '../../helpers/app'
+import { seedLive2DM0 } from '../../helpers/seed-live2d-m0'
 
 const repoSkillsDir = fileURLToPath(
   new URL('../../../../../skills/psd-layer-canvas-assistant', import.meta.url)
@@ -309,4 +312,63 @@ describe('live2d layer operator registration', () => {
       await ctx.close()
     }
   })
+})
+
+describe('layer agent definition version recovery', () => {
+  it.each(['7.2.0', '7.3.0'])(
+    'skips completed optimizer runs from the retired %s definition',
+    async (version) => {
+      const ctx = await createTestApp()
+      try {
+        const seed = await seedLive2DM0(ctx)
+        const runId = newId('agentRun')
+        const sessionId = newId('agentSession')
+        const now = ctx.clock.now()
+        ctx.db.prepare('insert into agent_sessions (id, created_at) values (?, ?)').run(sessionId, now)
+        ctx.db
+          .prepare(
+            `insert into agent_runs
+             (id, session_id, parent_run_id, definition_id, definition_version, scope_kind, scope_id,
+              status, input_hash, context_json, provider_connection_id, provider_model_id, idempotency_key,
+              output_json, error_code, created_at, finished_at)
+             values (?, ?, null, ?, ?, 'live2dDocument', ?, 'completed', ?, ?, null, null, ?, null, null, ?, ?)`
+          )
+          .run(
+            runId,
+            sessionId,
+            LIVE2D_LAYERS_OPTIMIZE_ID,
+            version,
+            seed.documentIds.layers,
+            hashCanonical({ runId }),
+            JSON.stringify({
+              input: {
+                projectVersionId: seed.live2dProjectVersionId,
+                documentId: seed.documentIds.layers,
+                documentKind: 'layers',
+                intent: '补层'
+              },
+              baseHashes: {
+                live2dDocument: ctx.services.live2dDocuments.get(seed.documentIds.layers).contentHash
+              },
+              snapshotRef: null
+            }),
+            `retired-${version}-${runId}`,
+            now,
+            now
+          )
+        const run = await ctx.services.agent.harness.getRun(runId)
+        const adapter = new LayerAgentAdapter({
+          db: ctx.db,
+          documents: ctx.services.live2dDocuments,
+          editRuns: ctx.services.live2dEditRuns,
+          previews: new LayerPreviewService({ assets: ctx.services.assets }),
+          assets: ctx.services.assets
+        })
+        expect(await adapter.finalizeCompletedRun(run!)).toBe('skipped')
+        expect(ctx.services.live2dEditRuns.listForDocument(seed.documentIds.layers)).toEqual([])
+      } finally {
+        await ctx.close()
+      }
+    }
+  )
 })

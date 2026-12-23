@@ -333,6 +333,23 @@ const LayerInventoryCard: React.FC<LayerInventoryCardProps> = ({
   )
 }
 
+async function invalidateLayerQueries(
+  queryClient: ReturnType<typeof useQueryClient>,
+  versionId: string,
+  layersDocumentId: string
+): Promise<void> {
+  const tasks: Array<Promise<unknown>> = [
+    queryClient.invalidateQueries({ queryKey: live2dKeys.layerCandidates(versionId) }),
+    queryClient.invalidateQueries({ queryKey: live2dKeys.layerRuns(versionId) }),
+    queryClient.invalidateQueries({ queryKey: live2dKeys.version(versionId) }),
+    queryClient.invalidateQueries({ queryKey: live2dKeys.documents(versionId) })
+  ]
+  if (layersDocumentId.length > 0) {
+    tasks.push(queryClient.invalidateQueries({ queryKey: live2dKeys.document(layersDocumentId) }))
+  }
+  await Promise.all(tasks)
+}
+
 export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, versionId, versionNumber }) => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -464,18 +481,10 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
       (selectedCandidate.status === 'preview_ready' && acceptBlockReason === null))
   const showCandidateBar = selectedCandidate !== null && (candidates.length > 1 || !candidateReady)
 
-  const refreshLayerData = React.useCallback(async (): Promise<void> => {
-    const tasks: Array<Promise<unknown>> = [
-      queryClient.invalidateQueries({ queryKey: live2dKeys.layerCandidates(versionId) }),
-      queryClient.invalidateQueries({ queryKey: live2dKeys.layerRuns(versionId) }),
-      queryClient.invalidateQueries({ queryKey: live2dKeys.version(versionId) }),
-      queryClient.invalidateQueries({ queryKey: live2dKeys.documents(versionId) })
-    ]
-    if (layersDocumentId.length > 0) {
-      tasks.push(queryClient.invalidateQueries({ queryKey: live2dKeys.document(layersDocumentId) }))
-    }
-    await Promise.all(tasks)
-  }, [layersDocumentId, queryClient, versionId])
+  const refreshLayerData = React.useCallback(
+    () => invalidateLayerQueries(queryClient, versionId, layersDocumentId),
+    [layersDocumentId, queryClient, versionId]
+  )
 
   /** 图层写入后的共同落点：推进版本阶段并打开 PSD 修层页；直接导入与采用候选共用。 */
   const openPsdStage = React.useCallback(async (): Promise<void> => {
@@ -722,7 +731,10 @@ export const LayerView: React.FC<LayerViewProps> = ({ characterId, projectId, ve
   const inventoryFailed = phase === 'failed'
   // 中间卡片同一时刻只呈现一个状态：分解方式入口，或候选/进度画布。
   const showMethodEntry =
-    documentView === null && selectedCandidate === null && (phase === 'empty' || phase === 'blocked')
+    documentView === null &&
+    selectedCandidate === null &&
+    layerReadyAssetId !== null &&
+    (phase === 'empty' || phase === 'blocked')
   const documentOnly =
     documentView !== null && (selectedCandidate === null || selectedCandidate.status === 'accepted')
   const showRunPanel =

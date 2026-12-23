@@ -210,6 +210,15 @@ describe('startLive2DSeeThroughRunInputSchema', () => {
       })
     ).toThrow()
   })
+
+  it('rejects the retired consentHash request field', () => {
+    expect(() =>
+      startLive2DSeeThroughRunInputSchema.parse({
+        providerMode: 'hf_space',
+        consentHash: 'a'.repeat(64)
+      })
+    ).toThrow()
+  })
 })
 
 const base = {

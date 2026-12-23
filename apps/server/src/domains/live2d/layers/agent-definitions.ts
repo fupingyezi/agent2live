@@ -72,14 +72,9 @@ export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
 /** 图层功能区定义共用同一个版本号，升级时整区一起走。 */
 export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '7.4.0'
 
-/** 升级前已创建运行仍按旧上下文收尾；旧运行没有脸部计划字段。 */
-export const LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS = ['7.2.0', '7.3.0'] as const
-
+/** 只有当前定义版本的运行参与收尾与恢复；旧版本的运行保持历史记录。 */
 export function isSupportedLive2DLayersDefinitionVersion(version: string): boolean {
-  return (
-    version === LIVE2D_LAYERS_AGENT_DEFINITION_VERSION ||
-    (LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS as readonly string[]).includes(version)
-  )
+  return version === LIVE2D_LAYERS_AGENT_DEFINITION_VERSION
 }
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
@@ -555,15 +550,14 @@ export interface Live2DLayersSnapshot {
   documentKind: string
   /** 运行创建时冻结的 PSD 资产；只有图层导入运行携带。 */
   psdAssetId: string | null
-  /** 运行创建时冻结的准备文档与已接受的分层用立绘；只有分解运行携带。 */
+  /** 运行创建时冻结的准备文档与已接受的主图；只有分解运行携带。 */
   preparationDocumentId: string | null
-  layerReadyArtAssetId: string | null
+  boardArtAssetId: string | null
   providerMode: string | null
   /** 本次运行覆盖的服务地址与钥匙串引用；缺省字段回落到宿主配置。 */
   providerConfig: Live2DDecomposeProviderConfig | null
   /** 运行创建时冻结的分解参数；缺省参数由提供方适配器补齐。 */
   parameters: Live2DDecomposeParameters | null
-  consentHash: string | null
 }
 
 /** 工作流输入只取运行创建时冻结的文档与 PSD 资产，定义本身不携带动态资产 id。 */
@@ -581,14 +575,14 @@ export function layersImportPsdInput(snapshot: unknown): LayersImportPsdInput {
 }
 
 /**
- * 分解步骤的输入全部来自运行创建时的冻结上下文：准备文档、已接受立绘、提供方模式
- * 与上传授权都不从当前文档状态重新推导，避免运行中途被另一张图替换。
+ * 分解步骤的输入全部来自运行创建时的冻结上下文：准备文档、已接受主图与提供方模式
+ * 都不从当前文档状态重新推导，避免运行中途被另一张图替换。
  */
 export function layersDecomposeInput(snapshot: unknown): LayersDecomposeInput {
   const record = recordOf(snapshot)
   const documentId = record === null ? null : stringOf(record.documentId)
   const preparationDocumentId = record === null ? null : stringOf(record.preparationDocumentId)
-  const layerReadyArtAssetId = record === null ? null : stringOf(record.layerReadyArtAssetId)
+  const boardArtAssetId = record === null ? null : stringOf(record.boardArtAssetId)
   const providerMode = live2dDecomposeRunProviderModeSchema.safeParse(record?.providerMode)
   const rawProviderConfig = record === null ? undefined : record.providerConfig
   const providerConfig =
@@ -600,15 +594,14 @@ export function layersDecomposeInput(snapshot: unknown): LayersDecomposeInput {
     rawParameters === undefined || rawParameters === null
       ? null
       : live2dDecomposeParametersSchema.safeParse(rawParameters)
-  const consentHash = record === null ? null : stringOf(record.consentHash)
   if (documentId === null) {
     throw new Error('live2d layers snapshot is missing documentId')
   }
   if (preparationDocumentId === null) {
     throw new Error('live2d layers snapshot is missing preparationDocumentId')
   }
-  if (layerReadyArtAssetId === null) {
-    throw new Error('live2d layers snapshot is missing layerReadyArtAssetId')
+  if (boardArtAssetId === null) {
+    throw new Error('live2d layers snapshot is missing boardArtAssetId')
   }
   if (!providerMode.success) {
     throw new Error('live2d layers snapshot is missing a remote providerMode')
@@ -622,11 +615,10 @@ export function layersDecomposeInput(snapshot: unknown): LayersDecomposeInput {
   return {
     documentId,
     preparationDocumentId,
-    layerReadyArtAssetId,
+    boardArtAssetId,
     providerMode: providerMode.data,
     ...(providerConfig === null ? {} : { providerConfig: providerConfig.data }),
-    ...(parameters === null ? {} : { parameters: parameters.data }),
-    ...(consentHash === null ? {} : { consentHash })
+    ...(parameters === null ? {} : { parameters: parameters.data })
   }
 }
 
