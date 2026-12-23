@@ -4,7 +4,6 @@ import {
   FIXED_PROVIDER_PRESETS,
   getFixedProviderPreset,
   modelOptionLabel,
-  modelsForConnectionKind,
   type ProviderConnectionFormValues,
   type ProviderModelProfile,
   type ProviderPresetId
@@ -74,8 +73,8 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
   const [keyDirty, setKeyDirty] = useState(false)
   const { mock, custom, customFields, presetDescription, presetLabel, protocolLabel } = editorCopy(values)
   const customModelVisible = customFields && (!models || models.length === 0)
-  const selectableModels =
-    mode === 'edit' && models ? modelsForConnectionKind(models, values.kind) : (models ?? [])
+  // 编辑态模型目录已由页面按连接类型筛选并保留当前默认模型，这里按原样展示。
+  const selectableModels = models ?? []
   const modelSelectVisible = selectableModels.length > 0
   const modelError = failure?.fields.model
   const showSecretMask = mode === 'edit' && hasSecret && !keyDirty

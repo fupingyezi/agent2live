@@ -141,6 +141,76 @@ describe('ModelsAndAgentsPage', () => {
   })
 })
 
+describe('ModelsAndAgentsPage mixed-kind connections', () => {
+  it('keeps an image default model selectable when editing a chat Ark connection', async () => {
+    const user = userEvent.setup()
+    const arkProvider = {
+      id: 'prov_ark',
+      label: '火山方舟',
+      kind: 'chat',
+      adapter: 'openai-compatible',
+      baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+      presetId: 'volcengine-ark',
+      defaultModelId: 'image-a',
+      enabled: true,
+      models: [
+        {
+          id: 'chat-a',
+          name: null,
+          kind: 'chat',
+          adapter: 'openai-compatible',
+          capabilities: {
+            schemaVersion: 'provider-capabilities/1',
+            chat: { maxImages: 0, maxPromptChars: 20_000, supportsVision: false }
+          }
+        },
+        {
+          id: 'image-a',
+          name: null,
+          kind: 'image',
+          adapter: 'seedream',
+          capabilities: {
+            schemaVersion: 'provider-capabilities/1',
+            image: {
+              maxReferenceImages: 4,
+              maxPromptChars: 20_000,
+              supportsNegativePrompt: false,
+              supportsWeightSyntax: false,
+              supportsSeed: true,
+              maxCount: 4,
+              sizes: ['1024x1024']
+            }
+          }
+        }
+      ],
+      modelsRefreshedAt: null,
+      hasSecret: true,
+      createdAt: '2026-11-23T00:00:00.000Z',
+      updatedAt: '2026-11-23T00:00:00.000Z',
+      rowVersion: 1
+    }
+    const { listProviders, updateProvider } = await import('@studio/api')
+    vi.mocked(listProviders).mockResolvedValueOnce([arkProvider] as never)
+    vi.mocked(updateProvider).mockClear()
+
+    renderPage()
+    await screen.findByText('Claude Agent')
+    await user.click(screen.getByRole('tab', { name: '服务商' }))
+    const row = await screen.findByTestId('provider-card')
+    await user.click(within(row).getByRole('button', { name: '编辑' }))
+    const dialog = await screen.findByRole('dialog', { name: '编辑模型供应商' })
+    const select = within(dialog).getByTestId('provider-model-select')
+    expect(select).toHaveAttribute('data-value', 'image-a')
+    expect(select).toHaveTextContent('image-a（生图）')
+
+    await user.click(within(dialog).getByRole('button', { name: '保存连接' }))
+    await vi.waitFor(() => {
+      expect(screen.getByText('模型供应商已更新。')).toBeInTheDocument()
+    })
+    expect(updateProvider).not.toHaveBeenCalled()
+  })
+})
+
 describe('ModelsAndAgentsPage mock edits', () => {
   it('edits a mock connection through the standard editor flow', async () => {
     const user = userEvent.setup()
