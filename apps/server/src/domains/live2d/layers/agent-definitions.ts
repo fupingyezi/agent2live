@@ -79,7 +79,7 @@ export function isSupportedLive2DLayersDefinitionVersion(version: string): boole
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.8.0'
+export const LIVE2D_LAYER_AGENT_SKILL_VERSION = '1.9.0'
 
 export const LIVE2D_LAYERS_IMPORT_PSD_PROPOSAL_SCHEMA = LIVE2D_LAYER_DOCUMENT_SCHEMA
 
@@ -130,7 +130,6 @@ interface LayerAgentSnapshotView {
   intent: string | null
   cutPath: Live2DLayerCutPath | null
   selectionMaskAssetId: string | null
-  selectionLayerId: string | null
   /** 分层用原画：与原图层同画布，是选区对齐唯一可用的像素锚点。 */
   sourceArtAssetId: string | null
   targetLayerIds: string[]
@@ -188,7 +187,6 @@ function viewOf(snapshot: unknown): LayerAgentSnapshotView {
     intent: record === null ? null : stringOf(record.intent),
     cutPath: cutPathOf(record),
     selectionMaskAssetId: record === null ? null : stringOf(record.selectionMaskAssetId),
-    selectionLayerId: record === null ? null : stringOf(record.selectionLayerId),
     sourceArtAssetId: record === null ? null : stringOf(record.sourceArtAssetId),
     targetLayerIds: record === null ? [] : stringsOf(record.targetLayerIds),
     baseRowVersion: record === null ? null : integerOf(record.baseRowVersion),
@@ -217,15 +215,7 @@ function taskSection(view: LayerAgentSnapshotView): ContextSection {
       `baseContentHash=${view.baseContentHash ?? NOT_AVAILABLE}`,
       `targetLayerIds=${view.targetLayerIds.length > 0 ? view.targetLayerIds.join(', ') : NOT_AVAILABLE}`,
       `selectionMaskAssetId=${view.selectionMaskAssetId ?? NOT_AVAILABLE}`,
-      // mask 是选区图层的本地像素，坐标映射和越界判断都要带上这个图层。
-      `selectionLayerId=${view.selectionLayerId ?? NOT_AVAILABLE}`,
-      `selectionScope=${
-        view.selectionMaskAssetId === null
-          ? 'entire_target_layers'
-          : view.selectionLayerId === null
-            ? 'document_selection_mask'
-            : 'layer_selection_mask'
-      }`,
+      `selectionScope=${view.selectionMaskAssetId === null ? 'entire_target_layers' : 'document_selection_mask'}`,
       // 路径模式只暴露存在性与目标层；切分线点列留在冻结快照，不进入模型上下文。
       `cutPath=${view.cutPath === null ? NOT_AVAILABLE : `user-provided targetLayerId=${view.cutPath.targetLayerId}`}`,
       // 原画缺失时明说，调用方不必再猜 layer.locate 为何没有叠加图。
@@ -259,7 +249,7 @@ function layerIndexSection(view: LayerAgentSnapshotView): ContextSection {
         `source=${item.source?.kind ?? 'base'}`
       ].join(' ')
     ),
-    ...(parsed.data.layerStates ?? []).map((state) =>
+    ...parsed.data.layerStates.map((state) =>
       [
         `layerState=${state.id}`,
         `label=${state.label}`,

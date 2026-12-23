@@ -228,7 +228,7 @@ function facialCandidateDependency(
     groupVersion
   })
   if (current !== facial.dependencyFingerprint) return 'stale'
-  if ((state.layerStates ?? []).some((layerState) => layerState.id === facial.actionKey)) {
+  if (state.layerStates.some((layerState) => layerState.id === facial.actionKey)) {
     return 'stale'
   }
   if (row.candidate_operations_json !== null) {

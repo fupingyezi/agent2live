@@ -7,7 +7,10 @@ import {
   type Live2DRigDocumentState
 } from '@agent2live/contracts'
 import type { AppError } from '../../../src/platform/errors'
-import { normalizeLegacyRigDocuments } from '../../../src/domains/live2d/documents'
+import {
+  applyLive2DDocumentConversion,
+  preflightLive2DDocumentConversion
+} from '../../../src/domains/live2d/document-conversion'
 import { hashLive2DDocumentState } from '../../../src/domains/live2d/state'
 import type { RequestIds } from '../../../src/platform/services/request-ids'
 import { createTestApp, type TestApp } from '../../helpers/app'
@@ -75,6 +78,8 @@ function layerDocumentContent(): Record<string, unknown> {
     width: 64,
     height: 64,
     bindingReadyPsdAssetId: 'psd_asset',
+    previewSpace: 'document',
+    layerStates: [],
     items: ['body', 'face', 'eyes', 'mouth'].map((role) => ({
       id: `l_${role}`,
       name: role,
@@ -128,22 +133,11 @@ function operationCount(ctx: TestApp, documentId: string): number {
 }
 
 describe('live2d document service', () => {
-  it('repairs legacy dependency-only rig rows without changing their row version', async () => {
+  it('exposes the current rig document schema after startup conversion', async () => {
     const { ctx, seed } = await fixture()
     try {
-      const legacyState = { needsRebind: true, sourceLayerContentHash: hashLive2DDocumentState({}) }
-      ctx.db
-        .prepare(
-          `update live2d_documents
-           set state_json = ?, content_hash = ?, row_version = 7
-           where id = ?`
-        )
-        .run(JSON.stringify(legacyState), hashLive2DDocumentState(legacyState), seed.documentIds.rig)
-
-      expect(normalizeLegacyRigDocuments(ctx.db)).toBe(1)
-      expect(documentOf(ctx, seed.documentIds.rig)).toMatchObject({
-        state: createLive2DRigDocumentState(),
-        rowVersion: 7
+      expect(documentOf(ctx, seed.documentIds.rig).state).toMatchObject({
+        schema: 'live2d-rig-document/1'
       })
     } finally {
       await ctx.close()
@@ -984,6 +978,53 @@ describe('live2d preparation main art history', () => {
       const redone = ctx.services.live2dDocuments.redo(initial.id, undone.rowVersion, IDS)
       expect(redone.state).toEqual({ boardArtAssetId: 'asset_b' })
       expect(redone.contentHash).toBe(hashLive2DDocumentState({ boardArtAssetId: 'asset_b' }))
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('live2d document conversion integration', () => {
+  it('repairs legacy dependency-only rig rows through the one-time conversion without changing row version', async () => {
+    const { ctx, seed } = await fixture()
+    try {
+      const legacyState = { needsRebind: true, sourceLayerContentHash: hashLive2DDocumentState({}) }
+      ctx.db
+        .prepare(
+          `update live2d_documents
+           set state_json = ?, content_hash = ?, row_version = 7
+           where id = ?`
+        )
+        .run(JSON.stringify(legacyState), hashLive2DDocumentState(legacyState), seed.documentIds.rig)
+
+      const preflight = preflightLive2DDocumentConversion(ctx.db, { dataDir: ctx.dataDir })
+      expect(preflight.rigDocuments).toBe(1)
+      const report = applyLive2DDocumentConversion(ctx.db, {
+        dataDir: ctx.dataDir,
+        assets: ctx.services.assets
+      })
+      expect(report).toMatchObject({ ...preflight, mode: 'apply' })
+      expect(documentOf(ctx, seed.documentIds.rig)).toMatchObject({
+        state: { ...createLive2DRigDocumentState(), sourceLayerContentHash: null },
+        rowVersion: 7
+      })
+      // 深链仍可按原文档 id 与行版本读取，重复启动不改变行。
+      const rowAfter = ctx.db.prepare('select * from live2d_documents where id = ?').get(seed.documentIds.rig)
+      const linked = await ctx.app.inject({
+        method: 'GET',
+        url: `/api/v1/live2d-documents/${seed.documentIds.rig}`,
+        headers: ctx.auth
+      })
+      expect(linked.statusCode).toBe(200)
+      expect(linked.json<{ rowVersion: number }>().rowVersion).toBe(7)
+      const second = applyLive2DDocumentConversion(ctx.db, {
+        dataDir: ctx.dataDir,
+        assets: ctx.services.assets
+      })
+      expect(second.rigDocuments).toBe(0)
+      expect(ctx.db.prepare('select * from live2d_documents where id = ?').get(seed.documentIds.rig)).toEqual(
+        rowAfter
+      )
     } finally {
       await ctx.close()
     }

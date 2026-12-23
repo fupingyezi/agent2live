@@ -43,6 +43,8 @@ function layerDocument(): Live2DLayerDocumentState {
     width: 100,
     height: 200,
     bindingReadyPsdAssetId: 'psd_source',
+    previewSpace: 'document',
+    layerStates: [],
     items: [
       layerItem(),
       layerItem({ id: 'l2', name: 'face', role: 'face' }),

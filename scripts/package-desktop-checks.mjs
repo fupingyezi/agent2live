@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 export const BUNDLED_SKILL_ID = 'psd-layer-canvas-assistant'
 
-export const BUNDLED_SKILL_VERSION = '1.8.0'
+export const BUNDLED_SKILL_VERSION = '1.9.0'
 
 function fail(code, detail) {
   throw new Error(`${code}:${detail}`)

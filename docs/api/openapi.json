@@ -24510,12 +24510,6 @@
                     "maxLength": 64,
                     "nullable": true
                   },
-                  "selectionLayerId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "nullable": true
-                  },
                   "cutPath": {
                     "type": "object",
                     "properties": {
@@ -24618,7 +24612,6 @@
                 "required": [
                   "intent",
                   "selectionMaskAssetId",
-                  "selectionLayerId",
                   "targetLayerIds",
                   "expectedDocumentRowVersion"
                 ],
@@ -26993,33 +26986,20 @@
                   "probes": {
                     "type": "object",
                     "additionalProperties": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "passed": {
-                              "type": "boolean"
-                            },
-                            "required": {
-                              "type": "boolean",
-                              "default": false
-                            }
-                          },
-                          "required": [
-                            "passed"
-                          ],
-                          "additionalProperties": true
+                      "type": "object",
+                      "properties": {
+                        "passed": {
+                          "type": "boolean"
                         },
-                        {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 64
-                          },
-                          "maxItems": 2048
+                        "required": {
+                          "type": "boolean",
+                          "default": false
                         }
-                      ]
+                      },
+                      "required": [
+                        "passed"
+                      ],
+                      "additionalProperties": true
                     },
                     "default": {}
                   },
@@ -27030,13 +27010,13 @@
                       "minLength": 1,
                       "maxLength": 64
                     },
-                    "maxItems": 2048,
-                    "default": []
+                    "maxItems": 2048
                   }
                 },
                 "required": [
                   "modelLoaded",
-                  "idlePassed"
+                  "idlePassed",
+                  "parameterIds"
                 ],
                 "additionalProperties": false
               }

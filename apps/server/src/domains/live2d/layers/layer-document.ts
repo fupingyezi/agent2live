@@ -4,6 +4,7 @@ import {
   REQUIRED_LAYER_ROLES,
   live2dLayerDocumentStateSchema,
   type Live2DLayerDocumentSourceKind,
+  type Live2DLayerPreviewSpace,
   type Live2DLayerRole,
   type PsdAssetDto
 } from '@agent2live/contracts'
@@ -27,6 +28,8 @@ export interface LayerCandidatePsdLayer {
 export interface LayerCandidatePsd {
   width: number
   height: number
+  /** 图层预览资产的坐标空间；缺省按是否携带原生像素推断。 */
+  previewSpace?: Live2DLayerPreviewSpace
   layers: readonly LayerCandidatePsdLayer[]
 }
 
@@ -68,9 +71,11 @@ export function createLayerDocumentCandidate(
   const blockers: string[] = []
   const warnings: string[] = []
   const duplicateWarned = new Set<Live2DLayerRole>()
-  // 原生像素是解析版本标记：只有新解析链路才同时产出包围盒尺寸的预览；
-  // 旧资产仍按整篇文档尺寸的预览处理，避免按包围盒裁切后错位。
-  const layerSpacePreviews = input.parsedPsd.layers.some((layer) => layer.pixelAssetId !== undefined)
+  // 预览坐标空间必须显式记录：新解析链路同时产出图层尺寸预览与原生像素，
+  // 只有整篇文档尺寸的旧元数据保持 document 空间，不能叠加图层原点。
+  const previewSpace: Live2DLayerPreviewSpace =
+    input.parsedPsd.previewSpace ??
+    (input.parsedPsd.layers.some((layer) => layer.pixelAssetId !== undefined) ? 'layer' : 'document')
   const items = input.parsedPsd.layers.map((layer) => {
     if (hasPathSeparator(layer.name)) {
       blockers.push(`layer name contains a path separator: ${layer.id}`)
@@ -112,7 +117,7 @@ export function createLayerDocumentCandidate(
     width: input.parsedPsd.width,
     height: input.parsedPsd.height,
     bindingReadyPsdAssetId: input.sourceAssetId,
-    ...(layerSpacePreviews ? { previewSpace: 'layer' } : {}),
+    previewSpace,
     items,
     layerStates: [],
     validation: { passed: blockers.length === 0, blockers, warnings }
@@ -121,9 +126,13 @@ export function createLayerDocumentCandidate(
 
 /** 已入库 PSD 的元数据已经包含预览资产引用，只需补回按名字可重算的角色猜测。 */
 export function layerCandidatePsdFromAsset(asset: PsdAssetDto): LayerCandidatePsd {
+  const layerSpacePreviews =
+    asset.metadata.parserVersion !== undefined ||
+    asset.metadata.layers.some((layer) => layer.pixelAssetId !== undefined)
   return {
     width: asset.width,
     height: asset.height,
+    previewSpace: layerSpacePreviews ? 'layer' : 'document',
     layers: asset.metadata.layers.map((layer) => {
       if (layer.previewAssetId === undefined) {
         throw new AppError('LIVE2D_PSD_INVALID', {

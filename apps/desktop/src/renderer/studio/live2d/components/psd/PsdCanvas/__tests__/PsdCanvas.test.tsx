@@ -93,6 +93,8 @@ function layerState(): Live2DLayerDocumentState {
     width: 32,
     height: 32,
     bindingReadyPsdAssetId: 'psd-asset',
+    previewSpace: 'layer',
+    layerStates: [],
     items: [
       {
         id: 'body',
@@ -179,7 +181,7 @@ describe('PsdCanvas rectangle selection', () => {
     drag(canvas, [2, 2], [28, 28])
 
     const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
-    expect(selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(selection).toMatchObject({ width: 32, height: 32 })
     expect(selection.mask[2 * 32 + 2]).toBe(1)
   })
 
@@ -190,7 +192,7 @@ describe('PsdCanvas rectangle selection', () => {
     drag(canvas, [0, 0], [31, 31])
 
     const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
-    expect(selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(selection).toMatchObject({ width: 32, height: 32 })
     expect(selection.mask).toHaveLength(32 * 32)
     expect(selection.mask[0]).toBe(1)
     expect(selection.mask[30 * 32 + 30]).toBe(1)
@@ -204,7 +206,7 @@ describe('PsdCanvas rectangle selection', () => {
 
     expect(onMaskResult).toHaveBeenCalledTimes(1)
     const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
-    expect(selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(selection).toMatchObject({ width: 32, height: 32 })
     expect(selection.mask).toHaveLength(32 * 32)
     expect(selection.mask[21 * 32 + 12]).toBe(1)
     expect(selection.mask[22 * 32 + 15]).toBe(1)
@@ -237,7 +239,6 @@ describe('PsdCanvas existing selection tools', () => {
 
     expect(onMaskResult).toHaveBeenCalledTimes(1)
     const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
-    expect(selection.layerId).toBeNull()
     expect(selection.width).toBe(32)
     expect(selection.height).toBe(32)
     expect(Array.from(selection.mask).some((value) => value !== 0)).toBe(true)
@@ -255,7 +256,6 @@ describe('PsdCanvas existing selection tools', () => {
 
     expect(onMaskResult).toHaveBeenCalledTimes(1)
     const selection = onMaskResult.mock.calls[0]![0] as PsdSelection
-    expect(selection.layerId).toBeNull()
     expect(Array.from(selection.mask).some((value) => value !== 0)).toBe(true)
   })
 
@@ -293,12 +293,9 @@ describe('PsdCanvas read-only comparison view', () => {
 
 describe('PsdCanvas selection chip', () => {
   it('shows the selected pixel count over the canvas', () => {
-    const selection: PsdSelection = {
-      layerId: 'face',
-      width: 8,
-      height: 4,
-      mask: new Uint8Array(32).fill(1)
-    }
+    const mask = new Uint8Array(32 * 32)
+    mask.fill(1, 0, 32)
+    const selection: PsdSelection = { width: 32, height: 32, mask }
     renderCanvas({ selection })
 
     expect(screen.getByTestId('psd-selection-chip')).toHaveTextContent('选区 32 px')

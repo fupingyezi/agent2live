@@ -25,7 +25,6 @@ function layerSnapshot(): Record<string, unknown> {
     documentKind: 'layers',
     intent: '修正边缘',
     selectionMaskAssetId: null,
-    selectionLayerId: null,
     targetLayerIds: ['l_face'],
     baseRowVersion: 2,
     baseContentHash: 'a'.repeat(64),

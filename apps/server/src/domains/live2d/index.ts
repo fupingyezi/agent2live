@@ -3,6 +3,12 @@ export { Live2DBuildService } from './builds'
 export { Live2DDocumentService } from './documents'
 export { Live2DEditRunService } from './edit-runs'
 export { Live2DProjectService } from './projects'
+export {
+  applyLive2DDocumentConversion,
+  preflightLive2DDocumentConversion,
+  type Live2DDocumentConversionReport,
+  type Live2DDocumentConversionSkip
+} from './document-conversion'
 
 /** 准备阶段的角色板提示词、生成与参考资产读取。 */
 export { createPreparationBoardToolHandles } from './preparation/agent-tools'

@@ -177,18 +177,9 @@ function activeLayerImageData(
 /** 选区叠加先绘制白色 mask，再以 source-in 着色，避免逐像素构造颜色缓冲。 */
 function drawSelectionOverlay(
   context: CanvasRenderingContext2D,
-  state: Live2DLayerDocumentState,
   selection: PsdSelection,
   element: HTMLElement
 ): void {
-  const origin =
-    selection.layerId === null
-      ? { left: 0, top: 0 }
-      : (() => {
-          const item = state.items.find((candidate) => candidate.id === selection.layerId)
-          return item === undefined ? null : layerSelectionOrigin(item)
-        })()
-  if (origin === null) return
   const maskCanvas = document.createElement('canvas')
   maskCanvas.width = selection.width
   maskCanvas.height = selection.height
@@ -201,7 +192,7 @@ function drawSelectionOverlay(
   maskContext.fillStyle = cssTokenColor(element, '--a2l-color-accent')
   maskContext.fillRect(0, 0, selection.width, selection.height)
   context.globalAlpha = 0.45
-  context.drawImage(maskCanvas, origin.left, origin.top, selection.width, selection.height)
+  context.drawImage(maskCanvas, 0, 0, selection.width, selection.height)
   context.globalAlpha = 1
 }
 
@@ -481,7 +472,7 @@ function paintCanvasFrame(
     context.drawImage(composite, 0, 0)
   }
   if (input.overlaySelection !== null) {
-    drawSelectionOverlay(context, input.state, input.overlaySelection, canvas)
+    drawSelectionOverlay(context, input.overlaySelection, canvas)
   }
   if (input.cutPathFrontMask !== null) {
     drawCutPathFrontOverlay(context, input.state, input.cutPathFrontMask, canvas)
@@ -638,7 +629,6 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
 
   const emitMask = (points: readonly MaskPoint[]): void => {
     onMaskResult({
-      layerId: null,
       width: state.width,
       height: state.height,
       mask: lassoPathMask(points, state.width, state.height)
@@ -649,7 +639,6 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
     if (start.x === end.x && start.y === end.y) return
     const mask = rectangleMask(start, end, state.width, state.height)
     onMaskResult({
-      layerId: null,
       width: state.width,
       height: state.height,
       mask
@@ -667,7 +656,7 @@ export const PsdCanvas: React.FC<PsdCanvasProps> = ({
       point
     })
     if (mask === null) return
-    onMaskResult({ layerId: null, width: state.width, height: state.height, mask })
+    onMaskResult({ width: state.width, height: state.height, mask })
   }
 
   const closePolygon = (): void => {

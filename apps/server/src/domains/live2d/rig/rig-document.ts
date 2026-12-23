@@ -2,8 +2,8 @@ import {
   RigDocumentError,
   assertRigReadyForBuild,
   live2dLayerDocumentStateSchema,
+  live2dRigDocumentStateSchema,
   markRigBound,
-  normalizeLive2DRigDocumentState,
   validateRigDocument,
   type Live2DDocumentDto,
   type Live2DLayerDocumentItem,
@@ -34,11 +34,11 @@ export interface RigBuildReadiness {
 }
 
 function parseRigDocumentState(raw: Record<string, unknown>): Live2DRigDocumentState {
-  const state = normalizeLive2DRigDocumentState(raw)
-  if (state === null) {
+  const parsed = live2dRigDocumentStateSchema.safeParse(raw)
+  if (!parsed.success) {
     throw new AppError('SYS_INTERNAL', { reason: 'rig document state is malformed' })
   }
-  return state
+  return parsed.data
 }
 
 /** 读取绑定文档时同时解析当前图层条目，使图层引用检查始终基于同一快照。 */

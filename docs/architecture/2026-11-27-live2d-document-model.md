@@ -97,12 +97,15 @@ Agent 运行循环。
 - 当前图层树、layer role、可见性、锁定、顺序、透明度和混合模式。
 - 每层原生像素资产与 preview asset 引用、选区 mask、当前合成 PSD。像素资产按图层包围盒尺寸
   保存，画布按原生分辨率合成；preview 只承担缩略图职责，其坐标空间由文档级 `previewSpace`
-  标记，旧文档缺省表示预览覆盖整篇文档。
+  显式记录（`layer` 按图层包围盒、`document` 覆盖整篇文档；缺省按 `document` 解析，不能对整篇
+  文档预览再叠加图层原点）。新导入文档显式写入坐标空间。
+- 选区 mask 统一使用文档坐标（尺寸等于画布）；旧局部 mask 在启动时按冻结图层原点一次性偏移
+  转换并清空局部层标记，缺少可靠定位时清空选区要求重新选择。
 - 本页验收、缺失层和改动区域。
 - AI 候选及操作历史引用。
 - 已确认的 `layerStates` 列表：每个状态记录 `id`、`label`、展示层 `showLayerIds`、隐藏的基础层
   `hideLayerIds`、来源 `source`（`auto/agent/manual`）与产生它的 `editRunId`。中性态不写入列表，
-  由工作台固定提供；旧文档没有 `layerStates` 时按空列表处理，无需迁移。
+  由工作台固定提供；读取时缺省按空列表解析，新文档显式初始化为空列表。
 - 图层条目可带 `source`：`layer_state` 表示表情/口型状态专用层（默认隐藏，只能通过状态定义显示）；
   `missing_layer` 表示补齐的缺失或被遮挡基础层（正常可见，按锚点插回图层栈）。状态切换只解析有效
   可见性用于预览，不修改条目 `visible`。所有图层（基础层、补层、表情层）都保留在文档、PSD 合成与
@@ -123,7 +126,9 @@ Agent 运行循环。
 - AI 优化候选和操作历史引用。
 
 图层文档 hash 与绑定文档记录值不同时，绑定文档标记为需要重新绑定。重新绑定不会创建
-`RigPlanVersion`，而是更新同一个 `Live2DRigDocument`。
+`RigPlanVersion`，而是更新同一个 `Live2DRigDocument`。只保存依赖字段的旧绑定文档由启动时一次性
+转换补全为当前 schema 的完整文档，保留文档 id、行版本与有效依赖 hash；正常读取路径只接受当前
+schema，损坏文档仍按内部错误拒绝。
 
 ## 4. `live2d_edit_operations`
 
@@ -231,7 +236,9 @@ undo/redo；操作反向引用 `edit_run_id`，运行记录不反向指向操作
 
 `ModelBuild` 一旦创建，冻结字段不可修改。它是旧模型可复现的唯一依据，不依赖当前可编辑文档。
 绑定构建与预览以冻结的 `layer_state_json` 中的图层顺序、属性和原生像素资产重新合成 PSD 后交给
-PSD2Live；旧图层文档缺少原生像素时回退 `binding_ready_psd_asset_id` 对应的导入 PSD。
+PSD2Live；旧图层文档缺少原生像素时按冻结图层几何从 `binding_ready_psd_asset_id` 的 PSD 元数据
+重建像素（旧解析器元数据在构建前重解析），后续图层编辑一并进入合成；几何或来源无法对应时阻止
+构建并保留原项目，不再静默回退原始 PSD。
 
 同一 `Live2DProjectVersion`（来源立绘线）下的多个 `ModelBuild` 属于同一个 Live2D 模型产品，
 不构成模型版本；`handoff_ready` 只表示该构建成为当前产品的可交付产物，新完成的构建会让已绑定

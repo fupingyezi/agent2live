@@ -3,10 +3,12 @@ import { buildProblem } from '../../system/errors'
 import { ID_PREFIXES, isId, newId } from '../../system/ids'
 import {
   LAYER_ROLES,
+  LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
   LIVE2D_LAYER_DOCUMENT_SCHEMA,
   PSD_IMPORT_MAX_LAYERS,
   PSD_IMPORT_SCHEMA_VERSION,
   REQUIRED_LAYER_ROLES,
+  live2dLayerDecompositionSchema,
   live2dLayerDocumentStateSchema,
   psdImportMetadataSchema,
   startLive2DSeeThroughRunInputSchema
@@ -142,7 +144,7 @@ describe('live2dLayerDocumentStateSchema', () => {
     const parsed = live2dLayerDocumentStateSchema.parse(layerDocument())
     expect(parsed.schema).toBe('live2d-layer-document/1')
     expect(parsed.items[0]?.bbox).toEqual([0, 0, 1024, 1024])
-    expect(parsed.previewSpace).toBeUndefined()
+    expect(parsed.previewSpace).toBe('document')
     expect([...REQUIRED_LAYER_ROLES]).toEqual(['body', 'face', 'eyes', 'mouth'])
     expect(LAYER_ROLES).toContain('other')
     expect(LAYER_ROLES).toContain('hair_front')
@@ -152,6 +154,19 @@ describe('live2dLayerDocumentStateSchema', () => {
     const parsed = live2dLayerDocumentStateSchema.parse(layerDocument({ previewSpace: 'layer' }))
     expect(parsed.previewSpace).toBe('layer')
     expect(() => live2dLayerDocumentStateSchema.parse(layerDocument({ previewSpace: 'tile' }))).toThrow()
+  })
+
+  it('normalizes a legacy document to whole-canvas previews with an empty layer state list', () => {
+    const parsed = live2dLayerDocumentStateSchema.parse(layerDocument())
+    expect(parsed.previewSpace).toBe('document')
+    expect(parsed.layerStates).toEqual([])
+  })
+
+  it('leaves pixel, selection and source fields absent on untouched layers', () => {
+    const parsed = live2dLayerDocumentStateSchema.parse(layerDocument())
+    expect(parsed.items[0]?.pixelAssetId).toBeUndefined()
+    expect(parsed.items[0]?.selectionMaskAssetId).toBeUndefined()
+    expect(parsed.items[0]?.source).toBeUndefined()
   })
 
   it('rejects unknown fields, duplicate ids and invalid layer facts', () => {
@@ -168,6 +183,34 @@ describe('live2dLayerDocumentStateSchema', () => {
     expect(() =>
       live2dLayerDocumentStateSchema.parse(layerDocument({ items: [{ ...layerItem, opacity: 1.2 }] }))
     ).toThrow()
+  })
+})
+
+describe('live2dLayerDecompositionSchema evidence', () => {
+  function decomposition(overrides: Record<string, unknown> = {}) {
+    return {
+      schemaVersion: LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
+      psdAssetId: 'psd_asset',
+      providerMode: 'private_worker',
+      providerVersion: '1.2.0',
+      elapsedMs: 1200,
+      parametersHash: 'a'.repeat(64),
+      warnings: [],
+      candidate: layerDocument(),
+      ...overrides
+    }
+  }
+
+  it('requires elapsed time for current decomposition candidates', () => {
+    const { elapsedMs: _elapsed, ...withoutElapsed } = decomposition()
+    expect(() => live2dLayerDecompositionSchema.parse(withoutElapsed)).toThrow()
+  })
+
+  it('keeps provider revision optional for providers that do not report one', () => {
+    expect(live2dLayerDecompositionSchema.parse(decomposition()).providerRevision).toBeUndefined()
+    expect(
+      live2dLayerDecompositionSchema.parse(decomposition({ providerRevision: 'rev-1' })).providerRevision
+    ).toBe('rev-1')
   })
 })
 

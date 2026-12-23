@@ -103,63 +103,29 @@ describe('inspectSelectionMask', () => {
     const { deps } = await depsWithMask(100, 100)
     const result = await inspectSelectionMask(deps, {
       documentId: 'doc_layers',
-      maskAssetId: 'ast_mask',
-      selectionLayerId: null
+      maskAssetId: 'ast_mask'
     })
-    expect(result).toMatchObject({
-      space: 'document',
-      layerId: null,
-      origin: [0, 0],
-      canvasBbox: [0, 0, 10, 10]
-    })
-  })
-
-  it('reports the selection layer origin alongside the layer-local bbox', async () => {
-    const { deps } = await depsWithMask(20, 20)
-    const result = await inspectSelectionMask(deps, {
-      documentId: 'doc_layers',
-      maskAssetId: 'ast_mask',
-      selectionLayerId: 'l_arm'
-    })
-    expect(result).toMatchObject({
+    expect(result).toEqual({
       schemaVersion: 'live2d-selection-inspection/1',
       assetId: 'ast_mask',
-      layerId: 'l_arm',
-      width: 20,
-      height: 20,
-      origin: [30, 10],
+      width: 100,
+      height: 100,
       bbox: [0, 0, 10, 10],
-      canvasBbox: [30, 10, 40, 20],
       pixelCount: 100,
-      coverage: 0.25
+      coverage: 0.01
     })
   })
 
-  it('rejects a selection layer that is not in the document', async () => {
+  it('rejects a mask that does not match the canvas size', async () => {
     const { deps } = await depsWithMask(20, 20)
     await expect(
       inspectSelectionMask(deps, {
         documentId: 'doc_layers',
-        maskAssetId: 'ast_mask',
-        selectionLayerId: 'l_missing'
+        maskAssetId: 'ast_mask'
       })
     ).rejects.toMatchObject({
       code: 'REQUEST_INVALID',
-      details: { reason: expect.stringContaining('selection layer') }
-    })
-  })
-
-  it('rejects a mask that does not match the selection layer size', async () => {
-    const { deps } = await depsWithMask(40, 40)
-    await expect(
-      inspectSelectionMask(deps, {
-        documentId: 'doc_layers',
-        maskAssetId: 'ast_mask',
-        selectionLayerId: 'l_arm'
-      })
-    ).rejects.toMatchObject({
-      code: 'REQUEST_INVALID',
-      details: { reason: expect.stringContaining('selection layer size') }
+      details: { reason: expect.stringContaining('canvas size') }
     })
   })
 })
@@ -261,22 +227,23 @@ describe('createLayerAssetGenerateCallback', () => {
 })
 
 describe('layerSelectionInspectInputSchema', () => {
-  it('requires the selection layer so the mask can be mapped onto the canvas', () => {
-    const parsed = layerSelectionInspectInputSchema.safeParse({
-      documentId: 'doc_layers',
-      maskAssetId: 'ast_mask'
-    })
-    expect(parsed.success).toBe(false)
-  })
-
-  it('accepts a document-space mask with a null selection layer', () => {
+  it('accepts a document-space mask without a selection layer field', () => {
     expect(
       layerSelectionInspectInputSchema.parse({
         documentId: 'doc_layers',
+        maskAssetId: 'ast_mask'
+      })
+    ).toEqual({ documentId: 'doc_layers', maskAssetId: 'ast_mask' })
+  })
+
+  it('rejects the retired selection layer field', () => {
+    expect(
+      layerSelectionInspectInputSchema.safeParse({
+        documentId: 'doc_layers',
         maskAssetId: 'ast_mask',
         selectionLayerId: null
-      }).selectionLayerId
-    ).toBeNull()
+      }).success
+    ).toBe(false)
   })
 })
 

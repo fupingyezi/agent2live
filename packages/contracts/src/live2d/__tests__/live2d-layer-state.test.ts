@@ -75,7 +75,7 @@ describe('layer state definitions', () => {
     expect(() =>
       live2dLayerDocumentStateSchema.parse({
         ...base,
-        layerStates: [base.layerStates![0]!, base.layerStates![0]!]
+        layerStates: [base.layerStates[0]!, base.layerStates[0]!]
       })
     ).toThrow(/duplicate layer state id/)
 
@@ -174,7 +174,7 @@ describe('layer state operations', () => {
   })
 
   it('adds a layer state with source defaults and validates show/hide references', () => {
-    const base = state({ layerStates: undefined })
+    const base = state({ layerStates: [] })
     const operations: LayerOperation[] = [
       {
         type: 'add_layer',

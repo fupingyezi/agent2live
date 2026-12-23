@@ -142,9 +142,8 @@ export type LayerDocumentReadInput = z.infer<typeof layerDocumentReadInputSchema
 export const layerSelectionInspectInputSchema = z
   .object({
     documentId: entityIdSchema,
-    maskAssetId: entityIdSchema,
-    /** 旧版局部 mask 的所属图层；null 表示 mask 已使用文档坐标。 */
-    selectionLayerId: entityIdSchema.nullable()
+    /** 选区 mask 始终使用文档坐标，尺寸必须等于画布。 */
+    maskAssetId: entityIdSchema
   })
   .strict()
 
@@ -231,8 +230,7 @@ export const layerDocumentSummarySchema = z
           })
           .strict()
       )
-      .max(64)
-      .optional(),
+      .max(64),
     samples: z
       .array(
         z
@@ -259,16 +257,10 @@ export const layerSelectionInspectionSchema = z
   .object({
     schemaVersion: z.literal('live2d-selection-inspection/1'),
     assetId: entityIdSchema,
-    space: z.enum(['layer', 'document']),
-    layerId: entityIdSchema.nullable(),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
-    /** 选区图层的画布原点；mask 坐标加上它就是画布坐标。 */
-    origin: z.tuple([z.number().int(), z.number().int()]),
-    /** 图层本地坐标的包围盒。 */
+    /** 文档坐标的选区包围盒；没有选中像素时为 null。 */
     bbox: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]).nullable(),
-    /** 映射到画布坐标后的包围盒。 */
-    canvasBbox: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]).nullable(),
     pixelCount: z.number().int().nonnegative(),
     coverage: z.number().min(0).max(1)
   })
@@ -971,7 +963,7 @@ export function readLayerDocumentSummary(
     height: state.height,
     layerCount: state.items.length,
     items,
-    layerStates: state.layerStates ?? [],
+    layerStates: state.layerStates,
     samples: state.items.slice(0, 16).map((item) => ({
       layerId: item.id,
       previewAssetId: item.previewAssetId
@@ -982,7 +974,7 @@ export function readLayerDocumentSummary(
 
 /**
  * 选区只返回包围盒与覆盖率；完整 mask 字节留在资产存储中，按选区裁剪由调用方完成。
- * mask 是选区图层的本地像素，返回值同时给出图层原点与画布坐标包围盒。
+ * mask 使用文档坐标，尺寸必须等于画布。
  */
 export async function inspectSelectionMask(
   deps: Pick<LayerAgentToolDeps, 'documents' | 'assets'>,
@@ -996,15 +988,6 @@ export async function inspectSelectionMask(
   if (!parsed.success) {
     throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
   }
-  const layer =
-    input.selectionLayerId === null
-      ? null
-      : (parsed.data.items.find((item) => item.id === input.selectionLayerId) ?? null)
-  if (input.selectionLayerId !== null && layer === null) {
-    throw new AppError('REQUEST_INVALID', {
-      reason: `selection layer is not in the document: ${input.selectionLayerId}`.slice(0, 200)
-    })
-  }
   const asset = deps.assets.getAsset(input.maskAssetId)
   if (!asset.mediaType.startsWith('image/')) {
     throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
@@ -1017,15 +1000,11 @@ export async function inspectSelectionMask(
     .ensureAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true })
-  const layerWidth = layer === null ? parsed.data.width : layer.bbox[2] - layer.bbox[0]
-  const layerHeight = layer === null ? parsed.data.height : layer.bbox[3] - layer.bbox[1]
-  if (info.width !== layerWidth || info.height !== layerHeight) {
+  if (info.width !== parsed.data.width || info.height !== parsed.data.height) {
     throw new AppError('REQUEST_INVALID', {
-      reason: `selection mask ${info.width}x${info.height} does not match the selection layer size ${layerWidth}x${layerHeight}`
+      reason: `document selection mask ${info.width}x${info.height} does not match the canvas size ${parsed.data.width}x${parsed.data.height}`
     })
   }
-  const originX = layer === null ? 0 : layer.bbox[0]
-  const originY = layer === null ? 0 : layer.bbox[1]
   let minX = info.width
   let minY = info.height
   let maxX = -1
@@ -1046,13 +1025,9 @@ export async function inspectSelectionMask(
   return {
     schemaVersion: 'live2d-selection-inspection/1',
     assetId: input.maskAssetId,
-    space: layer === null ? 'document' : 'layer',
-    layerId: input.selectionLayerId,
     width: info.width,
     height: info.height,
-    origin: [originX, originY],
     bbox: empty ? null : [minX, minY, maxX + 1, maxY + 1],
-    canvasBbox: empty ? null : [originX + minX, originY + minY, originX + maxX + 1, originY + maxY + 1],
     pixelCount,
     coverage: Number((pixelCount / (info.width * info.height)).toFixed(6))
   }
@@ -1668,7 +1643,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     {
       id: LAYER_SELECTION_INSPECT_TOOL_ID,
       version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description: '检查选区 mask 的尺寸、包围盒与覆盖率；selectionLayerId 为空时 mask 使用文档坐标。',
+      description: '检查文档坐标选区 mask 的尺寸、包围盒与覆盖率；mask 尺寸必须等于画布。',
       inputSchema: layerSelectionInspectInputSchema,
       outputSchema: layerSelectionInspectionSchema,
       sideEffect: 'read',
@@ -1686,7 +1661,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       id: LAYER_LOCATE_TOOL_ID,
       version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
       description:
-        '在原画上叠加目标图层包围盒与选区遮罩，返回合成图以及选区落在目标层内外的比例；mask 是 selectionLayerId 图层的本地坐标，传 operations 可定位候选新增或移动后的图层。',
+        '在原画上叠加目标图层包围盒与文档坐标选区遮罩，返回合成图以及选区落在目标层内外的比例；传 operations 可定位候选新增或移动后的图层。',
       inputSchema: layerLocateInputSchema,
       outputSchema: layerLocateResultSchema,
       // 只登记一张证据图，不改文档；与预览同属候选类副作用。

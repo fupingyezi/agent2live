@@ -65,7 +65,7 @@
 
 ## Skill
 
-| Agent                               | `psd-layer-canvas-assistant@1.8.0` |
+| Agent                               | `psd-layer-canvas-assistant@1.9.0` |
 | ----------------------------------- | ---------------------------------- |
 | `agent.debug.chat`                  | deny                               |
 | `agent.session.compact`             | deny                               |
@@ -83,4 +83,4 @@
 | `live2d.preparation.board_prompt`   | deny                               |
 | `live2d.preparation.board_generate` | deny                               |
 
-`psd-layer-canvas-assistant@1.8.0` 通过 `skills` 显式绑定（`skillsRequired: true`）；Skill 只能收窄定义白名单，不能扩大授权。
+`psd-layer-canvas-assistant@1.9.0` 通过 `skills` 显式绑定（`skillsRequired: true`）；Skill 只能收窄定义白名单，不能扩大授权。

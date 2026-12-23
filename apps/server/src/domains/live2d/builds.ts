@@ -124,8 +124,8 @@ export interface RecordStageValidationInput {
   modelLoaded: boolean
   idlePassed: boolean
   probes: Record<string, unknown>
-  /** 运行时读到的参数集合；省略时交付门禁会因缺少必需参数而拒绝。 */
-  parameterIds?: string[]
+  /** 运行时读到的参数集合；参数证据只认这个显式列表。 */
+  parameterIds: string[]
 }
 
 /** 验收证据在阶段证据之上保留静态摘要，构建警告与入口信息不会因页面验收而丢失。 */
@@ -181,28 +181,6 @@ function probePassed(value: unknown): boolean {
 function stringList(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   return value.filter((entry): entry is string => typeof entry === 'string')
-}
-
-/**
- * 参数证据优先取阶段输入的显式列表；探针对象里的同名数组作为兼容路径，
- * 让旧客户端或只上报探针的对象仍能通过同一门禁。
- */
-function stageParameterIds(evidence: Record<string, unknown>, probes: Record<string, unknown>): string[] {
-  const direct = stringList(evidence['parameterIds'])
-  if (direct.length > 0) return direct
-  for (const name of ['parameterIds', 'parameters']) {
-    const probe = probes[name]
-    if (Array.isArray(probe)) {
-      const ids = stringList(probe)
-      if (ids.length > 0) return ids
-      continue
-    }
-    if (isPlainObject(probe)) {
-      const ids = stringList(probe['parameterIds'])
-      if (ids.length > 0) return ids
-    }
-  }
-  return []
 }
 
 function staticDeclaredParameters(value: unknown): string[] {
@@ -649,7 +627,7 @@ export class Live2DBuildService {
         modelLoaded: input.modelLoaded,
         idlePassed: input.idlePassed,
         probes: input.probes,
-        parameterIds: input.parameterIds ?? [],
+        parameterIds: input.parameterIds,
         ...(staticValidation === null ? {} : { [STATIC_VALIDATION_KEY]: staticValidation }),
         recordedAt: now
       }
@@ -772,7 +750,7 @@ export class Live2DBuildService {
       for (const parameter of staticDeclaredParameters(staticValidation)) {
         requiredParameters.add(parameter)
       }
-      const missing = missingParameterIds([...requiredParameters], stageParameterIds(evidence, probes))
+      const missing = missingParameterIds([...requiredParameters], stringList(evidence['parameterIds']))
       if (missing.length > 0) {
         throw new AppError('REQUEST_INVALID', {
           reason: `stage validation is missing required parameters: ${missing.slice(0, 5).join(', ')}`.slice(

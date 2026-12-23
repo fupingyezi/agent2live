@@ -391,25 +391,17 @@ export interface SelectionBounds {
 
 export interface SelectionSummary {
   pixels: number
-  /** 图层局部坐标的闭区间包围盒；没有选中像素时为 null。 */
+  /** 文档坐标的闭区间包围盒；没有选中像素时为 null。 */
   bounds: SelectionBounds | null
 }
 
-/** 把选区局部包围盒换算到文档坐标；无选区或选区图层缺失时返回 null。 */
+/** 选区包围盒已经使用文档坐标；无选区或空选区时返回 null。 */
 export function selectionDocumentBounds(
   selection: PsdSelection | null,
-  summaryBounds: SelectionBounds | null,
-  selectionLayer: Live2DLayerDocumentItem | null
+  summaryBounds: SelectionBounds | null
 ): SelectionBounds | null {
   if (selection === null || summaryBounds === null) return null
-  if (selection.layerId === null) return summaryBounds
-  if (selectionLayer === null) return null
-  return {
-    left: selectionLayer.bbox[0] + summaryBounds.left,
-    top: selectionLayer.bbox[1] + summaryBounds.top,
-    right: selectionLayer.bbox[0] + summaryBounds.right,
-    bottom: selectionLayer.bbox[1] + summaryBounds.bottom
-  }
+  return summaryBounds
 }
 
 export function selectionSummary(selection: PsdSelection | null): SelectionSummary {
@@ -512,17 +504,10 @@ export function layerSelectionIntersectionCount(
 ): number {
   if (selection === null) return 0
   const summary = selectionSummary(selection)
-  const layer = selection.layerId === null ? null : state.items.find((item) => item.id === selection.layerId)
-  if (summary.bounds === null || (selection.layerId !== null && layer === undefined)) return 0
-  const originX = layer?.bbox[0] ?? 0
-  const originY = layer?.bbox[1] ?? 0
-  const left = originX + summary.bounds.left
-  const top = originY + summary.bounds.top
-  const right = originX + summary.bounds.right
-  const bottom = originY + summary.bounds.bottom
+  if (summary.bounds === null) return 0
+  const { left, top, right, bottom } = summary.bounds
   let count = 0
   for (const item of state.items) {
-    if (item.id === selection.layerId) continue
     if (item.bbox[0] > right || item.bbox[2] - 1 < left) continue
     if (item.bbox[1] > bottom || item.bbox[3] - 1 < top) continue
     count += 1

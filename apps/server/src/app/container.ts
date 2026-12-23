@@ -130,6 +130,7 @@ import {
   ModelPreviewService,
   preparationLayerArtAssetId,
   applyLayerArtKeyConversion,
+  applyLive2DDocumentConversion,
   Psd2LiveWorkerManager,
   PsdAssetService,
   resolveFakeBinderConfig,
@@ -382,6 +383,16 @@ function warnLayerArtConversion(report: ReturnType<typeof applyLayerArtKeyConver
   })
 }
 
+function warnLive2DDocumentConversion(report: ReturnType<typeof applyLive2DDocumentConversion>): void {
+  if (report.skipped.length === 0) return
+  console.warn('live2d document conversion completed', {
+    rigDocuments: report.rigDocuments,
+    selectionMasks: report.selectionMasks,
+    clearedSelections: report.clearedSelections,
+    skipped: report.skipped
+  })
+}
+
 export function createServices(deps: ServiceDeps): Services {
   const { db, clock, events, secrets } = deps
   // 旧主图键与冻结运行上下文在服务装配前归一；没有旧键的重复启动不产生写入。
@@ -394,6 +405,8 @@ export function createServices(deps: ServiceDeps): Services {
   const audit = new AuditService(db, clock)
   const idempotency = new IdempotencyService(db, clock)
   const assets = new AssetService({ db, blobs, events, audit, clock })
+  // 一次性文档转换在构造文档与绑定服务前完成：旧绑定文档修复与旧局部选区迁移不进入正常执行路径。
+  warnLive2DDocumentConversion(applyLive2DDocumentConversion(db, { dataDir: deps.dataDir, assets }))
   const providerConnections = new ProviderConnectionService({ db, events, audit, clock })
   const providerModels = new ProviderModelsService({
     connections: providerConnections,

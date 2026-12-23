@@ -8,7 +8,6 @@ import {
   live2dRigDocumentStateSchema,
   markRigRebindRequired,
   markRigBound,
-  normalizeLive2DRigDocumentState,
   validateRigDocument,
   type Live2DRigDocumentState,
   type Live2DRigParameter,
@@ -77,21 +76,17 @@ describe('live2dRigDocumentStateSchema', () => {
   })
 })
 
-describe('normalizeLive2DRigDocumentState', () => {
-  it('restores dependency-only legacy state as a complete unbound document', () => {
-    expect(
-      normalizeLive2DRigDocumentState({
-        needsRebind: true,
-        sourceLayerContentHash: LAYER_HASH
-      })
-    ).toEqual({
-      ...createLive2DRigDocumentState(),
-      sourceLayerContentHash: null
-    })
+describe('live2d rig document state', () => {
+  it('creates an unbound document that matches the current schema', () => {
+    const state = createLive2DRigDocumentState()
+    expect(live2dRigDocumentStateSchema.parse(state)).toEqual(state)
   })
 
-  it('keeps malformed schema documents invalid', () => {
-    expect(normalizeLive2DRigDocumentState({ schema: 'wrong' })).toBeNull()
+  it('rejects dependency-only documents without the current schema', () => {
+    expect(
+      live2dRigDocumentStateSchema.safeParse({ needsRebind: true, sourceLayerContentHash: LAYER_HASH })
+        .success
+    ).toBe(false)
   })
 })
 

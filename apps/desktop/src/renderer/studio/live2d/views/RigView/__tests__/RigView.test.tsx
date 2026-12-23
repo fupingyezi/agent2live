@@ -510,17 +510,11 @@ describe('RigView', () => {
     )
   })
 
-  it('offers binding for a legacy dependency-only document that was never bound', async () => {
+  it('offers binding for a document that was never bound', async () => {
     const user = userEvent.setup()
     documents = [
       documentOf('doc_layers', 'layers', layerState(), LAYER_HASH, 4),
-      documentOf(
-        'doc_rig',
-        'rig',
-        { needsRebind: true, sourceLayerContentHash: LAYER_HASH },
-        OTHER_LAYER_HASH,
-        5
-      )
+      documentOf('doc_rig', 'rig', unboundRigState(), OTHER_LAYER_HASH, 5)
     ]
     renderPage()
     await waitForPage()
@@ -1015,3 +1009,17 @@ it('restores pending review on reopening without selecting a historical chat or 
   await waitFor(() => expect(mutationApi.acceptEditRun).toHaveBeenCalledTimes(1))
   expect(mutationApi.startModelBuild).not.toHaveBeenCalled()
 })
+
+function unboundRigState(): Record<string, unknown> {
+  return {
+    schema: 'live2d-rig-document/1',
+    sourceLayerContentHash: null,
+    needsRebind: true,
+    binderStateAssetId: null,
+    parameters: [],
+    parts: [],
+    deformers: [],
+    physics: null,
+    validation: { passed: true, blockers: [], warnings: [] }
+  }
+}

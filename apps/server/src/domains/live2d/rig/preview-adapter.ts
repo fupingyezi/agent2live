@@ -10,6 +10,7 @@ import type { AssetService } from '../../../platform/services/assets'
 import type { BlobStore } from '../../../platform/services/blobs'
 import type { Live2DDocumentService } from '../documents'
 import { composeLayerDocumentPsd } from '../layers/compose-psd'
+import { boundPsdLayerPixels } from './layer-psd-pixels'
 import type { PsdAssetService } from '../layers/psd-assets'
 import type { Psd2LiveClient } from './psd2live-client'
 import type { RigMesh } from './mesh-bindings'
@@ -56,7 +57,7 @@ export interface RigPreviewAdapter {
 
 export interface Psd2LiveRigPreviewDeps {
   documents: Pick<Live2DDocumentService, 'listVersionDocuments'>
-  psdAssets: Pick<PsdAssetService, 'get'>
+  psdAssets: Pick<PsdAssetService, 'get' | 'ingest'>
   blobs: Pick<BlobStore, 'openRead' | 'put'>
   assets: Pick<AssetService, 'ingestGenerated' | 'openContent'>
   workers: { ensure(config: BinderWorkerConfig): Promise<BinderWorkerLease> }
@@ -184,9 +185,13 @@ class ProjectPreview implements RigPreviewAdapter {
     const state = this.layers(versionId, hash)
     if (!state.bindingReadyPsdAssetId)
       throw new AppError('LIVE2D_BINDER_UNAVAILABLE', { reason: 'no_binding_ready_psd' })
-    const bytes =
-      (await composeLayerDocumentPsd({ assets: this.deps.assets }, state)) ??
-      this.deps.blobs.openRead(this.deps.psdAssets.get(state.bindingReadyPsdAssetId).sha256)
+    const bytes = await composeLayerDocumentPsd(
+      {
+        assets: this.deps.assets,
+        resolveMissingPixels: await boundPsdLayerPixels(this.deps, state, state.bindingReadyPsdAssetId)
+      },
+      state
+    )
     return this.isolated(signal, async (workspace) => {
       const overview = await workspace.load(bytes, false)
       const saved = await workspace.save(overview, state, hash)

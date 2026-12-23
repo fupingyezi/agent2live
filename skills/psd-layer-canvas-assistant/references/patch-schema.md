@@ -8,10 +8,10 @@
 
 - `document.read`：输入 `documentId` 与可选的 `operations`；返回图层索引、包围盒、可见性、锁定
   与缩略图引用，传 `operations` 可查看套用候选操作后的状态。
-- `selection.inspect`：输入 `documentId`、`maskAssetId`、`selectionLayerId`；返回选区尺寸、
-  包围盒、`origin`、`canvasBbox`、`pixelCount` 与覆盖率。
-- `layer.locate`：输入 `documentId`、`layerIds`、`selectionMaskAssetId`、`selectionLayerId` 与
-  可选 `operations`；返回原画定位叠加图及内外比例。
+- `selection.inspect`：输入 `documentId`、`maskAssetId`；返回文档坐标选区尺寸、`bbox`、
+  `pixelCount` 与覆盖率。
+- `layer.locate`：输入 `documentId`、`layerIds`、`maskAssetId` 与可选 `operations`；返回原画
+  定位叠加图及内外比例。
 - `layer.reference`：输入 `documentId` 与可选的 `region`（原画画布坐标 `[x0, y0, x1, y1]`，
   缺省整张画布）；返回 `live2d-layer-reference/1`（`assetId`、`width`、`height`、
   `sourceAssetId`、`sourceWidth`、`sourceHeight`、`region`），裁剪图单边不超过 1024，来源
@@ -20,8 +20,8 @@
   候选图。
 - `layer.preview`：输入 `documentId` 与 `operations`；返回 `live2d-layer-preview/1`
   （`beforeAssetId`、`afterAssetId`、变更图层独立预览）。
-- `layer.intersect_mask`：输入 `documentId`、`layerId`、`maskAssetId`、`selectionLayerId`；
-  返回 `live2d-mask-intersection/1`（`maskAssetId`、`origin`、`bbox`、`pixelCount`、
+- `layer.intersect_mask`：输入 `documentId`、`layerId`、`maskAssetId`；mask 为文档坐标且尺寸
+  等于画布，返回 `live2d-mask-intersection/1`（`maskAssetId`、`origin`、`bbox`、`pixelCount`、
   `coverage`、`outsideRatio`）。mask 资产画布是目标图层 bbox 尺寸；选区是引导参考，只有走
   `layer.split_by_color` 时才把它当切割范围。
 - `layer.split_by_occlusion`：输入 `documentId`、`layerId`、`referenceLayerId`、`frontRegion`

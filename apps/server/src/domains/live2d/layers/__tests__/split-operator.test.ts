@@ -149,7 +149,7 @@ describe('layer.intersect_mask', () => {
     assets.set('ast_mask', { bytes: mask, mediaType: 'image/png', width: 100, height: 100, sourceRef: null })
     const result = await intersectLayerMask(
       deps,
-      { documentId: 'doc_layers', layerId: 'l_layer', maskAssetId: 'ast_mask', selectionLayerId: null },
+      { documentId: 'doc_layers', layerId: 'l_layer', maskAssetId: 'ast_mask' },
       { runId: 'arun_mask' }
     )
     expect(result).toMatchObject({
@@ -180,7 +180,7 @@ describe('layer.intersect_mask rejections', () => {
     await expect(
       intersectLayerMask(
         deps,
-        { documentId: 'doc_layers', layerId: 'l_layer', maskAssetId: 'ast_outside', selectionLayerId: null },
+        { documentId: 'doc_layers', layerId: 'l_layer', maskAssetId: 'ast_outside' },
         { runId: 'arun_mask' }
       )
     ).rejects.toMatchObject({ code: 'MASK_OUTSIDE' })
@@ -199,8 +199,7 @@ describe('layer.intersect_mask rejections', () => {
         {
           documentId: 'doc_layers',
           layerId: 'l_layer',
-          maskAssetId: 'ast_transparent_overlap',
-          selectionLayerId: null
+          maskAssetId: 'ast_transparent_overlap'
         },
         { runId: 'arun_mask' }
       )
@@ -224,8 +223,7 @@ describe('layer.intersect_mask validation', () => {
         {
           documentId: 'doc_layers',
           layerId: 'l_layer',
-          maskAssetId: 'ast_small',
-          selectionLayerId: 'l_layer'
+          maskAssetId: 'ast_small'
         },
         { runId: 'arun_mask' }
       )
@@ -234,7 +232,7 @@ describe('layer.intersect_mask validation', () => {
     await expect(
       intersectLayerMask(
         locked.deps,
-        { documentId: 'doc_layers', layerId: 'l_layer', maskAssetId: 'ast_pixel', selectionLayerId: null },
+        { documentId: 'doc_layers', layerId: 'l_layer', maskAssetId: 'ast_pixel' },
         { runId: 'arun_mask' }
       )
     ).rejects.toMatchObject({ code: 'LAYER_OPERATION_INVALID' })

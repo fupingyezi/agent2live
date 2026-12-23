@@ -107,7 +107,7 @@ const layerBboxSchema = z
     message: 'layer bbox must be ordered'
   })
 
-/** 预览资产的坐标空间：layer 表示按图层包围盒尺寸存储，缺省表示整篇文档尺寸。 */
+/** 预览资产的坐标空间：layer 按图层包围盒尺寸存储，document 覆盖整篇文档；缺省按整篇文档预览。 */
 export const LIVE2D_LAYER_PREVIEW_SPACES = ['document', 'layer'] as const
 
 export type Live2DLayerPreviewSpace = (typeof LIVE2D_LAYER_PREVIEW_SPACES)[number]
@@ -164,10 +164,10 @@ export const live2dLayerDocumentItemSchema = z
     blendMode: z.string().min(1).max(40),
     previewAssetId: layerDocumentIdSchema,
     locked: z.boolean(),
-    /** 像素替换与选区结果是可选编辑产物；旧文档没有这两个字段仍然有效。 */
+    /** 像素替换与选区结果是可选编辑产物：透明层层没有像素，未产生选区或补层的图层没有对应字段。 */
     pixelAssetId: layerDocumentIdSchema.optional(),
     selectionMaskAssetId: layerDocumentIdSchema.nullable().optional(),
-    /** 补层或图层状态新增层的来源；旧文档不存在该字段。 */
+    /** 补层或图层状态新增层才记录来源；基础图层保持缺省。 */
     source: live2dLayerItemSourceSchema.optional()
   })
   .strict()
@@ -204,11 +204,11 @@ export const live2dLayerDocumentStateSchema = z
     width: z.number().int().positive(),
     height: z.number().int().positive(),
     bindingReadyPsdAssetId: layerDocumentIdSchema,
-    /** 旧文档没有该字段：它们的预览资产覆盖整篇文档，不能按图层原点裁切。 */
-    previewSpace: z.enum(LIVE2D_LAYER_PREVIEW_SPACES).optional(),
+    /** 预览坐标空间显式记录；缺省按整篇文档预览解析，不能叠加图层原点。 */
+    previewSpace: z.enum(LIVE2D_LAYER_PREVIEW_SPACES).default('document'),
     items: z.array(live2dLayerDocumentItemSchema).min(1).max(PSD_IMPORT_MAX_LAYERS),
-    /** 已接受的图层状态；旧文档缺省为空。 */
-    layerStates: z.array(live2dLayerStateSchema).max(64).optional(),
+    /** 已接受的图层状态；缺省按空列表解析。 */
+    layerStates: z.array(live2dLayerStateSchema).max(64).default([]),
     validation: live2dLayerDocumentValidationSchema
   })
   .strict()
@@ -222,11 +222,11 @@ export type Live2DLayerDocumentState = z.infer<typeof live2dLayerDocumentStateSc
 function refineLayerStates(
   value: {
     items: readonly { id: string; source?: Live2DLayerItemSource | undefined }[]
-    layerStates?: readonly Live2DLayerStateDefinition[] | undefined
+    layerStates: readonly Live2DLayerStateDefinition[]
   },
   ctx: z.RefinementCtx
 ): void {
-  const states = value.layerStates ?? []
+  const states = value.layerStates
   if (states.length === 0) return
   const layerIds = new Set(value.items.map((item) => item.id))
   const stateOnlyLayerIds = new Set(
@@ -284,11 +284,11 @@ function refineLayerStates(
 export function resolveLayerVisibility(
   state: {
     items: readonly Live2DLayerDocumentItem[]
-    layerStates?: readonly Live2DLayerStateDefinition[] | undefined
+    layerStates: readonly Live2DLayerStateDefinition[]
   },
   activeLayerStateId: string | null
 ): ReadonlySet<string> {
-  const states = state.layerStates ?? []
+  const states = state.layerStates
   const active =
     activeLayerStateId === null ? undefined : states.find((candidate) => candidate.id === activeLayerStateId)
   const visible = new Set<string>()
@@ -365,9 +365,9 @@ export const live2dLayerDecompositionSchema = z
     psdAssetId: layerDocumentIdSchema,
     providerMode: live2dDecomposeRunProviderModeSchema,
     providerVersion: z.string().min(1).max(128),
-    /** 远程提供方的具体 revision 与总耗时是证据字段；旧候选没有它们仍然有效。 */
+    /** 提供方未报告部署 revision 时可缺省；当前执行的总耗时是必有证据。 */
     providerRevision: z.string().min(1).max(128).optional(),
-    elapsedMs: z.number().int().nonnegative().optional(),
+    elapsedMs: z.number().int().nonnegative(),
     parametersHash: z.string().regex(/^[0-9a-f]{64}$/),
     warnings: z.array(z.string().min(1).max(200)).max(50),
     candidate: live2dLayerDocumentStateSchema

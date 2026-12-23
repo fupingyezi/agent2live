@@ -451,7 +451,7 @@ function layerTreeLayout(
   visibilityOverrides: ReadonlyMap<string, boolean> | undefined
 ): LayerTreeLayout {
   const ordered = state.items.map((item, index) => ({ item, index })).reverse()
-  const layerStates = state.layerStates ?? []
+  const layerStates = state.layerStates
   const stateLayerIds = new Set(layerStates.flatMap((definition) => definition.showLayerIds))
   for (const item of state.items) {
     if (item.source?.kind === 'layer_state') stateLayerIds.add(item.id)

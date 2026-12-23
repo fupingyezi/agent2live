@@ -153,15 +153,16 @@ export function candidateSourceLabel(source: LayerCandidateSource): string {
 }
 
 /**
- * 图层空间预览只覆盖图层包围盒，叠层预览必须按文档比例把每一层放回原位置；
- * 旧文档的整篇文档尺寸预览仍铺满画布。
+ * 图层空间素材只覆盖图层包围盒，叠层预览必须按文档比例把每一层放回原位置；
+ * 整篇文档尺寸的预览铺满画布，不能再叠加图层原点。
  */
 export function layerPreviewFrame(
   state: Live2DLayerDocumentState,
   item: Live2DLayerDocumentItem,
   previewSpace: Live2DLayerPreviewSpace
 ): LayerPreviewFrame {
-  if (previewSpace !== 'layer') return { left: 0, top: 0, width: 1, height: 1 }
+  const layerSized = item.pixelAssetId !== undefined || previewSpace === 'layer'
+  if (!layerSized) return { left: 0, top: 0, width: 1, height: 1 }
   return {
     left: item.bbox[0] / state.width,
     top: item.bbox[1] / state.height,
@@ -174,7 +175,7 @@ export function layerPreviewFrame(
 export function layerCandidatePreviews(candidate: Live2DEditRunDto): LayerCandidatePreviews | null {
   const state = candidateLayerState(candidate)
   if (state === null) return null
-  const previewSpace = state.previewSpace ?? 'document'
+  const previewSpace = state.previewSpace
   const layerPreviewIds = new Set(state.items.map((item) => item.previewAssetId))
   return {
     compositeAssetId: candidate.afterAssetIds.find((assetId) => !layerPreviewIds.has(assetId)) ?? null,

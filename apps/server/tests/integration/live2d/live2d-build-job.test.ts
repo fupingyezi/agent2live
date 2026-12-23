@@ -20,6 +20,11 @@ import type {
 } from '../../../src/domains/live2d/rig/binder'
 import { BinderBuildError } from '../../../src/domains/live2d/rig/binder'
 import { parsePsdBytes } from '../../../src/domains/live2d/layers/psd-parser'
+import {
+  createLayerDocumentCandidate,
+  layerCandidatePsdFromAsset
+} from '../../../src/domains/live2d/layers/layer-document'
+import { fixturePsdBytes } from '../../helpers/live2d-psd-fixture'
 import { ModelBundleStore } from '../../../src/domains/live2d/rig/model-bundle-store'
 import { buildZipArchive } from '../../../src/domains/live2d/rig/model-archive'
 import { ModelPreviewService } from '../../../src/domains/live2d/rig/preview-service'
@@ -224,27 +229,7 @@ async function buildFixture(
   const ctx = await createTestApp({ binder })
   const seed = await seedLive2DM0(ctx)
   const psdAssetId = await seedPsdAsset(ctx)
-  const layerState = {
-    schema: 'live2d-layer-document/1',
-    sourceKind: 'psd_import',
-    width: 1024,
-    height: 1024,
-    bindingReadyPsdAssetId: psdAssetId,
-    items: [
-      {
-        id: 'face',
-        name: 'face',
-        role: 'face',
-        bbox: [0, 0, 512, 512],
-        visible: true,
-        opacity: 1,
-        blendMode: 'normal',
-        previewAssetId: newId('asset'),
-        locked: false
-      }
-    ],
-    validation: { passed: true, blockers: [], warnings: [] }
-  }
+  const layerState = await createBuildFixtureLayerState(ctx, psdAssetId)
   const layerBefore = ctx.services.live2dDocuments.get(seed.documentIds.layers)
   const layers = ctx.services.live2dDocuments.patch(
     layerBefore.id,
@@ -1269,6 +1254,248 @@ describe('PSD2Live project archives', () => {
       const build = await completeBuild(fixture)
       expect(build.status).toBe('failed')
       expect(fixture.binder.requests).toHaveLength(0)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('re-exports the frozen binding archive without recomposing the layer document', async () => {
+    const fixture = await buildFixture()
+    const { ctx, seed, binder } = fixture
+    try {
+      const docs = ctx.services.live2dDocuments
+      const rig = docs.get(seed.documentIds.rig)
+      const archive = ctx.services.blobs.put(Buffer.from('frozen psd2live archive bytes'))
+      docs.applyEdit(
+        rig.id,
+        {
+          state: { ...rig.state, psd2live: { sha256: archive.sha256, version: '3.4.0' } },
+          source: 'manual',
+          editRunId: null
+        },
+        rig.rowVersion,
+        IDS
+      )
+      const build = await completeBuild(fixture)
+      expect(build.status).toBe('validation_pending')
+      expect(binder.requests).toHaveLength(1)
+      expect(binder.requests[0]!.archive).toBe(true)
+      expect(Buffer.from(binder.requests[0]!.psdBytes).toString('utf8')).toBe('frozen psd2live archive bytes')
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+async function createBuildFixtureLayerState(
+  ctx: TestApp,
+  psdAssetId: string
+): Promise<Record<string, unknown>> {
+  const facePixels = await ctx.services.assets.ingestGenerated({
+    bytes: await png(512, 512, { r: 240, g: 205, b: 180 }),
+    mimeType: 'image/png',
+    sourceRef: 'test-layer',
+    modelRef: 'test-layer',
+    minimumDimension: 1
+  })
+  return {
+    schema: 'live2d-layer-document/1',
+    sourceKind: 'psd_import',
+    width: 1024,
+    height: 1024,
+    bindingReadyPsdAssetId: psdAssetId,
+    previewSpace: 'layer',
+    items: [
+      {
+        id: 'face',
+        name: 'face',
+        role: 'face',
+        bbox: [0, 0, 512, 512],
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        previewAssetId: facePixels.asset.id,
+        pixelAssetId: facePixels.asset.id,
+        locked: false
+      }
+    ],
+    layerStates: [],
+    validation: { passed: true, blockers: [], warnings: [] }
+  }
+}
+
+function candidateStateWithEdits(psdAsset: { id: string }, mutate: boolean) {
+  const candidate = live2dLayerDocumentStateSchema.parse(
+    createLayerDocumentCandidate({
+      parsedPsd: layerCandidatePsdFromAsset(psdAsset as never),
+      sourceKind: 'psd_import',
+      sourceAssetId: psdAsset.id
+    })
+  )
+  return {
+    ...candidate,
+    items: candidate.items.map((item) => {
+      const { pixelAssetId: _pixel, ...legacy } = item
+      if (item.name === 'face') {
+        return mutate
+          ? {
+              ...legacy,
+              name: 'face-edited',
+              opacity: 0.7,
+              bbox: [0, 0, 100, 100] as [number, number, number, number]
+            }
+          : { ...legacy, name: 'face-edited', opacity: 0.7 }
+      }
+      if (item.name === 'hair') return { ...legacy, visible: true }
+      return legacy
+    })
+  }
+}
+
+async function legacyFixture(mutate: boolean) {
+  const files = await modelFiles()
+  const binder = createFakeBinder(async (request) => binderResult(files, request.workDir))
+  const ctx = await createTestApp({
+    binder,
+    psdParse: async ({ bytes, limits }) => parsePsdBytes({ bytes, limits })
+  })
+  const seed = await seedLive2DM0(ctx)
+  const psd = await ctx.services.live2dPsdAssets.ingest({
+    bytes: fixturePsdBytes(),
+    originalName: 'source.psd'
+  })
+  const state = candidateStateWithEdits(psd, mutate)
+  const layerBefore = ctx.services.live2dDocuments.get(seed.documentIds.layers)
+  const layers = ctx.services.live2dDocuments.patch(
+    layerBefore.id,
+    { state: state as unknown as Record<string, unknown> },
+    layerBefore.rowVersion,
+    IDS
+  )
+  const rigBefore = ctx.services.live2dDocuments.get(seed.documentIds.rig)
+  ctx.services.live2dDocuments.patch(
+    rigBefore.id,
+    {
+      state: {
+        ...rigBefore.state,
+        sourceLayerContentHash: layers.contentHash,
+        needsRebind: false
+      }
+    },
+    rigBefore.rowVersion,
+    IDS
+  )
+  ctx.db
+    .prepare(`update live2d_project_versions set stage = 'rig' where id = ?`)
+    .run(seed.live2dProjectVersionId)
+  const started = await ctx.services.live2dBuildJobs.start(
+    seed.live2dProjectVersionId,
+    { bindingReadyPsdAssetId: psd.id, canvasTransform: { ...CANVAS_TRANSFORM } },
+    'legacy-pixel-build-0001',
+    IDS
+  )
+  await ctx.services.jobs.tick()
+  return {
+    ctx,
+    binder,
+    psdAssetId: psd.id,
+    layerDocumentId: layers.id,
+    build: ctx.services.live2dBuilds.get(started.buildId)
+  }
+}
+
+describe('live2d stage validation parameter evidence', () => {
+  it('requires explicit parameter evidence and ignores probe-shaped parameter lists', async () => {
+    const { fixture, build } = await readyBuild()
+    const { ctx } = fixture
+    try {
+      const post = (body: Record<string, unknown>) =>
+        ctx.app.inject({
+          method: 'POST',
+          url: `/api/v1/model-builds/${build.id}/stage-validation`,
+          headers: { ...ctx.auth, 'if-match': `"${String(build.rowVersion)}"` },
+          payload: body
+        })
+
+      const probeOnly = await post({
+        modelLoaded: true,
+        idlePassed: true,
+        probes: { parameterIds: ['ParamAngleX'] }
+      })
+      expect(probeOnly.statusCode).toBe(400)
+      expect(probeOnly.json<{ error: { code: string } }>().error.code).toBe('REQUEST_INVALID')
+
+      const missingExplicit = await post({
+        modelLoaded: true,
+        idlePassed: true,
+        probes: { idle: { passed: true } }
+      })
+      expect(missingExplicit.statusCode).toBe(400)
+
+      const conflicting = await post({
+        modelLoaded: true,
+        idlePassed: true,
+        probes: {
+          parameterIds: { passed: true, required: false, parameterIds: ['ParamMouthOpenY'] }
+        },
+        parameterIds: ['ParamAngleX', 'ParamMouthOpenY']
+      })
+      expect(conflicting.statusCode).toBe(200)
+      const recorded = conflicting.json<ModelBuildDto>()
+      expect(recorded.stageValidation['parameterIds']).toEqual(['ParamAngleX', 'ParamMouthOpenY'])
+      expect(recorded.stageValidation['probes']).toEqual({
+        parameterIds: { passed: true, required: false, parameterIds: ['ParamMouthOpenY'] }
+      })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('live2d legacy layer pixel rebuild', () => {
+  it('rebuilds missing native pixels from the bound PSD so later edits reach the binder', async () => {
+    const fixture = await legacyFixture(false)
+    const { ctx, binder } = fixture
+    try {
+      expect(fixture.build.status).toBe('validation_pending')
+      expect(binder.requests).toHaveLength(1)
+      const psd = parsePsdBytes({ bytes: binder.requests[0]!.psdBytes })
+      expect(psd.layers.map((layer) => layer.name)).toEqual([
+        'body',
+        'face-edited',
+        'hair',
+        'eyes',
+        'mouth',
+        'extras',
+        'eyebrows',
+        'note',
+        'adjust'
+      ])
+      const face = psd.layers.find((layer) => layer.name === 'face-edited')!
+      expect(face.bounds).toEqual({ left: 252, top: 140, right: 772, bottom: 700 })
+      expect(face.opacity).toBeCloseTo(0.7, 2)
+      expect(face.pixel).not.toBeNull()
+      const hair = psd.layers.find((layer) => layer.name === 'hair')!
+      expect(hair.visible).toBe(true)
+      const adjust = psd.layers.find((layer) => layer.name === 'adjust')!
+      expect(adjust.pixel).toBeNull()
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('live2d legacy layer pixel rebuild rejection', () => {
+  it('blocks the silent imported-PSD fallback when later edits cannot be rebuilt', async () => {
+    const fixture = await legacyFixture(true)
+    const { ctx, binder } = fixture
+    try {
+      expect(fixture.build.status).toBe('failed')
+      expect(binder.requests).toHaveLength(0)
+      const stored = ctx.services.live2dDocuments.get(fixture.layerDocumentId)
+      const patchedState = stored.state as { items: Array<{ name: string; bbox: number[] }> }
+      const face = patchedState.items.find((item) => item.name === 'face-edited')
+      expect(face?.bbox).toEqual([0, 0, 100, 100])
     } finally {
       await ctx.close()
     }

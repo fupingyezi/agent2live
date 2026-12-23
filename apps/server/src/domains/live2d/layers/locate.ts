@@ -25,9 +25,8 @@ export const layerLocateInputSchema = z
     documentId: entityIdSchema,
     layerIds: z.array(entityIdSchema).min(1).max(8).optional(),
     operations: layerOperationsSchema.optional(),
-    maskAssetId: entityIdSchema.optional(),
-    /** 旧版图层局部 mask 的所属图层；null 表示 mask 已使用文档坐标。 */
-    selectionLayerId: entityIdSchema.nullable().optional()
+    /** 选区 mask 始终使用文档坐标，尺寸必须等于画布。 */
+    maskAssetId: entityIdSchema.optional()
   })
   .strict()
 
@@ -127,25 +126,18 @@ function drawOutline(
 }
 
 /**
- * 选区按 alpha 叠成半透明红：mask 是选区图层的本地像素，只画在该图层的矩形内，
- * 不随叠加图尺寸伸缩到整张画布。
+ * 选区按 alpha 叠成半透明红：mask 使用文档坐标，直接按画布尺寸铺到叠加图上，
+ * 不叠加任何图层原点。
  */
 function paintMask(
   rgba: Buffer,
   mask: { data: Buffer; width: number; height: number },
-  geometry: { width: number; height: number; scale: number },
-  layerBox: readonly number[]
+  geometry: { width: number; height: number; scale: number }
 ): void {
-  const left = Math.max(0, Math.round((layerBox[0] ?? 0) * geometry.scale))
-  const top = Math.max(0, Math.round((layerBox[1] ?? 0) * geometry.scale))
-  const right = Math.min(geometry.width, Math.round((layerBox[2] ?? 0) * geometry.scale))
-  const bottom = Math.min(geometry.height, Math.round((layerBox[3] ?? 0) * geometry.scale))
-  const spanX = Math.max(1, right - left)
-  const spanY = Math.max(1, bottom - top)
-  for (let y = top; y < bottom; y += 1) {
-    const sourceY = Math.min(mask.height - 1, Math.floor(((y - top) * mask.height) / spanY))
-    for (let x = left; x < right; x += 1) {
-      const sourceX = Math.min(mask.width - 1, Math.floor(((x - left) * mask.width) / spanX))
+  for (let y = 0; y < geometry.height; y += 1) {
+    const sourceY = Math.min(mask.height - 1, Math.floor(y / geometry.scale))
+    for (let x = 0; x < geometry.width; x += 1) {
+      const sourceX = Math.min(mask.width - 1, Math.floor(x / geometry.scale))
       const alpha = mask.data[(sourceY * mask.width + sourceX) * 4 + 3] ?? 0
       if (alpha === 0) continue
       const offset = (y * geometry.width + x) * 4
@@ -175,10 +167,9 @@ async function readMask(
   return { data, width: info.width, height: info.height }
 }
 
-/** 选区像素是选区图层的本地坐标；加上图层包围盒原点后才落到画布坐标判断归属。 */
+/** 选区像素直接使用文档坐标，落在目标层包围盒并集内才计入 insideRatio。 */
 function ratioInside(
   mask: { data: Buffer; width: number; height: number },
-  origin: { x: number; y: number },
   bounds: Bounds | null
 ): { inside: number | null; outside: number | null } {
   if (bounds === null) return { inside: null, outside: null }
@@ -189,7 +180,7 @@ function ratioInside(
       const alpha = mask.data[(y * mask.width + x) * 4 + 3] ?? 0
       if (alpha === 0) continue
       total += 1
-      if (containsPoint(bounds, origin.x + x, origin.y + y)) inside += 1
+      if (containsPoint(bounds, x, y)) inside += 1
     }
   }
   if (total === 0) return { inside: null, outside: null }
@@ -197,45 +188,18 @@ function ratioInside(
   return { inside: ratio, outside: Number((1 - ratio).toFixed(4)) }
 }
 
-/** 有图层 id 时兼容局部 mask；显式 null 时按文档尺寸校验整张画布 mask。 */
-function selectionGeometryOf(
-  state: {
-    width: number
-    height: number
-    items: ReadonlyArray<{ id: string; bbox: readonly number[] }>
-  },
-  input: LayerLocateInput,
+/** 选区 mask 统一为文档坐标：尺寸必须等于整张画布，不能按图层原点猜测。 */
+function requireCanvasMask(
+  state: { width: number; height: number },
   mask: { width: number; height: number } | null
-): { id: string | null; bbox: readonly number[] } | null {
+): readonly number[] | null {
   if (mask === null) return null
-  const selectionLayerId = input.selectionLayerId
-  if (selectionLayerId === undefined) {
+  if (mask.width !== state.width || mask.height !== state.height) {
     throw new AppError('REQUEST_INVALID', {
-      reason: 'maskAssetId requires selectionLayerId so the mask can be mapped onto the canvas'
+      reason: `document selection mask ${mask.width}x${mask.height} does not match the canvas size ${state.width}x${state.height}`
     })
   }
-  if (selectionLayerId === null) {
-    if (mask.width !== state.width || mask.height !== state.height) {
-      throw new AppError('REQUEST_INVALID', {
-        reason: `document selection mask ${mask.width}x${mask.height} does not match the canvas size ${state.width}x${state.height}`
-      })
-    }
-    return { id: null, bbox: [0, 0, state.width, state.height] }
-  }
-  const layer = state.items.find((item) => item.id === selectionLayerId)
-  if (layer === undefined) {
-    throw new AppError('REQUEST_INVALID', {
-      reason: `selection layer is not in the document: ${selectionLayerId}`.slice(0, 200)
-    })
-  }
-  const width = (layer.bbox[2] ?? 0) - (layer.bbox[0] ?? 0)
-  const height = (layer.bbox[3] ?? 0) - (layer.bbox[1] ?? 0)
-  if (mask.width !== width || mask.height !== height) {
-    throw new AppError('REQUEST_INVALID', {
-      reason: `selection mask ${mask.width}x${mask.height} does not match the selection layer size ${width}x${height}`
-    })
-  }
-  return layer
+  return [0, 0, state.width, state.height]
 }
 
 /**
@@ -269,12 +233,9 @@ export async function locateLayerOnArtwork(
     throw new AppError('REQUEST_INVALID', { reason: 'layer.locate needs layerIds or a maskAssetId' })
   }
   // 没有目标层就没有「选区是否越界」可言；此时只出遮罩图，比例保持 null。
-  const selectionLayer = selectionGeometryOf(state, input, mask)
+  const maskBox = requireCanvasMask(state, mask)
   const bounds = unionBounds(targets.map((item) => item.bbox))
-  const ratios =
-    mask === null || selectionLayer === null
-      ? { inside: null, outside: null }
-      : ratioInside(mask, { x: selectionLayer.bbox[0] ?? 0, y: selectionLayer.bbox[1] ?? 0 }, bounds)
+  const ratios = mask === null ? { inside: null, outside: null } : ratioInside(mask, bounds)
   const geometry = overlayGeometry(state.width, state.height)
   const sourceArtAssetId = sourceArtAssetIdOf(deps.documents, document.live2dProjectVersionId)
   const overlayAssetId =
@@ -285,7 +246,7 @@ export async function locateLayerOnArtwork(
           documentId: document.id,
           boxes: targets.map((item) => item.bbox),
           mask,
-          maskBox: selectionLayer?.bbox ?? null,
+          maskBox,
           geometry
         })
   return {
@@ -346,7 +307,7 @@ async function renderOverlay(
     .toBuffer({ resolveWithObject: true })
   const rgba = Buffer.from(resized.data)
   if (input.mask !== null && input.maskBox !== null) {
-    paintMask(rgba, input.mask, input.geometry, input.maskBox)
+    paintMask(rgba, input.mask, input.geometry)
   }
   for (const box of input.boxes) {
     drawOutline(

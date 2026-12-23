@@ -479,7 +479,6 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       const started = await startLayerAgentRun(document.id, {
         intent,
         selectionMaskAssetId: maskAssetId,
-        selectionLayerId: selection?.layerId ?? null,
         ...(readyCutPath === null ? {} : { cutPath: readyCutPath }),
         targetLayerIds,
         expectedDocumentRowVersion: document.rowVersion,

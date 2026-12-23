@@ -119,39 +119,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-/**
- * 旧绑定文档只保存过依赖字段；未完成绑定时其 source hash 不构成有效绑定，
- * 统一恢复为完整空文档，损坏的显式 schema 则不自动猜测。
- */
-export function normalizeLive2DRigDocumentState(
-  value: Record<string, unknown> | null | undefined
-): Live2DRigDocumentState | null {
-  if (!isPlainObject(value)) return null
-  if (Object.hasOwn(value, 'schema')) {
-    const parsed = live2dRigDocumentStateSchema.safeParse(value)
-    return parsed.success ? parsed.data : null
-  }
-  const needsRebind = typeof value['needsRebind'] === 'boolean' ? value['needsRebind'] : true
-  const sourceLayerContentHash =
-    needsRebind === false &&
-    typeof value['sourceLayerContentHash'] === 'string' &&
-    rigHashSchema.safeParse(value['sourceLayerContentHash']).success
-      ? value['sourceLayerContentHash']
-      : null
-  const binderStateAssetId =
-    typeof value['binderStateAssetId'] === 'string' &&
-    value['binderStateAssetId'].length > 0 &&
-    value['binderStateAssetId'].length <= 64
-      ? value['binderStateAssetId']
-      : null
-  return {
-    ...createLive2DRigDocumentState(),
-    needsRebind,
-    sourceLayerContentHash,
-    binderStateAssetId
-  }
-}
-
 function hasValidRange(parameter: Live2DRigParameter): boolean {
   if (
     !Number.isFinite(parameter.min) ||

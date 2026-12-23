@@ -481,6 +481,7 @@ function decompositionPayload(psd: PsdAssetDto): Record<string, unknown> {
     psdAssetId: psd.id,
     providerMode: 'private_worker',
     providerVersion: WORKER_VERSION,
+    elapsedMs: 5,
     parametersHash: hashCanonical({ psdAssetId: psd.id }),
     warnings: [],
     candidate: createLayerDocumentCandidate({

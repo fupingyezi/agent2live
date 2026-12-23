@@ -38,6 +38,8 @@ function layerState(): Live2DLayerDocumentState {
     width: 32,
     height: 32,
     bindingReadyPsdAssetId: 'psd-asset',
+    previewSpace: 'layer',
+    layerStates: [],
     items: [
       layerItem('body', 'body', [0, 0, 32, 32]),
       layerItem('face', 'face', [10, 20, 18, 24]),
@@ -97,11 +99,11 @@ function faceOpacity(state: Live2DLayerDocumentState | null): number | undefined
   return state?.items.find((item) => item.id === 'face')?.opacity
 }
 
-function faceSelection(): PsdSelection {
-  const mask = new Uint8Array(8 * 4)
+function documentSelection(): PsdSelection {
+  const mask = new Uint8Array(32 * 32)
   mask[0] = 1
   mask[1] = 1
-  return { layerId: 'face', width: 8, height: 4, mask }
+  return { width: 32, height: 32, mask }
 }
 
 beforeEach(() => {
@@ -248,11 +250,11 @@ describe('psd store commands', () => {
   it('moves the selection only in preview state without a history entry', () => {
     const { submitBatch, undo } = installCallbacks()
     hydrate()
-    usePsdStore.getState().setSelection(faceSelection())
+    usePsdStore.getState().setSelection(documentSelection())
 
     usePsdStore.getState().moveSelection(2, 1)
     const preview = usePsdStore.getState().selectionPreview
-    expect(preview?.mask[1 * 8 + 2]).toBe(1)
+    expect(preview?.mask[1 * 32 + 2]).toBe(1)
     expect(preview?.mask[0]).toBe(0)
     expect(usePsdStore.getState().selection?.mask[0]).toBe(1)
 
@@ -264,33 +266,28 @@ describe('psd store commands', () => {
 
     const state = usePsdStore.getState()
     expect(state.selectionPreview).toBeNull()
-    expect(state.selection?.mask[1 * 8 + 2]).toBe(1)
-    expect(state.selection?.width).toBe(8)
-    expect(state.selection?.height).toBe(4)
+    expect(state.selection?.mask[1 * 32 + 2]).toBe(1)
+    expect(state.selection?.width).toBe(32)
+    expect(state.selection?.height).toBe(32)
     expect(state.pending).toEqual([])
     expect(state.dirty).toBe(false)
     expect(submitBatch).not.toHaveBeenCalled()
     expect(undo).not.toHaveBeenCalled()
   })
 
-  it('validates selection masks against the original layer size', () => {
+  it('validates selection masks against the canvas size', () => {
     installCallbacks()
     hydrate()
 
     expect(() =>
-      usePsdStore.getState().setSelection({ layerId: 'face', width: 7, height: 4, mask: new Uint8Array(28) })
-    ).toThrow(/layer size/)
+      usePsdStore.getState().setSelection({ width: 8, height: 4, mask: new Uint8Array(32) })
+    ).toThrow(/canvas size/)
     expect(() =>
-      usePsdStore.getState().setSelection({ layerId: 'face', width: 8, height: 4, mask: new Uint8Array(31) })
+      usePsdStore.getState().setSelection({ width: 32, height: 32, mask: new Uint8Array(31) })
     ).toThrow(/dimensions/)
-    expect(() =>
-      usePsdStore
-        .getState()
-        .setSelection({ layerId: 'missing', width: 8, height: 4, mask: new Uint8Array(32) })
-    ).toThrow(/not in the document/)
 
-    usePsdStore.getState().setSelection(faceSelection())
-    expect(usePsdStore.getState().selection?.layerId).toBe('face')
+    usePsdStore.getState().setSelection(documentSelection())
+    expect(usePsdStore.getState().selection).toMatchObject({ width: 32, height: 32 })
   })
 
   it('accepts document-space selections that cross layer bounds', () => {
@@ -300,19 +297,19 @@ describe('psd store commands', () => {
     mask[0] = 1
     mask[31 * 32 + 31] = 1
 
-    usePsdStore.getState().setSelection({ layerId: null, width: 32, height: 32, mask })
+    usePsdStore.getState().setSelection({ width: 32, height: 32, mask })
 
-    expect(usePsdStore.getState().selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(usePsdStore.getState().selection).toMatchObject({ width: 32, height: 32 })
   })
 
-  it('drops a selection when its layer is removed', () => {
+  it('keeps a document selection when its origin layer is removed', () => {
     installCallbacks()
     hydrate()
-    usePsdStore.getState().setSelection(faceSelection())
+    usePsdStore.getState().setSelection(documentSelection())
 
     usePsdStore.getState().removeLayer('face')
 
-    expect(usePsdStore.getState().selection).toBeNull()
+    expect(usePsdStore.getState().selection).toMatchObject({ width: 32, height: 32 })
     expect(usePsdStore.getState().pending).toEqual([{ type: 'remove_layer', layerId: 'face' }])
   })
 
@@ -404,7 +401,7 @@ describe('psd store commands', () => {
   it('adopts a different document and clears local selection', () => {
     installCallbacks()
     hydrate()
-    usePsdStore.getState().setSelection(faceSelection())
+    usePsdStore.getState().setSelection(documentSelection())
 
     usePsdStore
       .getState()

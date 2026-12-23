@@ -9,10 +9,8 @@ import { boardExpressionTransformSchema } from './live2d-preparation'
 export const startLive2DLayerAgentRunInputSchema = z
   .object({
     intent: z.string().min(1).max(4000),
-    /** 用户没有绘制像素选区时为空；有 mask 且 layer 为空时表示文档坐标选区。 */
+    /** 用户没有绘制像素选区时为空；选区 mask 始终使用文档坐标。 */
     selectionMaskAssetId: z.string().min(1).max(64).nullable(),
-    /** 旧版图层局部 mask 的所属图层；跨图层文档选区及整层运行均为空。 */
-    selectionLayerId: z.string().min(1).max(64).nullable(),
     /** 用户手画的权威切分线；缺省表示沿用既有遮挡/色差拆分路径。 */
     cutPath: live2dLayerCutPathSchema.nullable().optional(),
     /** 空数组表示整篇图层文档；非空时限定本次运行的目标图层。 */
@@ -233,9 +231,7 @@ export const layerIntersectMaskInputSchema = z
   .object({
     documentId: layerAgentEntityIdSchema,
     layerId: layerAgentEntityIdSchema,
-    maskAssetId: layerAgentEntityIdSchema,
-    /** mask 是选区图层的本地像素；null 表示 mask 已经使用文档坐标。 */
-    selectionLayerId: layerAgentEntityIdSchema.nullable()
+    maskAssetId: layerAgentEntityIdSchema
   })
   .strict()
 

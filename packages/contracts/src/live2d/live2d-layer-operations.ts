@@ -198,11 +198,11 @@ function hasPathSeparator(name: string): boolean {
 /** 图层文档的校验结果由条目事实重新计算，避免沿用编辑前的旧结论。 */
 function validationForItems(
   items: readonly Live2DLayerDocumentItem[],
-  layerStates?: readonly Live2DLayerStateDefinition[]
+  layerStates: readonly Live2DLayerStateDefinition[]
 ): Live2DLayerDocumentState['validation'] {
   const blockers: string[] = []
   const warnings: string[] = []
-  const stateLayerIds = new Set((layerStates ?? []).flatMap((state) => state.showLayerIds))
+  const stateLayerIds = new Set(layerStates.flatMap((state) => state.showLayerIds))
   const baseItems = items.filter((item) => item.source?.kind !== 'layer_state' && !stateLayerIds.has(item.id))
   const roles = new Set(baseItems.map((item) => item.role))
   for (const role of REQUIRED_LAYER_ROLES) {
@@ -247,17 +247,15 @@ function lastLayerBlocker(layerId: string): LayerOperationBlocker {
 
 /** 删除图层时同步清理状态定义里的引用；只显示该层的状态随图层一起消失。 */
 function pruneLayerStateReferences(
-  layerStates: Live2DLayerStateDefinition[] | undefined,
+  layerStates: readonly Live2DLayerStateDefinition[],
   layerId: string
-): Live2DLayerStateDefinition[] | undefined {
-  if (layerStates === undefined) return undefined
-  const pruned = layerStates.flatMap((state) => {
+): Live2DLayerStateDefinition[] {
+  return layerStates.flatMap((state) => {
     if (!state.showLayerIds.includes(layerId) && !state.hideLayerIds.includes(layerId)) return [state]
     const showLayerIds = state.showLayerIds.filter((id) => id !== layerId)
     if (showLayerIds.length === 0) return []
     return [{ ...state, showLayerIds, hideLayerIds: state.hideLayerIds.filter((id) => id !== layerId) }]
   })
-  return pruned.length === 0 ? undefined : pruned
 }
 
 function simulate(
@@ -267,8 +265,7 @@ function simulate(
 ): SimulationResult {
   const actor = options.actor ?? 'user'
   let items: Live2DLayerDocumentItem[] = [...baseState.items]
-  let layerStates: Live2DLayerStateDefinition[] | undefined =
-    baseState.layerStates === undefined ? undefined : [...baseState.layerStates]
+  let layerStates: Live2DLayerStateDefinition[] = [...baseState.layerStates]
   const blockers: LayerOperationBlocker[] = []
 
   for (const raw of operations) {
@@ -304,8 +301,7 @@ function simulate(
     }
     if (operation.type === 'add_layer_state') {
       const state = operation.state
-      const currentStates = layerStates ?? []
-      if (currentStates.some((candidate) => candidate.id === state.id)) {
+      if (layerStates.some((candidate) => candidate.id === state.id)) {
         blockers.push({
           code: 'LAYER_STATE_INVALID',
           layerId: state.id,
@@ -345,7 +341,7 @@ function simulate(
         continue
       }
       layerStates = [
-        ...currentStates,
+        ...layerStates,
         {
           id: state.id,
           label: state.label,
@@ -433,7 +429,7 @@ function simulate(
     state: {
       ...baseState,
       items,
-      ...(layerStates === undefined ? { layerStates: undefined } : { layerStates }),
+      layerStates,
       validation: validationForItems(items, layerStates)
     },
     blockers

@@ -110,80 +110,7 @@ function depsWith(options: { preparation: Record<string, unknown> | null }): {
 }
 
 describe('locateLayerOnArtwork', () => {
-  it('maps the layer-local mask through the selection layer before measuring', async () => {
-    const { deps, assets } = depsWith({ preparation: null })
-    // 选区 mask 是选区图层（l_selection，20×20）的本地像素，整块选中。
-    assets.assets.set('ast_mask', {
-      bytes: await solidPng(20, 20),
-      mediaType: 'image/png',
-      width: 20,
-      height: 20
-    })
-    const result = await locateLayerOnArtwork(deps, {
-      documentId: 'doc_layers',
-      layerIds: ['l_face'],
-      maskAssetId: 'ast_mask',
-      selectionLayerId: 'l_selection'
-    })
-    // 选区映射到画布后覆盖 [30,50)×[10,30)，与目标层 [40,60)×[20,40) 的重叠是 10×10，inside 0.25。
-    expect(result.insideRatio).toBe(0.25)
-    expect(result.outsideRatio).toBe(0.75)
-    expect(result.layers).toEqual([{ layerId: 'l_face', bbox: [40, 20, 60, 40], canvasRatio: 0.04 }])
-    // 没有准备文档就没有原画锚点，定位仍给出数值但没有叠加图。
-    expect(result.sourceArtAssetId).toBeNull()
-    expect(result.overlayAssetId).toBeNull()
-  })
-
-  it('measures a document-space mask without applying a layer origin', async () => {
-    const { deps, assets } = depsWith({ preparation: null })
-    assets.assets.set('ast_mask', {
-      bytes: await solidPng(100, 100),
-      mediaType: 'image/png',
-      width: 100,
-      height: 100
-    })
-    const result = await locateLayerOnArtwork(deps, {
-      documentId: 'doc_layers',
-      layerIds: ['l_face'],
-      maskAssetId: 'ast_mask',
-      selectionLayerId: null
-    })
-    expect(result.insideRatio).toBe(0.04)
-    expect(result.outsideRatio).toBe(0.96)
-  })
-
-  it('renders the selection and layer boxes onto the artwork', async () => {
-    const { deps, assets } = depsWith({
-      preparation: { boardArtAssetId: 'ast_art' }
-    })
-    assets.assets.set('ast_mask', {
-      bytes: await solidPng(20, 20),
-      mediaType: 'image/png',
-      width: 20,
-      height: 20
-    })
-    assets.assets.set('ast_art', {
-      bytes: await solidPng(100, 100),
-      mediaType: 'image/png',
-      width: 100,
-      height: 100
-    })
-    const result = await locateLayerOnArtwork(deps, {
-      documentId: 'doc_layers',
-      layerIds: ['l_face'],
-      maskAssetId: 'ast_mask',
-      selectionLayerId: 'l_selection'
-    })
-    expect(result.sourceArtAssetId).toBe('ast_art')
-    expect(result.overlayAssetId).not.toBeNull()
-    expect(result.width).toBe(100)
-    expect(result.height).toBe(100)
-    // 叠加图必须入库且是 PNG，卡片与下一轮请求才拿得到。
-    const overlay = assets.assets.get(result.overlayAssetId!)
-    expect(overlay?.mediaType).toBe('image/png')
-  })
-
-  it('rejects a mask without its selection layer', async () => {
+  it('rejects a layer-local mask supplied without a selection layer', async () => {
     const { deps, assets } = depsWith({ preparation: null })
     assets.assets.set('ast_mask', {
       bytes: await solidPng(20, 20),
@@ -199,29 +126,92 @@ describe('locateLayerOnArtwork', () => {
       })
     ).rejects.toMatchObject({
       code: 'REQUEST_INVALID',
-      details: { reason: expect.stringContaining('selectionLayerId') }
+      details: { reason: expect.stringContaining('canvas size') }
     })
   })
 
-  it('rejects a mask that does not match the selection layer size', async () => {
+  it('measures a document-space mask without applying a layer origin', async () => {
     const { deps, assets } = depsWith({ preparation: null })
-    // mask 是图层本地像素，尺寸必须等于选区图层的包围盒。
     assets.assets.set('ast_mask', {
       bytes: await solidPng(100, 100),
       mediaType: 'image/png',
       width: 100,
       height: 100
     })
+    const result = await locateLayerOnArtwork(deps, {
+      documentId: 'doc_layers',
+      layerIds: ['l_face'],
+      maskAssetId: 'ast_mask'
+    })
+    expect(result.insideRatio).toBe(0.04)
+    expect(result.outsideRatio).toBe(0.96)
+  })
+
+  it('measures a cross-layer document selection against the union of target boxes', async () => {
+    const { deps, assets } = depsWith({ preparation: null })
+    assets.assets.set('ast_mask', {
+      bytes: await solidPng(100, 100),
+      mediaType: 'image/png',
+      width: 100,
+      height: 100
+    })
+    const result = await locateLayerOnArtwork(deps, {
+      documentId: 'doc_layers',
+      layerIds: ['l_face', 'l_selection'],
+      maskAssetId: 'ast_mask'
+    })
+    // 两层包围盒并集 [30,60)×[10,40) 面积 900，占画布 0.09。
+    expect(result.insideRatio).toBe(0.09)
+    expect(result.outsideRatio).toBe(0.91)
+  })
+
+  it('renders the selection and layer boxes onto the artwork', async () => {
+    const { deps, assets } = depsWith({
+      preparation: { boardArtAssetId: 'ast_art' }
+    })
+    assets.assets.set('ast_mask', {
+      bytes: await solidPng(100, 100),
+      mediaType: 'image/png',
+      width: 100,
+      height: 100
+    })
+    assets.assets.set('ast_art', {
+      bytes: await solidPng(100, 100),
+      mediaType: 'image/png',
+      width: 100,
+      height: 100
+    })
+    const result = await locateLayerOnArtwork(deps, {
+      documentId: 'doc_layers',
+      layerIds: ['l_face'],
+      maskAssetId: 'ast_mask'
+    })
+    expect(result.sourceArtAssetId).toBe('ast_art')
+    expect(result.overlayAssetId).not.toBeNull()
+    expect(result.width).toBe(100)
+    expect(result.height).toBe(100)
+    // 叠加图必须入库且是 PNG，卡片与下一轮请求才拿得到。
+    const overlay = assets.assets.get(result.overlayAssetId!)
+    expect(overlay?.mediaType).toBe('image/png')
+  })
+
+  it('rejects a mask that does not match the canvas size', async () => {
+    const { deps, assets } = depsWith({ preparation: null })
+    assets.assets.set('ast_mask', {
+      bytes: await solidPng(20, 20),
+      mediaType: 'image/png',
+      width: 20,
+      height: 20
+    })
     await expect(
       locateLayerOnArtwork(deps, {
         documentId: 'doc_layers',
         layerIds: ['l_face'],
-        maskAssetId: 'ast_mask',
-        selectionLayerId: 'l_selection'
+        maskAssetId: 'ast_mask'
       })
     ).rejects.toMatchObject({
       code: 'REQUEST_INVALID',
-      details: { reason: expect.stringContaining('selection layer size') }
+      details: { reason: expect.stringContaining('canvas size') }
     })
   })
 

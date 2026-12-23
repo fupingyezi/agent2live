@@ -174,37 +174,20 @@ async function openLayerPixels(deps: LayerSplitOperatorDeps, layer: LayerSplitLa
   return image
 }
 
-function resolveMaskGeometry(
-  state: Live2DLayerDocumentState,
-  layer: LayerSplitLayer,
-  input: LayerIntersectMaskInput,
-  mask: RgbaImage
-): { selectionOriginX: number; selectionOriginY: number } {
-  if (input.selectionLayerId === null) return { selectionOriginX: 0, selectionOriginY: 0 }
-  const selectionLayer = state.items.find((item) => item.id === input.selectionLayerId)
-  if (!selectionLayer) {
-    splitFail('LAYER_OPERATION_INVALID', `selection layer is not in the document: ${input.selectionLayerId}`)
-  }
-  const width = selectionLayer.bbox[2] - selectionLayer.bbox[0]
-  const height = selectionLayer.bbox[3] - selectionLayer.bbox[1]
-  if (mask.width !== width || mask.height !== height) {
+/** 选区 mask 使用文档坐标，尺寸必须等于画布。 */
+function requireCanvasMask(state: Live2DLayerDocumentState, mask: RgbaImage): void {
+  if (mask.width !== state.width || mask.height !== state.height) {
     splitFail(
       'ASSET_INVALID',
-      `selection mask ${mask.width}x${mask.height} does not match selection layer size ${width}x${height}`
+      `document selection mask ${mask.width}x${mask.height} does not match the canvas size ${state.width}x${state.height}`
     )
   }
-  return { selectionOriginX: selectionLayer.bbox[0], selectionOriginY: selectionLayer.bbox[1] }
 }
 
-function localCoordsOf(
-  maskX: number,
-  maskY: number,
-  selectionOrigin: { selectionOriginX: number; selectionOriginY: number },
-  layer: LayerSplitLayer
-): { x: number; y: number } {
+function localCoordsOf(maskX: number, maskY: number, layer: LayerSplitLayer): { x: number; y: number } {
   return {
-    x: maskX + selectionOrigin.selectionOriginX - layer.originX,
-    y: maskY + selectionOrigin.selectionOriginY - layer.originY
+    x: maskX - layer.originX,
+    y: maskY - layer.originY
   }
 }
 
@@ -252,12 +235,7 @@ interface IntersectionScan {
   bbox: [number, number, number, number]
 }
 
-function scanIntersection(
-  mask: RgbaImage,
-  pixels: RgbaImage,
-  selectionOrigin: { selectionOriginX: number; selectionOriginY: number },
-  layer: LayerSplitLayer
-): IntersectionScan {
+function scanIntersection(mask: RgbaImage, pixels: RgbaImage, layer: LayerSplitLayer): IntersectionScan {
   const output = new Uint8Array(layer.width * layer.height * 4)
   const points = maskPointsOf(mask)
   let insideBox = 0
@@ -267,7 +245,7 @@ function scanIntersection(
   let maxX = -1
   let maxY = -1
   for (const point of points) {
-    const { x, y } = localCoordsOf(point.x, point.y, selectionOrigin, layer)
+    const { x, y } = localCoordsOf(point.x, point.y, layer)
     if (x < 0 || y < 0 || x >= layer.width || y >= layer.height) continue
     insideBox += 1
     if ((pixels.data[(y * layer.width + x) * 4 + 3] ?? 0) === 0) continue
@@ -293,9 +271,9 @@ export async function intersectLayerMask(
   const geometry = layerGeometry(item)
   const layer: LayerSplitLayer = { state, item, ...geometry }
   const mask = await decodePng(deps.assets, input.maskAssetId, 'selection mask')
-  const selectionOrigin = resolveMaskGeometry(state, layer, input, mask)
+  requireCanvasMask(state, mask)
   const pixels = await openLayerPixels(deps, layer)
-  const scan = scanIntersection(mask, pixels, selectionOrigin, layer)
+  const scan = scanIntersection(mask, pixels, layer)
   if (scan.selected === 0) splitFail('NO_REGION', 'selection mask has no selected pixels')
   if (scan.insideBox === 0)
     splitFail('MASK_OUTSIDE', 'selection mask does not overlap the target layer bounds')

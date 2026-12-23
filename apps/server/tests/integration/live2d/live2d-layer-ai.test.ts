@@ -97,7 +97,6 @@ interface Fixture {
   state: Live2DLayerDocumentState
   maskAssetId: string
   maskBytes: Buffer
-  selectionLayerId: string
   targetLayerIds: string[]
   lockedLayerId: string
   previewBytes: Map<string, Buffer>
@@ -257,8 +256,6 @@ async function seedLayerDocument(ctx: TestApp, seed: Live2DM0Seed): Promise<Fixt
     previewBytes,
     bindingReadyPsdAssetId: binding.id,
     bindingReadyHash: sha256Hex(bindingBytes),
-    // mask 是选区图层的本地像素；夹具里所有图层同尺寸，任选 l_face 作为选区图层。
-    selectionLayerId: 'l_face',
     intent: INTENT,
     stateHash: updated.contentHash
   }
@@ -409,8 +406,7 @@ function layerEditStep(
       toolCall('edit-1', 'layer.intersect_mask', {
         documentId: fixture.documentId,
         layerId: 'l_face',
-        maskAssetId: fixture.maskAssetId,
-        selectionLayerId: fixture.selectionLayerId
+        maskAssetId: fixture.maskAssetId
       })
     ])
   }
@@ -704,7 +700,6 @@ async function startViaRoute(
     payload: {
       intent,
       selectionMaskAssetId: fixture.maskAssetId,
-      selectionLayerId: fixture.selectionLayerId,
       targetLayerIds: fixture.targetLayerIds,
       expectedDocumentRowVersion
     }
@@ -745,7 +740,7 @@ function insertCompletedRun(input: InsertRunInput): string {
     documentKind: 'layers',
     intent: fixture.intent,
     selectionMaskAssetId: fixture.maskAssetId,
-    selectionLayerId: fixture.selectionLayerId,
+    selectionLayerId: null,
     targetLayerIds: fixture.targetLayerIds,
     baseRowVersion: fixture.rowVersion,
     baseContentHash: input.baseContentHash ?? fixture.stateHash
@@ -981,19 +976,17 @@ async function assertMinimizedLayerContext(ctx: TestApp, fixture: Fixture): Prom
     { documents: ctx.services.live2dDocuments, assets: ctx.services.assets },
     {
       documentId: fixture.documentId,
-      maskAssetId: fixture.maskAssetId,
-      selectionLayerId: fixture.selectionLayerId
+      maskAssetId: fixture.maskAssetId
     }
   )
-  expect(inspection).toMatchObject({
+  expect(inspection).toEqual({
+    schemaVersion: 'live2d-selection-inspection/1',
     assetId: fixture.maskAssetId,
-    layerId: fixture.selectionLayerId,
     width: 320,
     height: 480,
-    origin: [0, 0],
     bbox: [20, 30, 60, 90],
-    canvasBbox: [20, 30, 60, 90],
-    pixelCount: 2400
+    pixelCount: 2400,
+    coverage: Number((2400 / (320 * 480)).toFixed(6))
   })
   expect(inspection.coverage).toBeCloseTo(2400 / (320 * 480), 5)
   expect(JSON.stringify(inspection)).not.toContain('Uint8Array')
@@ -1087,7 +1080,6 @@ describe('live2d layer optimize runtime', () => {
       payload: {
         intent: '调整整层明暗',
         selectionMaskAssetId: null,
-        selectionLayerId: null,
         targetLayerIds: fixture.targetLayerIds,
         expectedDocumentRowVersion: fixture.rowVersion
       }
@@ -1119,7 +1111,6 @@ describe('live2d layer optimize runtime', () => {
       payload: {
         intent: '调整跨图层选区',
         selectionMaskAssetId: fixture.maskAssetId,
-        selectionLayerId: null,
         targetLayerIds: fixture.targetLayerIds,
         expectedDocumentRowVersion: fixture.rowVersion
       }
@@ -1156,7 +1147,6 @@ describe('live2d layer optimize runtime', () => {
         payload: {
           intent: fixture.intent,
           selectionMaskAssetId: fixture.maskAssetId,
-          selectionLayerId: fixture.selectionLayerId,
           targetLayerIds: fixture.targetLayerIds,
           expectedDocumentRowVersion: 99
         }
@@ -1168,7 +1158,7 @@ describe('live2d layer optimize runtime', () => {
       expect(started.statusCode).toBe(202)
       expect(started.agentRunId).toMatch(/^arun_/)
       const startedRun = await app.services.agent.harness.getRun(started.agentRunId)
-      expect(startedRun?.context).toMatchObject({ selectionLayerId: fixture.selectionLayerId })
+      expect(startedRun?.context).toMatchObject({ selectionLayerId: null })
       const replay = await startViaRoute(fixture, 'layer-agent-success')
       expect(replay.agentRunId).toBe(started.agentRunId)
 
@@ -1352,7 +1342,7 @@ describe('live2d layer optimize runtime', () => {
     }
   })
 
-  it('rejects a selection mask that does not match the selection layer size', async () => {
+  it('rejects a selection mask that does not match the canvas size', async () => {
     const ctx = await layerTestApp()
     const seed = await seedLive2DM0(ctx)
     const fixture = await seedLayerDocument(ctx, seed)
@@ -1365,7 +1355,6 @@ describe('live2d layer optimize runtime', () => {
         payload: {
           intent: fixture.intent,
           selectionMaskAssetId: mask,
-          selectionLayerId: fixture.selectionLayerId,
           targetLayerIds: fixture.targetLayerIds,
           expectedDocumentRowVersion: fixture.rowVersion
         }
@@ -1375,35 +1364,7 @@ describe('live2d layer optimize runtime', () => {
         error: { code: string; details: { reason?: string } }
       }>()
       expect(body.error.code).toBe('REQUEST_INVALID')
-      expect(body.error.details.reason).toContain('does not match the selection layer size')
-    } finally {
-      await ctx.close()
-    }
-  })
-
-  it('rejects a selection layer that is not in the document', async () => {
-    const ctx = await layerTestApp()
-    const seed = await seedLive2DM0(ctx)
-    const fixture = await seedLayerDocument(ctx, seed)
-    try {
-      const response = await ctx.app.inject({
-        method: 'POST',
-        url: `/api/v1/live2d-documents/${fixture.documentId}/layer-agent-runs`,
-        headers: { ...ctx.auth, 'idempotency-key': 'layer-agent-selection-layer' },
-        payload: {
-          intent: fixture.intent,
-          selectionMaskAssetId: fixture.maskAssetId,
-          selectionLayerId: 'l_missing',
-          targetLayerIds: fixture.targetLayerIds,
-          expectedDocumentRowVersion: fixture.rowVersion
-        }
-      })
-      expect(response.statusCode).toBe(400)
-      const body = response.json<{
-        error: { code: string; details: { reason?: string } }
-      }>()
-      expect(body.error.code).toBe('REQUEST_INVALID')
-      expect(body.error.details.reason).toContain('selection layer is not in the document')
+      expect(body.error.details.reason).toContain('canvas size')
     } finally {
       await ctx.close()
     }
@@ -1972,7 +1933,6 @@ describe('live2d layer cut path input', () => {
         payload: {
           intent: '按切分线拆分',
           selectionMaskAssetId: null,
-          selectionLayerId: null,
           cutPath: FACE_CUT_PATH,
           targetLayerIds: fixture.targetLayerIds,
           expectedDocumentRowVersion: fixture.rowVersion
@@ -2016,7 +1976,6 @@ describe('live2d layer cut path input', () => {
           payload: {
             intent: '按切分线拆分',
             selectionMaskAssetId: null,
-            selectionLayerId: null,
             cutPath,
             targetLayerIds: fixture.targetLayerIds,
             expectedDocumentRowVersion: fixture.rowVersion
@@ -2045,7 +2004,6 @@ describe('live2d layer cut path single-agent flow', () => {
         payload: {
           intent: fixture.intent,
           selectionMaskAssetId: null,
-          selectionLayerId: null,
           cutPath: FACE_CUT_PATH,
           targetLayerIds: ['l_face'],
           expectedDocumentRowVersion: fixture.rowVersion
@@ -2098,7 +2056,6 @@ describe('live2d layer cut path single-agent rejection', () => {
         payload: {
           intent: fixture.intent,
           selectionMaskAssetId: null,
-          selectionLayerId: null,
           cutPath: FACE_CUT_PATH,
           targetLayerIds: ['l_face'],
           expectedDocumentRowVersion: fixture.rowVersion
@@ -2122,6 +2079,50 @@ describe('live2d layer cut path single-agent rejection', () => {
       expect(audits.some((entry) => entry.metadata_json.includes('invalid_operations'))).toBe(true)
     } finally {
       await app.close()
+    }
+  })
+})
+
+describe('live2d layer legacy selection positioning', () => {
+  it('omits the locate overlay for legacy runs that did not record the selection layer', async () => {
+    const ctx = await layerTestApp()
+    const seed = await seedLive2DM0(ctx)
+    const fixture = await seedLayerDocument(ctx, seed)
+    try {
+      const preparation = ctx.services.live2dDocuments.get(seed.documentIds.preparation)
+      ctx.services.live2dDocuments.applyEdit(
+        preparation.id,
+        {
+          state: { ...preparation.state, boardArtAssetId: fixture.bindingReadyPsdAssetId },
+          source: 'manual',
+          editRunId: null
+        },
+        preparation.rowVersion,
+        IDS
+      )
+      const missingField = insertCompletedRun({
+        fixture,
+        proposal: proposal(fixture, [{ type: 'rename_layer', layerId: 'l_face', name: '无选区层字段' }])
+      })
+      ctx.db
+        .prepare(
+          `update agent_runs set context_json = json_remove(context_json, '$.input.selectionLayerId') where id = ?`
+        )
+        .run(missingField)
+      const positioned = insertCompletedRun({
+        fixture,
+        proposal: proposal(fixture, [{ type: 'rename_layer', layerId: 'l_body', name: '文档选区' }])
+      })
+      await ctx.services.live2dLayerAgent.reconcile()
+
+      const missingCandidate = ctx.services.live2dEditRuns.findByAgentRunId(missingField)
+      expect(missingCandidate).not.toBeNull()
+      expect(missingCandidate?.evidence).not.toHaveProperty('locateAssetId')
+      expect(missingCandidate?.context).not.toHaveProperty('selectionLayerId')
+      const positionedCandidate = ctx.services.live2dEditRuns.findByAgentRunId(positioned)
+      expect(positionedCandidate?.evidence.locateAssetId).toEqual(expect.any(String))
+    } finally {
+      await ctx.close()
     }
   })
 })

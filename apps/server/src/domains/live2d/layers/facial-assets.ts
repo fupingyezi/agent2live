@@ -165,7 +165,7 @@ export async function compositeDocumentRaw(input: {
 }): Promise<RawImage> {
   const { state } = input
   const out = Buffer.alloc(state.width * state.height * 4)
-  const stateLayerIds = new Set((state.layerStates ?? []).flatMap((layerState) => layerState.showLayerIds))
+  const stateLayerIds = new Set(state.layerStates.flatMap((layerState) => layerState.showLayerIds))
   for (const item of state.items) {
     if (!item.visible || item.opacity <= 0) continue
     if (item.source?.kind === 'layer_state' || stateLayerIds.has(item.id)) continue

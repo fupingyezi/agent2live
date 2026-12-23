@@ -77,7 +77,7 @@ export const FacialPartsEditor: React.FC<FacialPartsEditorProps> = ({
   if (parts === null || edits === null) return null
   const original = editsFromParts(parts.parts)
   const dirtyParts = !editsEqual(edits, original)
-  const stateLayerIds = new Set((state.layerStates ?? []).flatMap((layerState) => layerState.showLayerIds))
+  const stateLayerIds = new Set(state.layerStates.flatMap((layerState) => layerState.showLayerIds))
   const baseLayers = state.items.filter(
     (item) => item.source?.kind !== 'layer_state' && !stateLayerIds.has(item.id)
   )

@@ -523,7 +523,6 @@ function layerMockContext(request: ChatRequest): Record<string, unknown> | null 
     documentKind: 'layers',
     intent,
     selectionMaskAssetId: optionalLine(text, 'selectionMaskAssetId'),
-    selectionLayerId: optionalLine(text, 'selectionLayerId'),
     targetLayerIds,
     baseRowVersion,
     baseContentHash

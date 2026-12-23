@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  layerIntersectMaskInputSchema,
   layerValidateInputSchema,
   layerValidateResultSchema,
   startLive2DLayerAgentRunInputSchema,
@@ -17,12 +18,10 @@ describe('startLive2DLayerAgentRunInputSchema', () => {
     expect(
       startLive2DLayerAgentRunInputSchema.parse({
         ...baseInput,
-        selectionMaskAssetId: null,
-        selectionLayerId: null
+        selectionMaskAssetId: null
       })
     ).toMatchObject({
       selectionMaskAssetId: null,
-      selectionLayerId: null,
       targetLayerIds: ['face', 'body']
     })
   })
@@ -32,36 +31,60 @@ describe('startLive2DLayerAgentRunInputSchema', () => {
       startLive2DLayerAgentRunInputSchema.parse({
         ...baseInput,
         targetLayerIds: [],
-        selectionMaskAssetId: null,
-        selectionLayerId: null
+        selectionMaskAssetId: null
       })
     ).toMatchObject({ targetLayerIds: [] })
   })
 
-  it('still accepts a layer-local pixel selection', () => {
+  it('accepts a document-space selection mask', () => {
     expect(
       startLive2DLayerAgentRunInputSchema.parse({
         ...baseInput,
-        selectionMaskAssetId: 'ast_mask',
-        selectionLayerId: 'face'
+        selectionMaskAssetId: 'ast_mask'
       })
     ).toMatchObject({
-      selectionMaskAssetId: 'ast_mask',
-      selectionLayerId: 'face'
+      selectionMaskAssetId: 'ast_mask'
     })
   })
+})
 
-  it('accepts a document-space mask without a selection layer', () => {
-    expect(
+describe('document-space selection inputs', () => {
+  it('rejects the retired selectionLayerId request field', () => {
+    expect(() =>
       startLive2DLayerAgentRunInputSchema.parse({
         ...baseInput,
         selectionMaskAssetId: 'ast_mask',
         selectionLayerId: null
       })
-    ).toMatchObject({
-      selectionMaskAssetId: 'ast_mask',
-      selectionLayerId: null
+    ).toThrow()
+    expect(() =>
+      startLive2DLayerAgentRunInputSchema.parse({
+        ...baseInput,
+        selectionMaskAssetId: null
+      })
+    ).not.toThrow()
+  })
+
+  it('rejects selectionLayerId on the mask intersection tool input', () => {
+    expect(
+      layerIntersectMaskInputSchema.parse({
+        documentId: 'doc_layers',
+        layerId: 'l_face',
+        maskAssetId: 'ast_mask'
+      })
+    ).toEqual({
+      documentId: 'doc_layers',
+      layerId: 'l_face',
+      maskAssetId: 'ast_mask'
     })
+    expect(() =>
+      layerIntersectMaskInputSchema.parse({
+        documentId: 'doc_layers',
+        layerId: 'l_face',
+        maskAssetId: 'ast_mask',
+        selectionLayerId: null
+      })
+    ).toThrow()
   })
 })
 

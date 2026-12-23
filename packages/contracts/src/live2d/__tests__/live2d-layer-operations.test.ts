@@ -38,6 +38,8 @@ function layerDocument(): Live2DLayerDocumentState {
     width: 100,
     height: 200,
     bindingReadyPsdAssetId: 'psd_source',
+    previewSpace: 'document',
+    layerStates: [],
     items: [
       layerItem(),
       layerItem({ id: 'l2', name: 'face', role: 'face' }),
@@ -521,7 +523,7 @@ describe('remove_layer and layer states', () => {
   it('drops a state whose only visible layer is removed', () => {
     const next = applyLayerOperations(stateDocument(), [{ type: 'remove_layer', layerId: 'l5' }])
     expect(next.items.some((item) => item.id === 'l5')).toBe(false)
-    expect(next.layerStates).toBeUndefined()
+    expect(next.layerStates).toEqual([])
     expect(live2dLayerDocumentStateSchema.safeParse(next).success).toBe(true)
   })
 

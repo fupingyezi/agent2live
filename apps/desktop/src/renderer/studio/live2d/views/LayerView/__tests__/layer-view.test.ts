@@ -404,6 +404,20 @@ describe('candidate previews', () => {
     expect(previews?.layers[0]?.frame).toEqual({ left: 0.25, top: 0.125, width: 0.5, height: 0.5 })
   })
 
+  it('uses layer-sized frames for pixel layers inside a document-space document', () => {
+    const base = layerState()
+    const items = (base.items as Array<Record<string, unknown>>).map((item, index) => ({
+      ...item,
+      bbox: [256, 128, 768, 640],
+      ...(index === 0 ? { pixelAssetId: 'ast_pixels_body' } : {})
+    }))
+    const previews = layerCandidatePreviews(
+      candidate({ candidateState: { ...base, previewSpace: 'document', items } })
+    )
+    expect(previews?.layers[0]?.frame).toEqual({ left: 0.25, top: 0.125, width: 0.5, height: 0.5 })
+    expect(previews?.layers[1]?.frame).toEqual({ left: 0, top: 0, width: 1, height: 1 })
+  })
+
   it('omits the composite preview when every candidate asset belongs to a layer', () => {
     const previews = layerCandidatePreviews(
       candidate({ afterAssetIds: ['ast_layer_body', 'ast_layer_face', 'ast_layer_eyes', 'ast_layer_mouth'] })

@@ -2,7 +2,6 @@ import {
   live2dLayerDocumentStateSchema,
   live2dRigDocumentStateSchema,
   markRigBound,
-  normalizeLive2DRigDocumentState,
   validateRigDocument,
   type Live2DLayerDocumentState,
   type Live2DLayerDocumentItem,
@@ -323,7 +322,8 @@ export function handoffGate(
 
 export function readRigDocumentState(document: Live2DDocumentDto | null): Live2DRigDocumentState | null {
   if (document === null) return null
-  return normalizeLive2DRigDocumentState(document.state)
+  const parsed = live2dRigDocumentStateSchema.safeParse(document.state)
+  return parsed.success ? parsed.data : null
 }
 
 export function readRigLayerState(document: Live2DDocumentDto | null): Live2DLayerDocumentState | null {

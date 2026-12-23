@@ -25,8 +25,7 @@ skill。
 
 - `document.read`：读取当前图层索引、包围盒、可见性、锁定与缩略图引用；传 `operations` 可查看
   套用候选操作后的候选状态。
-- `selection.inspect`：检查选区 mask 的尺寸、包围盒与覆盖率；`selectionLayerId` 为空时 mask 使用
-  文档坐标。
+- `selection.inspect`：检查文档坐标选区 mask 的尺寸、包围盒与覆盖率；mask 尺寸必须等于画布。
 - `layer.locate`：在原画上叠加图层包围盒与选区遮罩，返回合成图与内外比例；传 `operations` 可定位
   候选新增或替换后的图层。
 - `layer.reference`：按可选区域裁剪分层用原画，返回可查看的原画参考资产与原始尺寸；只登记
@@ -82,8 +81,8 @@ skill。
 
 ## 选区与锁定规则
 
-- 选区 mask 是选区图层（`selectionLayerId`）的本地像素；调用 `layer.locate`、
-  `layer.intersect_mask` 时连同选区 mask 一起传入 `selectionLayerId`，工具会映射到画布坐标。
+- 选区 mask 始终使用文档坐标，尺寸等于整张画布；调用 `layer.locate`、`layer.intersect_mask`
+  时直接传入 `maskAssetId`，工具按目标图层原点换算到局部坐标。
 - 选区引导分界位置，允许按参照物轮廓扩展到选区之外；存在用户切分线时，切分线是权威边界。
 - 有目标图层时默认只修改目标图层；修改其他图层属于需要注意的范围外改动，应说明原因并写入摘要。
   目标范围外的操作在 `layer.validate` 中会以 warning 返回，最终仍由用户决定是否接受。

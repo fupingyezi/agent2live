@@ -87,7 +87,7 @@ function isStateOnly(item: Live2DLayerDocumentItem): boolean {
 
 function isStateOnlyIn(state: Live2DLayerDocumentState, item: Live2DLayerDocumentItem): boolean {
   if (isStateOnly(item)) return true
-  return (state.layerStates ?? []).some((layerState) => layerState.showLayerIds.includes(item.id))
+  return state.layerStates.some((layerState) => layerState.showLayerIds.includes(item.id))
 }
 
 function baseLayersOf(state: Live2DLayerDocumentState): Live2DLayerDocumentItem[] {

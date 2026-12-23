@@ -83,9 +83,7 @@ export interface FacialDependencyInput {
 
 /** 依赖指纹覆盖画布、非状态层顺序与像素/预览内容标识，以及分组版本。 */
 export function facialDependencyFingerprint(input: FacialDependencyInput): string {
-  const stateLayerIds = new Set(
-    (input.state.layerStates ?? []).flatMap((layerState) => layerState.showLayerIds)
-  )
+  const stateLayerIds = new Set(input.state.layerStates.flatMap((layerState) => layerState.showLayerIds))
   const layers = input.state.items
     .filter((item) => item.source?.kind !== 'layer_state' && !stateLayerIds.has(item.id))
     .map((item) => ({

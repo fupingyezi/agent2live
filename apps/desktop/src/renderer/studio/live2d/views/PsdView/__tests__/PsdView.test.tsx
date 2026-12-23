@@ -877,7 +877,6 @@ describe('PsdView', () => {
       expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
         intent: '让脸更柔和',
         selectionMaskAssetId: 'mask-asset',
-        selectionLayerId: null,
         targetLayerIds: ['face'],
         expectedDocumentRowVersion: 4
       })
@@ -904,7 +903,6 @@ describe('PsdView', () => {
       expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
         intent: '整理整张图的图层',
         selectionMaskAssetId: null,
-        selectionLayerId: null,
         targetLayerIds: [],
         expectedDocumentRowVersion: 4
       })
@@ -933,7 +931,6 @@ describe('PsdView', () => {
       expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
         intent: '调整整层明暗',
         selectionMaskAssetId: null,
-        selectionLayerId: null,
         targetLayerIds: ['face', 'body'],
         expectedDocumentRowVersion: 4
       })
@@ -961,7 +958,6 @@ describe('PsdView', () => {
       expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
         intent: '跨层调整',
         selectionMaskAssetId: 'mask-asset',
-        selectionLayerId: null,
         targetLayerIds: ['face', 'body'],
         expectedDocumentRowVersion: 4
       })
@@ -999,7 +995,7 @@ describe('PsdView', () => {
     fireEvent.pointerUp(canvas, { pointerId: 1 })
 
     const selection = usePsdStore.getState().selection
-    expect(selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(selection).toMatchObject({ width: 32, height: 32 })
     expect(selection?.mask[21 * 32 + 12]).toBe(1)
     expect(selection?.mask[20 * 32 + 10]).toBe(0)
     const selectionStatus = screen.getByTestId('psd-selection-status')
@@ -1125,7 +1121,7 @@ describe('PsdView', () => {
     fireEvent.pointerMove(canvas, { clientX: 20, clientY: 20, pointerId: 1 })
     fireEvent.pointerUp(canvas, { pointerId: 1 })
 
-    expect(usePsdStore.getState().selection).toMatchObject({ layerId: null, width: 32, height: 32 })
+    expect(usePsdStore.getState().selection).toMatchObject({ width: 32, height: 32 })
   })
 
   it('keeps the layer assistant input free of redundant placeholder and hint text', async () => {
@@ -1428,7 +1424,6 @@ describe('PsdView cut path', () => {
       expect(mutationApi.startLayerAgentRun).toHaveBeenCalledWith('doc-layers', {
         intent: '按切分线拆分',
         selectionMaskAssetId: null,
-        selectionLayerId: null,
         cutPath: {
           targetLayerId: 'body',
           points: [

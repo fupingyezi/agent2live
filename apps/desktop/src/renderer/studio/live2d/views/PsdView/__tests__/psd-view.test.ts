@@ -72,6 +72,8 @@ function state(items: Live2DLayerDocumentItem[] = requiredItems()): Live2DLayerD
     width: 32,
     height: 32,
     bindingReadyPsdAssetId: 'psd-asset',
+    previewSpace: 'document',
+    layerStates: [],
     items,
     validation: { passed: true, blockers: [], warnings: [] }
   }
@@ -120,7 +122,7 @@ function candidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRunDto 
 }
 
 function selection(mask: number[], width: number, height: number): PsdSelection {
-  return { layerId: 'face', width, height, mask: Uint8Array.from(mask) }
+  return { width, height, mask: Uint8Array.from(mask) }
 }
 
 describe('canvas coordinate mapping', () => {
@@ -514,7 +516,7 @@ describe('layer candidate diff counts', () => {
 describe('selection intersections', () => {
   it('counts other layers whose document bbox overlaps the selection bbox', () => {
     const selectionMask = new Uint8Array(8 * 4).fill(1)
-    expect(layerSelectionIntersectionCount(state(), selection(Array.from(selectionMask), 8, 4))).toBe(3)
+    expect(layerSelectionIntersectionCount(state(), selection(Array.from(selectionMask), 8, 4))).toBe(4)
   })
 })
 

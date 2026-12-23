@@ -37,6 +37,17 @@ export interface AssetServiceDeps {
   clock: Clock
 }
 
+interface AssetProvenanceInput {
+  originalName: string | null
+  sourceKind: 'upload' | 'ai_generated'
+  sourceRef: string | null
+  modelRef: string | null
+  license: string | null
+  consent: string | null
+  requestId: string
+  traceId: string
+}
+
 export class AssetService {
   constructor(private readonly deps: AssetServiceDeps) {}
 
@@ -83,6 +94,41 @@ export class AssetService {
     })
   }
 
+  /** 迁移等内部链路已解码并验证尺寸的 PNG 直接登记，跳过重复的图像格式探测。 */
+  ingestVerifiedPng(input: {
+    bytes: Buffer
+    width: number
+    height: number
+    sourceRef: string
+    modelRef: string
+    requestId?: string
+    traceId?: string
+  }): AssetIngestResult {
+    if (
+      !Number.isInteger(input.width) ||
+      !Number.isInteger(input.height) ||
+      input.width <= 0 ||
+      input.height <= 0 ||
+      input.bytes.length === 0
+    ) {
+      throw new AppError('ASSET_INVALID', { reasons: ['verified PNG dimensions are invalid'] })
+    }
+    return this.persistAsset(
+      input.bytes,
+      { mediaType: 'image/png', width: input.width, height: input.height },
+      {
+        originalName: null,
+        sourceKind: 'ai_generated',
+        sourceRef: input.sourceRef,
+        modelRef: input.modelRef,
+        license: null,
+        consent: null,
+        requestId: input.requestId ?? 'system',
+        traceId: input.traceId ?? 'system'
+      }
+    )
+  }
+
   private async ingest(input: {
     bytes: Buffer
     declaredMime?: string
@@ -118,7 +164,15 @@ export class AssetService {
       }
       throw error
     }
-    const blob = this.deps.blobs.put(input.bytes)
+    return this.persistAsset(input.bytes, inspection, input)
+  }
+
+  private persistAsset(
+    bytes: Buffer,
+    inspection: ImageInspection,
+    input: AssetProvenanceInput
+  ): AssetIngestResult {
+    const blob = this.deps.blobs.put(bytes)
     const existing = this.deps.db.prepare('select * from assets where sha256 = ?').get(blob.sha256) as
       | AssetRow
       | undefined
@@ -126,6 +180,14 @@ export class AssetService {
       this.appendProvenance(existing.id, input)
       return { asset: toAssetDto(existing), created: false }
     }
+    return this.insertNewAsset(blob, inspection, input)
+  }
+
+  private insertNewAsset(
+    blob: { sha256: string; storageKey: string; byteSize: number },
+    inspection: ImageInspection,
+    input: AssetProvenanceInput
+  ): AssetIngestResult {
     return withEvents(this.deps.db, this.deps.events, (events) => {
       const id = newId('asset')
       const now = this.deps.clock.now()
@@ -190,17 +252,7 @@ export class AssetService {
     })
   }
 
-  private appendProvenance(
-    assetId: string,
-    input: {
-      originalName: string | null
-      sourceKind: string
-      sourceRef: string | null
-      modelRef: string | null
-      license: string | null
-      consent: string | null
-    }
-  ): void {
+  private appendProvenance(assetId: string, input: AssetProvenanceInput): void {
     this.deps.db
       .prepare(
         `insert into asset_provenance (id, asset_id, source_kind, original_name, source_ref, license, consent, model_ref, created_at)

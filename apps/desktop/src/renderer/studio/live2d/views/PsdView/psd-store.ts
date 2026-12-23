@@ -39,9 +39,8 @@ export interface PsdStoreCallbacks {
   redo: PsdHistoryAction
 }
 
-/** 选区使用文档坐标；layerId 只保留给旧调用，新的画布选区以 null 表示跨图层文档空间。 */
+/** 选区统一使用文档坐标：mask 尺寸始终等于画布，可跨层覆盖任意图层。 */
 export interface PsdSelection {
-  layerId: string | null
   width: number
   height: number
   mask: Uint8Array
@@ -87,10 +86,6 @@ export interface PsdStoreState {
   commitBatch(): Promise<boolean>
   undo(): Promise<boolean>
   redo(): Promise<boolean>
-}
-
-function layerSize(layer: Live2DLayerDocumentItem): { width: number; height: number } {
-  return { width: layer.bbox[2] - layer.bbox[0], height: layer.bbox[3] - layer.bbox[1] }
 }
 
 function bboxEqual(left: readonly number[], right: readonly number[]): boolean {
@@ -158,16 +153,8 @@ function reconcileSelection(
   state: Live2DLayerDocumentState | null
 ): PsdSelection | null {
   if (selection === null || state === null) return null
-  if (selection.layerId === null) {
-    if (selection.width !== state.width || selection.height !== state.height) return null
-    if (selection.mask.length !== state.width * state.height) return null
-    return selection
-  }
-  const layer = state.items.find((item) => item.id === selection.layerId)
-  if (layer === undefined) return null
-  const { width, height } = layerSize(layer)
-  if (selection.width !== width || selection.height !== height) return null
-  if (selection.mask.length !== width * height) return null
+  if (selection.width !== state.width || selection.height !== state.height) return null
+  if (selection.mask.length !== state.width * state.height) return null
   return selection
 }
 
@@ -185,26 +172,15 @@ function translateSelection(selection: PsdSelection, deltaX: number, deltaY: num
       mask[targetRow * selection.width + targetColumn] = 1
     }
   }
-  return { layerId: selection.layerId, width: selection.width, height: selection.height, mask }
+  return { width: selection.width, height: selection.height, mask }
 }
 
 function assertSelection(state: Live2DLayerDocumentState, selection: PsdSelection): void {
   if (selection.mask.length !== selection.width * selection.height) {
     throw new Error('selection mask length does not match its dimensions')
   }
-  if (selection.layerId === null) {
-    if (selection.width !== state.width || selection.height !== state.height) {
-      throw new Error('document selection mask must match the canvas size')
-    }
-    return
-  }
-  const layer = state.items.find((item) => item.id === selection.layerId)
-  if (layer === undefined) {
-    throw new Error(`selection layer is not in the document: ${selection.layerId}`)
-  }
-  const { width, height } = layerSize(layer)
-  if (selection.width !== width || selection.height !== height) {
-    throw new Error('selection mask must match the layer size')
+  if (selection.width !== state.width || selection.height !== state.height) {
+    throw new Error('selection mask must match the canvas size')
   }
 }
 
@@ -387,7 +363,6 @@ export const usePsdStore = create<PsdStoreState>((set, get) => {
       assertSelection(draft, selection)
       set({
         selection: {
-          layerId: selection.layerId,
           width: selection.width,
           height: selection.height,
           mask: new Uint8Array(selection.mask)

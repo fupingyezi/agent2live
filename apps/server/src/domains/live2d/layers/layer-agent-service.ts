@@ -88,37 +88,18 @@ function validateStartSelectionMask(
   state: Live2DLayerDocumentState,
   input: StartLive2DLayerAgentRunInput
 ): void {
-  if (input.selectionMaskAssetId === null && input.selectionLayerId !== null) {
-    throw new AppError('REQUEST_INVALID', {
-      reason: 'selectionLayerId cannot be present without a selection mask'
-    })
-  }
   if (input.selectionMaskAssetId === null) return
   const mask = assets.getAsset(input.selectionMaskAssetId)
   if (!mask.mediaType.startsWith('image/')) {
     throw new AppError('REQUEST_INVALID', { reason: 'selection mask must be an image asset' })
   }
-  // 有 selectionLayerId 时兼容旧版图层局部 mask；为空时 mask 直接使用文档坐标。
-  const selectionLayer =
-    input.selectionLayerId === null
-      ? null
-      : (state.items.find((item) => item.id === input.selectionLayerId) ?? null)
-  if (input.selectionLayerId !== null && selectionLayer === null) {
-    throw new AppError('REQUEST_INVALID', {
-      reason: `selection layer is not in the document: ${input.selectionLayerId}`.slice(0, 200)
-    })
-  }
-  const selectionWidth =
-    selectionLayer === null ? state.width : selectionLayer.bbox[2] - selectionLayer.bbox[0]
-  const selectionHeight =
-    selectionLayer === null ? state.height : selectionLayer.bbox[3] - selectionLayer.bbox[1]
   if (
     mask.width !== null &&
     mask.height !== null &&
-    (mask.width !== selectionWidth || mask.height !== selectionHeight)
+    (mask.width !== state.width || mask.height !== state.height)
   ) {
     throw new AppError('REQUEST_INVALID', {
-      reason: `selection mask ${mask.width}x${mask.height} does not match the selection layer size ${selectionWidth}x${selectionHeight}`
+      reason: `document selection mask ${mask.width}x${mask.height} does not match the canvas size ${state.width}x${state.height}`
     })
   }
 }
@@ -173,7 +154,7 @@ function facialPlanForRun(
     explicitActions: input.actions ?? [],
     ...(input.onlyActions === true ? { onlyExplicitActions: true } : {}),
     ...(input.basePose === undefined ? {} : { basePose: input.basePose }),
-    confirmedStates: state.layerStates ?? [],
+    confirmedStates: state.layerStates,
     references: preparation.boardReferenceAssets
   })
   if (plan.items.length > FACIAL_EXPRESSION_PLAN_MAX_ITEMS) {
@@ -248,7 +229,7 @@ export class LayerAgentService {
       intent,
       cutPath,
       selectionMaskAssetId: input.selectionMaskAssetId,
-      selectionLayerId: input.selectionLayerId,
+      selectionLayerId: null,
       // 原画锚点只在运行创建时解析一次：中途被替换也不会改变对齐基准。
       ...(sourceArtAssetId === null ? {} : { sourceArtAssetId }),
       targetLayerIds,

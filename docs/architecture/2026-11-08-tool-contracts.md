@@ -319,7 +319,10 @@ issues 回到同一上下文，模型自行修正后输出 `live2d-layer-agent-p
 预览渲染与审计。候选接受只校验 `preview_ready`、基底 hash/row version、candidateState schema 与
 状态 CAS；内部质量提示不阻断用户接受，也不在候选卡展示。
 
-选区是引导锚点而非切割边界；用户提供冻结切分线时只能调用 `layer.split_by_path`，并要求前片替换
+选区 mask 统一使用文档坐标（尺寸等于画布），`selection.inspect`、`layer.locate` 与
+`layer.intersect_mask` 不再接受选区图层字段；分解候选证据包含提供方版本与当前执行耗时，
+部署 revision 只在提供方未报告时缺省。选区是引导锚点而非切割边界；用户提供冻结切分线时只能调用
+`layer.split_by_path`，并要求前片替换
 原层、后片作为 `role: other` 新层紧邻位于前片下方。算子失败码
 （`CUT_PATH_*`、`NO_REFERENCE_CONTOUR`、`BOUNDARY_INVALID`、`MISSING_PIXELS_UNSUPPORTED`、
 `LAYER_SPLIT_UNSUPPORTED`、`NO_REGION`、`MASK_OUTSIDE`、`ASSET_INVALID`、

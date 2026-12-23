@@ -42,8 +42,8 @@ interface LayerAgentRunContext {
   intent: string
   cutPath: Live2DLayerCutPath | null
   selectionMaskAssetId: string | null
-  /** 旧运行没有记录选区图层时仍可收尾，只是不出定位叠加图。 */
-  selectionLayerId: string | null
+  /** 只有显式 null 才证明选区使用文档坐标；旧运行未记录该字段时不生成定位叠加图。 */
+  selectionLayerPositioned: boolean
   targetLayerIds: string[]
   baseContentHash: string
 }
@@ -185,7 +185,7 @@ export class LayerAgentAdapter {
     return {
       projectVersionId: expected.projectVersionId,
       selectionMaskAssetId: expected.selectionMaskAssetId,
-      ...(expected.selectionLayerId === null ? {} : { selectionLayerId: expected.selectionLayerId }),
+      ...(expected.selectionLayerPositioned ? { selectionLayerId: null } : {}),
       targetLayerIds: expected.targetLayerIds,
       ...(expected.cutPath === null
         ? {}
@@ -220,15 +220,14 @@ export class LayerAgentAdapter {
 
   /** 定位图只是卡片上的位置参考：原画缺失或渲染失败都按无图处理，不影响候选落库。 */
   private async locateEvidence(documentId: string, expected: LayerAgentRunContext): Promise<string | null> {
-    if (expected.selectionMaskAssetId === null) return null
+    if (expected.selectionMaskAssetId === null || !expected.selectionLayerPositioned) return null
     try {
       const located = await locateLayerOnArtwork(
         { documents: this.deps.documents, assets: this.deps.assets },
         {
           documentId,
           layerIds: expected.targetLayerIds,
-          maskAssetId: expected.selectionMaskAssetId,
-          selectionLayerId: expected.selectionLayerId
+          maskAssetId: expected.selectionMaskAssetId
         }
       )
       return located.overlayAssetId
@@ -251,7 +250,9 @@ export class LayerAgentAdapter {
     const projectVersionId = stringOf(context.projectVersionId)
     const intent = stringOf(context.intent)
     const selectionMaskAssetId = stringOf(context.selectionMaskAssetId)
-    const selectionLayerId = stringOf(context.selectionLayerId)
+    // 只有显式 null 的选区图层字段才表示文档坐标；缺失字段或旧局部 mask id 都不能安全定位。
+    const selectionLayerPositioned =
+      Object.hasOwn(context, 'selectionLayerId') && context.selectionLayerId === null
     let cutPath: Live2DLayerCutPath | null = null
     if (context.cutPath !== undefined && context.cutPath !== null) {
       const parsedCutPath = live2dLayerCutPathSchema.safeParse(context.cutPath)
@@ -275,7 +276,7 @@ export class LayerAgentAdapter {
       intent,
       cutPath,
       selectionMaskAssetId,
-      selectionLayerId,
+      selectionLayerPositioned,
       targetLayerIds,
       baseContentHash
     }

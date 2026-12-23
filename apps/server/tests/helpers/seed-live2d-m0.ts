@@ -1,4 +1,4 @@
-import { hashCanonical, newId, type AssetDto } from '@agent2live/contracts'
+import { createLive2DRigDocumentState, hashCanonical, newId, type AssetDto } from '@agent2live/contracts'
 import { hashLive2DDocumentState } from '../../src/domains/live2d/state'
 import type { RequestIds } from '../../src/platform/services/request-ids'
 import type { TestApp } from './app'
@@ -91,6 +91,31 @@ function rowVersion(ctx: TestApp, table: 'art_projects' | 'live2d_projects', id:
   return row.row_version
 }
 
+function insertSeedDocuments(
+  ctx: TestApp,
+  versionId: string,
+  documentIds: Live2DM0SeedDocumentIds,
+  now: number
+): void {
+  const insertDocument = ctx.db.prepare(
+    `insert into live2d_documents
+     (id, live2d_project_version_id, kind, state_json, content_hash, created_at, updated_at, row_version)
+     values (?, ?, ?, ?, ?, ?, ?, 1)`
+  )
+  for (const kind of DOCUMENT_KINDS) {
+    const state = kind === 'rig' ? createLive2DRigDocumentState() : {}
+    insertDocument.run(
+      documentIds[kind],
+      versionId,
+      kind,
+      JSON.stringify(state),
+      hashLive2DDocumentState(state),
+      now,
+      now
+    )
+  }
+}
+
 export async function seedLive2DM0(ctx: TestApp): Promise<Live2DM0Seed> {
   const character = ctx.services.characters.create({ title: 'Live2D 测试角色' }, SEED_CONTEXT)
   const primary = ctx.services.projects.create(character.id, { title: '主立绘项目' }, SEED_CONTEXT)
@@ -175,15 +200,7 @@ export async function seedLive2DM0(ctx: TestApp): Promise<Live2DM0Seed> {
          values (?, ?, null, ?, 1, 'preparation', ?, ?, 1)`
       )
       .run(live2dProjectVersionId, live2dProjectId, primarySecond.id, now, now)
-    const insertDocument = ctx.db.prepare(
-      `insert into live2d_documents
-       (id, live2d_project_version_id, kind, state_json, content_hash, created_at, updated_at, row_version)
-       values (?, ?, ?, '{}', ?, ?, ?, 1)`
-    )
-    const contentHash = hashLive2DDocumentState({})
-    for (const kind of DOCUMENT_KINDS) {
-      insertDocument.run(documentIds[kind], live2dProjectVersionId, kind, contentHash, now, now)
-    }
+    insertSeedDocuments(ctx, live2dProjectVersionId, documentIds, now)
     ctx.db
       .prepare(
         `update live2d_projects

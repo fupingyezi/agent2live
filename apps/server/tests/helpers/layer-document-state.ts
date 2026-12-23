@@ -12,6 +12,8 @@ export function validLayerDocumentState(overrides: Record<string, unknown> = {})
     width: 64,
     height: 64,
     bindingReadyPsdAssetId: 'psd_asset',
+    previewSpace: 'document',
+    layerStates: [],
     items: roles.map((role) => ({
       id: `l_${role}`,
       name: role,

@@ -44,6 +44,8 @@ function layerState(overrides: Partial<Live2DLayerDocumentState> = {}): Live2DLa
     width: 1024,
     height: 768,
     bindingReadyPsdAssetId: PSD_ASSET_ID,
+    previewSpace: 'layer',
+    layerStates: [],
     items: [
       {
         id: 'layer_face',
@@ -658,7 +660,7 @@ describe('rigPartRows', () => {
 })
 
 describe('readRigDocumentState and probe identity', () => {
-  it('normalizes dependency-only rig state and rejects malformed state', () => {
+  it('parses current rig state and rejects malformed or dependency-only state', () => {
     const document = documentOf(
       'doc_rig',
       'rig',
@@ -671,15 +673,7 @@ describe('readRigDocumentState and probe identity', () => {
       readRigDocumentState(
         documentOf('doc_rig', 'rig', { needsRebind: true, sourceLayerContentHash: LAYER_HASH }, LAYER_HASH, 4)
       )
-    ).toMatchObject({
-      schema: 'live2d-rig-document/1',
-      needsRebind: true,
-      sourceLayerContentHash: null,
-      parameters: [],
-      parts: [],
-      deformers: [],
-      physics: null
-    })
+    ).toBeNull()
     expect(readRigDocumentState(documentOf('doc_rig', 'rig', { schema: 'wrong' }, LAYER_HASH, 4))).toBeNull()
   })
 

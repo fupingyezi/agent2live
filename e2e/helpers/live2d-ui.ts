@@ -254,16 +254,15 @@ async function seedPsdCandidate(api: ApiClient): Promise<Live2DUIState> {
   const layerState = parseLayerState(layers)
   const target = layerState.items.find((item) => item.role === 'body') ?? layerState.items[0]
   if (target === undefined) throw new Error('accepted layer document has no items')
-  // 选区 mask 是目标图层的本地像素，尺寸必须等于该图层包围盒。
+  // 选区 mask 统一使用文档坐标，尺寸必须等于画布。
   const mask = await api.uploadAsset(
-    await makePng(target.bbox[2] - target.bbox[0], target.bbox[3] - target.bbox[1]),
+    await makePng(layerState.width, layerState.height),
     'image/png',
     'selection-mask.png'
   )
   const started = await startLayerAgentRun(api, layers.id, {
     intent: '把身体图层重命名为 UI 候选',
     selectionMaskAssetId: mask.id,
-    selectionLayerId: target.id,
     targetLayerIds: [target.id],
     expectedDocumentRowVersion: layers.rowVersion
   })

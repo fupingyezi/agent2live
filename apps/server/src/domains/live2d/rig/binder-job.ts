@@ -26,6 +26,7 @@ import type { Live2DBuildService } from '../builds'
 import type { Live2DDocumentService } from '../documents'
 import { composeLayerDocumentPsd } from '../layers/compose-psd'
 import type { PsdAssetService } from '../layers/psd-assets'
+import { boundPsdLayerPixels } from './layer-psd-pixels'
 import { readVersionRigDocument, assertVersionRigReadyForBuild } from './rig-document'
 import { BinderBuildError, type BinderAdapter, type BinderEvidence } from './binder'
 
@@ -60,7 +61,7 @@ export interface Live2DBuildJobServiceDeps {
   idempotency: IdempotencyService
   builds: Live2DBuildService
   documents: Live2DDocumentService
-  psdAssets: Pick<PsdAssetService, 'get'>
+  psdAssets: Pick<PsdAssetService, 'get' | 'ingest'>
   assets: Pick<AssetService, 'openContent'>
   blobs: BlobStore
   binder: BinderAdapter
@@ -229,15 +230,23 @@ export class Live2DBuildJobService {
     }
   }
 
-  /** 当前图层文档有原生像素时按文档顺序与像素重新合成 PSD；旧文档缺少像素时回退导入 PSD。 */
+  /**
+   * 图层文档按当前状态合成 PSD；缺少原生像素的图层从绑定 PSD 的解析元数据重建，
+   * 元数据缺失原生像素时先按当前解析器重解析。无法忠实重建后续编辑时失败，禁止回退原始 PSD。
+   */
   private async psdBytesOf(build: ModelBuildDto, psdAssetId: string): Promise<Uint8Array> {
     const parsed = live2dLayerDocumentStateSchema.safeParse(build.layerState)
-    if (parsed.success) {
-      const composed = await composeLayerDocumentPsd({ assets: this.deps.assets }, parsed.data)
-      if (composed !== null) return composed
+    if (!parsed.success) {
+      throw new AppError('REQUEST_INVALID', { reason: 'build layer state is invalid' })
     }
-    const psd = this.deps.psdAssets.get(psdAssetId)
-    return this.deps.blobs.openRead(psd.sha256)
+    const state = parsed.data
+    return composeLayerDocumentPsd(
+      {
+        assets: this.deps.assets,
+        resolveMissingPixels: await boundPsdLayerPixels(this.deps, state, psdAssetId)
+      },
+      state
+    )
   }
 
   private requireVersion(projectVersionId: string): VersionRow {

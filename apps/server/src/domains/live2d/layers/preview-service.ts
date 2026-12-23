@@ -218,10 +218,7 @@ export class LayerPreviewService {
     const geometry = previewGeometry(input.state.width, input.state.height)
     const cache = new Map<string, CompositeLayer | null>()
     const defaultBytes = await this.composite(input.state, geometry, input.state.items, null, cache)
-    const neutralVisible = resolveLayerVisibility(
-      { items: input.state.items, layerStates: input.state.layerStates },
-      null
-    )
+    const neutralVisible = resolveLayerVisibility(input.state, null)
     const hiddenVisible = new Set(neutralVisible)
     for (const layerId of input.hideLayerIds) hiddenVisible.delete(layerId)
     const hiddenBytes = await this.composite(input.state, geometry, input.state.items, hiddenVisible, cache)

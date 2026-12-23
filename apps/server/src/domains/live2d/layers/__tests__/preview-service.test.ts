@@ -56,7 +56,9 @@ function stateOf(items: Live2DLayerDocumentItem[]): Live2DLayerDocumentState {
     width: 4,
     height: 4,
     bindingReadyPsdAssetId: 'psd_source',
+    previewSpace: 'document',
     items,
+    layerStates: [],
     validation: { passed: true, blockers: [], warnings: [] }
   }
 }
@@ -112,6 +114,74 @@ describe('LayerPreviewService compositing', () => {
       operations: null
     })
     expect(await centerPixel(fake.state.captured[1]!)).toEqual({ r: 220, g: 20, b: 20 })
+  })
+})
+
+describe('LayerPreviewService preview coordinate spaces', () => {
+  async function pixelOf(bytes: Buffer, x: number, y: number): Promise<[number, number, number, number]> {
+    const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+    const offset = (y * info.width + x) * 4
+    return [data[offset] ?? 0, data[offset + 1] ?? 0, data[offset + 2] ?? 0, data[offset + 3] ?? 0]
+  }
+
+  it('keeps a whole-canvas preview at the document origin even for a non-zero layer origin', async () => {
+    const dot = await sharp({
+      create: { width: 1, height: 1, channels: 4, background: { r: 220, g: 20, b: 20, alpha: 1 } }
+    })
+      .png()
+      .toBuffer()
+    const documentPreview = await sharp({
+      create: { width: 4, height: 4, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+    })
+      .composite([{ input: dot, left: 0, top: 0 }])
+      .png()
+      .toBuffer()
+    const fake = fakeAssets(new Map([['ast_document_preview', documentPreview]]))
+    const service = new LayerPreviewService({ assets: fake.assets })
+    const item: Live2DLayerDocumentItem = {
+      id: 'face',
+      name: 'face',
+      role: 'face',
+      bbox: [2, 2, 4, 4],
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      previewAssetId: 'ast_document_preview',
+      locked: false
+    }
+    await service.render({
+      documentId: 'l2ddoc_preview',
+      state: { ...stateOf([item]), previewSpace: 'document' },
+      operations: null
+    })
+    const rendered = fake.state.captured[0]!
+    expect(await pixelOf(rendered, 0, 0)).toEqual([220, 20, 20, 255])
+    expect(await pixelOf(rendered, 2, 2)).toEqual([0, 0, 0, 0])
+  })
+
+  it('places a layer-space preview at the layer bbox origin', async () => {
+    const layerPreview = await solidPng({ r: 20, g: 20, b: 220 })
+    const fake = fakeAssets(new Map([['ast_layer_preview', layerPreview]]))
+    const service = new LayerPreviewService({ assets: fake.assets })
+    const item: Live2DLayerDocumentItem = {
+      id: 'face',
+      name: 'face',
+      role: 'face',
+      bbox: [2, 2, 4, 4],
+      visible: true,
+      opacity: 1,
+      blendMode: 'normal',
+      previewAssetId: 'ast_layer_preview',
+      locked: false
+    }
+    await service.render({
+      documentId: 'l2ddoc_preview',
+      state: { ...stateOf([item]), previewSpace: 'layer' },
+      operations: null
+    })
+    const rendered = fake.state.captured[0]!
+    expect(await pixelOf(rendered, 0, 0)).toEqual([0, 0, 0, 0])
+    expect(await pixelOf(rendered, 2, 2)).toEqual([20, 20, 220, 255])
   })
 })
 

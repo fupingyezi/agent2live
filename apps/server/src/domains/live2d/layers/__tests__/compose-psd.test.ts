@@ -72,8 +72,7 @@ describe('composeLayerDocumentPsd', () => {
   it('writes layers in document bottom-to-top order with bounds, flags and pixels', async () => {
     const { assets, state } = await fixture()
     const composed = await composeLayerDocumentPsd({ assets }, state)
-    expect(composed).not.toBeNull()
-    const parsed = parsePsdBytes({ bytes: composed! })
+    const parsed = parsePsdBytes({ bytes: composed })
     expect(parsed.layers.map((layer) => layer.name)).toEqual(['bottom', 'top'])
     expect(parsed.layers[0]).toMatchObject({
       bounds: { left: 2, top: 2, right: 5, bottom: 5 },
@@ -89,15 +88,6 @@ describe('composeLayerDocumentPsd', () => {
     expect(parsed.layers[1]!.opacity).toBeCloseTo(0.5, 2)
     const { data } = await sharp(parsed.layers[0]!.pixel!).raw().toBuffer({ resolveWithObject: true })
     expect(Array.from(data.subarray(0, 4))).toEqual([200, 20, 20, 255])
-  })
-
-  it('returns null when a non-empty layer has no pixel asset', async () => {
-    const { assets, state } = await fixture()
-    const legacy = {
-      ...state,
-      items: [{ ...state.items[0]!, pixelAssetId: undefined }]
-    }
-    await expect(composeLayerDocumentPsd({ assets }, legacy)).resolves.toBeNull()
   })
 
   it('rejects pixel assets whose dimensions do not match the layer bounds', async () => {
@@ -167,9 +157,61 @@ describe('composeLayerDocumentPsd layer states', () => {
       validation: { passed: true, blockers: [], warnings: [] }
     })
     const composed = await composeLayerDocumentPsd({ assets }, document)
-    expect(composed).not.toBeNull()
-    const parsed = parsePsdBytes({ bytes: composed! })
+    const parsed = parsePsdBytes({ bytes: composed })
     expect(parsed.layers.map((layer) => layer.name)).toEqual(['body', 'hair back', 'eyes closed'])
     expect(parsed.layers.map((layer) => layer.visible)).toEqual([true, true, false])
+  })
+})
+
+describe('composeLayerDocumentPsd missing pixels', () => {
+  it('rebuilds missing native pixels from the injected source and keeps transparent layers empty', async () => {
+    const { assets, state } = await fixture()
+    const legacy = {
+      ...state,
+      items: [
+        { ...state.items[0]!, pixelAssetId: undefined },
+        { ...state.items[1]!, pixelAssetId: undefined }
+      ]
+    }
+    const resolved: string[] = []
+    const composed = await composeLayerDocumentPsd(
+      {
+        assets,
+        resolveMissingPixels: async (item) => {
+          resolved.push(item.id)
+          return item.id === 'bottom' ? 'ast_bottom' : null
+        }
+      },
+      legacy
+    )
+    expect(resolved).toEqual(['bottom', 'top'])
+    const parsed = parsePsdBytes({ bytes: composed })
+    expect(parsed.layers.map((layer) => layer.name)).toEqual(['bottom', 'top'])
+    expect(parsed.layers[0]!.pixel).not.toBeNull()
+    expect(parsed.layers[1]!.pixel).toBeNull()
+    const { data } = await sharp(parsed.layers[0]!.pixel!).raw().toBuffer({ resolveWithObject: true })
+    expect(Array.from(data.subarray(0, 4))).toEqual([200, 20, 20, 255])
+  })
+
+  it('fails instead of returning null when missing pixels cannot be resolved', async () => {
+    const { assets, state } = await fixture()
+    const legacy = {
+      ...state,
+      items: [{ ...state.items[0]!, pixelAssetId: undefined }]
+    }
+    await expect(
+      composeLayerDocumentPsd(
+        {
+          assets,
+          resolveMissingPixels: async () => {
+            throw new Error('cannot rebuild')
+          }
+        },
+        legacy
+      )
+    ).rejects.toThrow('cannot rebuild')
+    await expect(composeLayerDocumentPsd({ assets }, legacy)).rejects.toMatchObject({
+      code: 'LIVE2D_BINDER_FAILED'
+    })
   })
 })

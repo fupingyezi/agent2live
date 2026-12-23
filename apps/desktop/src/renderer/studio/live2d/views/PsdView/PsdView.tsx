@@ -417,8 +417,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const selectionPreview = store.selectionPreview
   const activeLayerId = selectedLayerIds[selectedLayerIds.length - 1] ?? null
   const activeLayer = state?.items.find((item) => item.id === activeLayerId) ?? null
-  const selectionLayer =
-    selection === null ? null : (state?.items.find((item) => item.id === selection.layerId) ?? null)
   const {
     cutPath,
     cutPathBounds,
@@ -542,7 +540,6 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const mergeMask = (result: PsdSelection): void => {
     if (
       selection !== null &&
-      selection.layerId === result.layerId &&
       selection.width === result.width &&
       selection.height === result.height &&
       booleanOp !== 'replace'
@@ -567,7 +564,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
         mask.fill(1, row * state.width + left, row * state.width + right)
       }
     }
-    applySelection({ layerId: null, width: state.width, height: state.height, mask })
+    applySelection({ width: state.width, height: state.height, mask })
   }
 
   const invertSelection = (): void => {
@@ -696,7 +693,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   const readyDocument = layerDocument.document
   const selectionSummaryValue = selectionSummary(selection)
-  const selectionDocBounds = selectionDocumentBounds(selection, selectionSummaryValue.bounds, selectionLayer)
+  const selectionDocBounds = selectionDocumentBounds(selection, selectionSummaryValue.bounds)
   const candidateOperations =
     effectiveCandidate === null ? null : candidateOperationsPreview(state, effectiveCandidate)
   const candidateState =
@@ -717,7 +714,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     effectiveCandidate?.status !== 'preview_ready'
   const modeOptions = psdViewModes(effectiveCandidate !== null)
   const pageState = store.dirty ? 'dirty' : 'clean'
-  const confirmedStates = state.layerStates ?? []
+  const confirmedStates = state.layerStates
   const candidateEntries = (layerCandidatesQuery.data ?? []).flatMap((candidate) => {
     const info = layerStateCandidateInfo(candidate)
     if (info === null) return []

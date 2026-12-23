@@ -201,8 +201,8 @@ describe('live2d layer document candidate', () => {
     )
 
     expect(candidate.items.map((item) => item.name)).toEqual(names)
-    // 没有原生像素的旧候选仍按整篇文档尺寸的预览处理。
-    expect(candidate.previewSpace).toBeUndefined()
+    // 没有原生像素的候选显式记录整篇文档尺寸的预览空间。
+    expect(candidate.previewSpace).toBe('document')
   })
 
   it('preserves negative layer origins instead of normalizing them', () => {
@@ -731,3 +731,128 @@ async function rejectionOf(run: Promise<unknown>): Promise<AppError> {
   }
   throw new Error('expected the call to reject')
 }
+
+function conversionLayerItem(id: string, role: string): Record<string, unknown> {
+  return {
+    id,
+    name: id,
+    role,
+    bbox: [0, 0, 64, 64],
+    visible: true,
+    opacity: 1,
+    blendMode: 'normal',
+    previewAssetId: `preview_${id}`,
+    locked: false
+  }
+}
+
+function conversionLayerState(items: Array<Record<string, unknown>>): Record<string, unknown> {
+  return {
+    schema: 'live2d-layer-document/1',
+    sourceKind: 'psd_import',
+    width: 64,
+    height: 64,
+    bindingReadyPsdAssetId: 'psd_asset',
+    items,
+    validation: { passed: true, blockers: [], warnings: [] }
+  }
+}
+
+const CONVERSION_BASE_ITEMS = [
+  conversionLayerItem('l_body', 'body'),
+  conversionLayerItem('l_face', 'face'),
+  conversionLayerItem('l_eyes', 'eyes'),
+  conversionLayerItem('l_mouth', 'mouth')
+]
+
+async function patchConversionDocument(
+  ctx: TestApp,
+  documentId: string,
+  rowVersion: number,
+  body: Record<string, unknown>
+): Promise<{ statusCode: number; json: () => { rowVersion?: number } }> {
+  const response = await ctx.app.inject({
+    method: 'PATCH',
+    url: `/api/v1/live2d-documents/${documentId}`,
+    headers: { ...ctx.auth, 'if-match': `"${String(rowVersion)}"` },
+    payload: body
+  })
+  return { statusCode: response.statusCode, json: () => response.json() }
+}
+
+it('treats a legacy document without layerStates as empty across add state, reopen and undo', async () => {
+  const { ctx, seed } = await fixture()
+  try {
+    const documentId = seed.documentIds.layers
+    const initial = await patchConversionDocument(ctx, documentId, 1, {
+      state: conversionLayerState(CONVERSION_BASE_ITEMS)
+    })
+    expect(initial.statusCode).toBe(200)
+    const rowVersion = initial.json().rowVersion!
+    expect(
+      live2dLayerDocumentStateSchema.parse(ctx.services.live2dDocuments.get(documentId).state).layerStates
+    ).toEqual([])
+
+    const stateLayer = { ...conversionLayerItem('l_closed', 'eyes'), visible: false }
+    const nextState = {
+      ...conversionLayerState([...CONVERSION_BASE_ITEMS, stateLayer]),
+      layerStates: [
+        {
+          id: 'eyes.closed',
+          label: '闭眼',
+          showLayerIds: ['l_closed'],
+          hideLayerIds: [],
+          source: 'manual',
+          editRunId: 'manual'
+        }
+      ]
+    }
+    const added = await patchConversionDocument(ctx, documentId, rowVersion, { state: nextState })
+    expect(added.statusCode).toBe(200)
+
+    const reopened = ctx.services.live2dDocuments.get(documentId)
+    expect(live2dLayerDocumentStateSchema.parse(reopened.state).layerStates).toHaveLength(1)
+
+    const undone = ctx.services.live2dDocuments.undo(documentId, reopened.rowVersion, IDS)
+    const undoneState = live2dLayerDocumentStateSchema.parse(undone.state)
+    expect(undoneState.layerStates).toEqual([])
+    expect(undoneState.items.map((item) => item.id)).toEqual(CONVERSION_BASE_ITEMS.map((item) => item.id))
+
+    const redone = ctx.services.live2dDocuments.redo(documentId, undone.rowVersion, IDS)
+    expect(live2dLayerDocumentStateSchema.parse(redone.state).layerStates?.map((state) => state.id)).toEqual([
+      'eyes.closed'
+    ])
+  } finally {
+    await ctx.close()
+  }
+})
+
+it('opens and edits legacy layers without fabricating source or pixel references', async () => {
+  const { ctx, seed } = await fixture()
+  try {
+    const documentId = seed.documentIds.layers
+    const initial = await patchConversionDocument(ctx, documentId, 1, {
+      state: conversionLayerState(CONVERSION_BASE_ITEMS)
+    })
+    expect(initial.statusCode).toBe(200)
+    const rowVersion = initial.json().rowVersion!
+    const renamedState = conversionLayerState(
+      CONVERSION_BASE_ITEMS.map((item) => (item.id === 'l_face' ? { ...item, name: 'face-renamed' } : item))
+    )
+    const renamed = await patchConversionDocument(ctx, documentId, rowVersion, {
+      state: renamedState,
+      operations: [{ type: 'rename_layer', layerId: 'l_face', name: 'face-renamed' }]
+    })
+    expect(renamed.statusCode).toBe(200)
+    const reopened = ctx.services.live2dDocuments.get(documentId)
+    const parsed = live2dLayerDocumentStateSchema.parse(reopened.state)
+    expect(parsed.items.find((item) => item.id === 'l_face')?.name).toBe('face-renamed')
+    for (const item of parsed.items) {
+      expect(item.source).toBeUndefined()
+      expect(item.pixelAssetId).toBeUndefined()
+      expect(item.selectionMaskAssetId).toBeUndefined()
+    }
+  } finally {
+    await ctx.close()
+  }
+})

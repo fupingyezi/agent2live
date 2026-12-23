@@ -52,6 +52,8 @@ function layerDocument(): Live2DLayerDocumentState {
     width: 320,
     height: 480,
     bindingReadyPsdAssetId: 'psd_binding_ready',
+    previewSpace: 'document',
+    layerStates: [],
     items: LAYER_ITEMS,
     validation: { passed: true, blockers: [], warnings: [] }
   }

@@ -72,7 +72,6 @@ interface Live2DDocumentSnapshot {
   /** 用户手画的权威切分线；仅当次运行为该类运行且用户画了线时存在。 */
   cutPath: Live2DLayerCutPath | null
   selectionMaskAssetId: string | null
-  selectionLayerId: string | null
   targetLayerIds: string[]
   /** 绑定助手运行冻结的目标部件；其他运行为空。 */
   targetPartIds: string[]
@@ -289,7 +288,6 @@ const FROZEN_CHILD_KEYS = [
   'intent',
   'cutPath',
   'selectionMaskAssetId',
-  'selectionLayerId',
   'sourceArtAssetId',
   'targetLayerIds',
   'targetPartIds',
@@ -414,7 +412,6 @@ export function createLive2DHostDomain(input: {
       const intent = nullableContextString(context, 'intent')
       const cutPath = optionalCutPath(context)
       const selectionMaskAssetId = nullableContextString(context, 'selectionMaskAssetId')
-      const selectionLayerId = nullableContextString(context, 'selectionLayerId')
       const targetLayerIds = optionalTargetLayerIds(context)
       const targetPartIds = optionalTargetPartIds(context)
       const baseRowVersion = optionalRowVersion(context)
@@ -478,7 +475,6 @@ export function createLive2DHostDomain(input: {
         intent,
         cutPath,
         selectionMaskAssetId,
-        selectionLayerId,
         targetLayerIds,
         targetPartIds,
         baseRowVersion,
