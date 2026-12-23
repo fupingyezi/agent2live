@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { isTerminalRunStatus } from '@agent2live/contracts'
+import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import type { PromptDraftDto, PromptWorkspaceDto, ProviderConnectionDto } from '@studio/api'
 import { getPromptReverseResultByAgentRun, queryKeys, requestPromptReverse } from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
@@ -15,6 +15,7 @@ import {
   StatusPill
 } from '@agent2live/ui-kit'
 import { ReverseReview } from '../../ReverseReview'
+import { runStreamHint } from '@studio/agent-run'
 import styles from './ReverseModal.module.scss'
 import { useWorkbenchAgentRun } from '../../../hooks'
 
@@ -28,6 +29,29 @@ interface ProviderModelEntry {
 function isDefaultModel(entry: ProviderModelEntry): boolean {
   return entry.provider.defaultModelId === entry.model.id
 }
+
+interface ReverseRunBannerProps {
+  status: AgentRunStatus | null
+  failed: boolean
+  terminal: boolean
+  progress: number | null
+  hint: string | null
+}
+
+const ReverseRunBanner: React.FC<ReverseRunBannerProps> = ({ status, failed, terminal, progress, hint }) => (
+  <div className={styles['job-banner']!}>
+    <StatusPill
+      label={status === 'completed' ? 'succeeded' : (status ?? 'queued')}
+      tone={failed ? 'danger' : status === 'completed' ? 'success' : 'accent'}
+    />
+    {progress !== null ? (
+      <ProgressBar label="反推进度" value={progress} />
+    ) : terminal ? null : (
+      <ProgressBar label="反推进度" />
+    )}
+    {hint === null ? null : <span className={styles['job-hint']!}>{hint}</span>}
+  </div>
+)
 
 export interface ReverseModalProps {
   open: boolean
@@ -111,8 +135,10 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
     setModelId(preferred?.model.id ?? '')
   }, [modelOptions, modelId])
 
-  const { run, progress } = useWorkbenchAgentRun(activeJob?.runId)
+  const { run, progress: runProgress, streamStatus } = useWorkbenchAgentRun(activeJob?.runId)
   const terminal = run ? isTerminalRunStatus(run.status) : false
+  const progress = run?.status === 'completed' ? 100 : terminal ? null : runProgress
+  const hint = runStreamHint(streamStatus)
   const resultId = run?.status === 'completed' ? run.id : null
   const resultQuery = useQuery({
     queryKey: queryKeys.reverseResult(projectId, resultId ?? 'none'),
@@ -123,7 +149,6 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
   const failed = run?.status === 'failed' || run?.status === 'cancelled' || run?.status === 'unknown_outcome'
   const noResult = run?.status === 'completed' && resultQuery.isError
   const needsRetry = failed || noResult
-
   const start = (): void => {
     if (!providerId || !modelId || dirty) return
     if (needsRetry) {
@@ -230,13 +255,13 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
         {dirty ? <InlineNotice tone="warning">先保存或撤销未保存的提示词修改，再反推。</InlineNotice> : null}
 
         {activeJob ? (
-          <div className={styles['job-banner']!}>
-            <StatusPill
-              label={run?.status === 'completed' ? 'succeeded' : (run?.status ?? 'queued')}
-              tone={failed ? 'danger' : run?.status === 'completed' ? 'success' : 'accent'}
-            />
-            {progress !== null ? <ProgressBar label="反推进度" value={progress} /> : null}
-          </div>
+          <ReverseRunBanner
+            status={run?.status ?? null}
+            failed={failed}
+            terminal={terminal}
+            progress={progress}
+            hint={hint}
+          />
         ) : null}
 
         {failed ? (

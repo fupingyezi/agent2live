@@ -33,3 +33,6 @@ export type { ToolCopy } from './tool-copy'
 
 /** 过程耗时的统一格式。 */
 export { formatElapsed } from './format'
+
+/** 运行事件的显式数值进度与流重连提示。 */
+export { runProgressOf, runStreamHint } from './run-progress'

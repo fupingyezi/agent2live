@@ -28,6 +28,11 @@
   color: var(--a2l-color-text-secondary);
   font-size: var(--a2l-text-meta-size);
 }
+.wb3-ai-progress-hint {
+  margin: 0;
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-text-caption-size);
+}
 .wb3-ai-steps {
   display: flex;
   margin: 0;

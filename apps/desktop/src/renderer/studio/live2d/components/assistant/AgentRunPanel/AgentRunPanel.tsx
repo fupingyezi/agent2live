@@ -21,6 +21,8 @@ import { useAgentRun, type AgentRunStreamStatus } from '@renderer/shared'
 import {
   buildAgentRunView,
   formatElapsed,
+  runProgressOf,
+  runStreamHint,
   type RunDensity,
   type RunPhase,
   type RunViewRow
@@ -259,32 +261,6 @@ function approvalPanelEntry(approval: AgentApprovalDto): AgentRunPanelApproval {
   }
 }
 
-function streamHint(status: AgentRunStreamStatus): string | null {
-  if (status === 'reconnecting') {
-    return '连接中断，正在重连'
-  }
-  if (status === 'error') return '连接中断，正在重新获取状态'
-  return null
-}
-
-function streamPayload(item: AgentRunStreamItem): Record<string, unknown> | null {
-  if (item.kind === 'finished') return null
-  return isRecord(item.event.payload) ? item.event.payload : null
-}
-
-/** 运行时没有统一的百分比字段；只有事件载荷显式给出数值时才渲染确定进度条。 */
-function runtimeProgressValue(events: readonly AgentRunStreamItem[]): number | undefined {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const item = events[index]
-    if (item === undefined || item.kind === 'finished') continue
-    const value = streamPayload(item)?.['progress']
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return Math.min(100, Math.max(0, value))
-    }
-  }
-  return undefined
-}
-
 function editRunBlockReason(status: Live2DEditRunDto['status']): string {
   switch (status) {
     case 'stale':
@@ -345,8 +321,8 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
 
   const questions = agentRunQuestions(events)
   const openQuestions = agentRunOpenQuestions(events)
-  const hint = streamHint(streamStatus)
-  const progressValue = runtimeProgressValue(events)
+  const hint = runStreamHint(streamStatus)
+  const progressValue = runProgressOf(events) ?? undefined
 
   // 轨迹未展开时按紧凑档，展开后使用标准档；细节只由每一行自己的箭头控制。
   const density: RunDensity = !traceOpen ? 'compact' : 'standard'

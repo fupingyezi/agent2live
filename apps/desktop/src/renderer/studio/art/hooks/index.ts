@@ -29,7 +29,7 @@ export { usePromptVersioning } from './usePromptVersioning'
 
 export type { PromptVersioningController, UsePromptVersioningOptions } from './usePromptVersioning'
 
-/** 工作台 Agent 运行回放与阶段进度。 */
+/** 工作台 Agent 运行回放与共享事件进度。 */
 export { useWorkbenchAgentRun } from './useWorkbenchAgentRun'
 
 export type { WorkbenchAgentRunState } from './useWorkbenchAgentRun'

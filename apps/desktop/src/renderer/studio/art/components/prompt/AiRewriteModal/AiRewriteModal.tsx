@@ -24,6 +24,8 @@ import {
   TextField
 } from '@agent2live/ui-kit'
 import { blockLabelById } from '../../../prompt-diagnostics'
+import { runStreamHint } from '@studio/agent-run'
+import { suggestionProgressSteps, type SuggestionStepStates } from '../../../ai-progress'
 import styles from './AiRewriteModal.module.scss'
 import { useWorkbenchAgentRun } from '../../../hooks'
 import { SuggestionSources } from './SuggestionSources'
@@ -49,12 +51,6 @@ export interface AiRewriteModalProps {
   onJobResolved(): void
 }
 
-function stepState(index: number, progress: number): 'done' | 'active' | 'waiting' {
-  if (index === 0) return progress >= 20 ? 'done' : 'active'
-  if (index === 1) return progress < 20 ? 'waiting' : progress < 70 ? 'active' : 'done'
-  return progress < 70 ? 'waiting' : progress < 100 ? 'active' : 'done'
-}
-
 interface OperationRowProps {
   operation: PromptOperation
   spec: PromptSpecV2 | null
@@ -62,6 +58,38 @@ interface OperationRowProps {
   disabled: boolean
   onToggle(): void
 }
+
+interface RewriteProgressCardProps {
+  progress: number | null
+  hint: string | null
+  stepLabels: string[]
+  steps: SuggestionStepStates
+}
+
+const RewriteProgressCard: React.FC<RewriteProgressCardProps> = ({ progress, hint, stepLabels, steps }) => (
+  <section className={styles['wb3-ai-progress']!} data-testid="wb3-ai-progress">
+    <div className={styles['wb3-ai-progress-head']!}>
+      <span>正在生成建议</span>
+      {progress !== null ? <span>{Math.round(Math.min(100, progress))}%</span> : null}
+    </div>
+    <ProgressBar label="AI 改写进度" {...(progress === null ? {} : { value: progress })} />
+    <ol className={styles['wb3-ai-steps']!}>
+      {stepLabels.map((label, index) => {
+        const state = steps[index] ?? 'waiting'
+        return (
+          <li key={label} data-state={state}>
+            <span className={styles['wb3-ai-step-dot']!} aria-hidden="true" />
+            <span>{label}</span>
+            <span className={styles['wb3-ai-step-state']!}>
+              {state === 'done' ? '完成' : state === 'active' ? '进行中' : '等待'}
+            </span>
+          </li>
+        )
+      })}
+    </ol>
+    {hint === null ? null : <p className={styles['wb3-ai-progress-hint']!}>{hint}</p>}
+  </section>
+)
 
 const OperationRow: React.FC<OperationRowProps> = ({ operation, spec, selected, disabled, onToggle }) => {
   const blockLabel = (blockId: string): string => (spec ? blockLabelById(blockId, spec) : blockId)
@@ -194,7 +222,7 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
     }
   }, [chatModels, modelId, selectedProvider?.defaultModelId])
 
-  const { run, progress: runProgress } = useWorkbenchAgentRun(activeJob?.runId)
+  const { run, events, progress: runProgress, streamStatus } = useWorkbenchAgentRun(activeJob?.runId)
   const terminal = run ? isTerminalRunStatus(run.status) : false
   const failed = run?.status === 'failed' || run?.status === 'cancelled' || run?.status === 'unknown_outcome'
   const suggestionId = run?.status === 'completed' ? run.id : null
@@ -317,7 +345,9 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
     onClose()
   }
 
-  const progress = runProgress ?? (terminal ? 100 : 0)
+  const progress = terminal ? 100 : runProgress
+  const hint = runStreamHint(streamStatus)
+  const steps = suggestionProgressSteps(events, terminal)
   const noResult = run?.status === 'completed' && suggestionQuery.isError
   const needsRetry = failed || noResult
   const jobRunning = activeJob !== null && !terminal && !failed
@@ -439,27 +469,7 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
         )}
 
         {activeJob && !terminal ? (
-          <section className={styles['wb3-ai-progress']!} data-testid="wb3-ai-progress">
-            <div className={styles['wb3-ai-progress-head']!}>
-              <span>正在生成建议</span>
-              <span>{Math.round(Math.min(100, progress))}%</span>
-            </div>
-            <ProgressBar label="AI 改写进度" value={progress} />
-            <ol className={styles['wb3-ai-steps']!}>
-              {stepLabels.map((label, index) => {
-                const state = stepState(index, progress)
-                return (
-                  <li key={label} data-state={state}>
-                    <span className={styles['wb3-ai-step-dot']!} aria-hidden="true" />
-                    <span>{label}</span>
-                    <span className={styles['wb3-ai-step-state']!}>
-                      {state === 'done' ? '完成' : state === 'active' ? '进行中' : '等待'}
-                    </span>
-                  </li>
-                )
-              })}
-            </ol>
-          </section>
+          <RewriteProgressCard progress={progress} hint={hint} stepLabels={stepLabels} steps={steps} />
         ) : null}
 
         {failed ? (
