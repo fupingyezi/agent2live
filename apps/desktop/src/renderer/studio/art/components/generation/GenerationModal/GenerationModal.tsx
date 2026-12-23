@@ -9,7 +9,7 @@ import type {
 } from '@studio/api'
 import { ApiError, createGeneration, getPromptVersion, queryKeys } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
-import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
+import { connectionDisplayName, connectionModels, modelOptionLabel, preferredModel } from '@studio/providers'
 import {
   Button,
   ChipGroup,
@@ -152,7 +152,7 @@ export const GenerationModal: React.FC<GenerationModalProps> = ({
     const nextModels = nextProvider ? connectionModels(nextProvider, 'image') : []
     const nextModel =
       nextModels.find((model) => model.id === initialParams?.modelId) ??
-      nextModels.find((model) => model.id === nextProvider?.model) ??
+      nextModels.find((model) => model.id === nextProvider?.defaultModelId) ??
       nextModels[0] ??
       null
     setProviderId(nextProvider?.id ?? '')
@@ -180,9 +180,7 @@ export const GenerationModal: React.FC<GenerationModalProps> = ({
   useEffect(() => {
     if (!selectedProvider) return
     if (!imageModels.some((model) => model.id === modelId)) {
-      setModelId(
-        imageModels.find((model) => model.id === selectedProvider.model)?.id ?? imageModels[0]?.id ?? ''
-      )
+      setModelId(preferredModel(selectedProvider, 'image')?.id ?? '')
     }
   }, [selectedProvider?.id, imageModels, modelId])
 

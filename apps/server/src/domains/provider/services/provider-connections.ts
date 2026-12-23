@@ -1,27 +1,32 @@
 import type Database from 'better-sqlite3'
 import {
   SEEDREAM_CAPABILITIES,
-  fixedPresetForBaseUrl,
   getFixedProviderPreset,
   newId,
   normalizeProviderUrl,
-  providerCapabilitiesSchema,
-  providerConfigSchema,
+  providerModelProfileSchema,
   providerModelProfilesSchema,
   type CreateProviderConnectionInput,
-  type FixedProviderPresetId,
   type ProviderConfig,
   type ProviderConnectionDto,
   type ProviderModelProfile,
   type ProviderModelSelection,
+  type ProviderPresetId,
   type UpdateProviderConnectionInput
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
 import type { Clock } from '../../../platform/services/clock'
 import type { AuditService } from '../../../platform/services/audit'
 import type { RequestIds } from '../../../platform/services/request-ids'
-import { withEvents } from '../../../platform/services/events-buffer'
+import { withEvents, type EventBuffer } from '../../../platform/services/events-buffer'
 import type { EventStore } from '../../../platform/events/store'
+import {
+  mergePresetModels,
+  parseProviderConfig,
+  presetOfRow,
+  readConnectionCatalog,
+  selectCatalogModel
+} from './connection-catalog'
 
 export type { ProviderConnectionDto }
 
@@ -39,94 +44,403 @@ export interface ProviderConnectionRow {
   created_at: number
   updated_at: number
   row_version: number
+  preset_id: ProviderPresetId | null
 }
 
-interface MergedInput {
-  label: string
+interface ConnectionServiceDeps {
+  db: Database.Database
+  events: EventStore
+  audit: AuditService
+  clock: Clock
+}
+
+interface CreateProfile {
   baseUrl: string | null | undefined
-  model: string | null | undefined
-  secretRef: string | null | undefined
+  presetId: ProviderPresetId | null
+  models: ProviderModelProfile[]
+  defaultModelId: string | null
+}
+
+interface UpdateFields {
+  baseUrl: string | null | undefined
+  secretRef: string | null
   enabled: boolean
-  capabilities: unknown
-  configJson: string
 }
 
-function emptyConfig(): ProviderConfig {
-  return { schemaVersion: 'provider-config/1', models: [], modelsRefreshedAt: null }
-}
-
-/** 旧配置可能带有已删除的能力开关；读取时剥离，避免 strict schema 拒绝历史连接。 */
-function withoutLegacyCapabilityKeys(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutLegacyCapabilityKeys)
-  if (value === null || typeof value !== 'object') return value
-  const record = value as Record<string, unknown>
-  const result: Record<string, unknown> = {}
-  for (const [key, entry] of Object.entries(record)) {
-    if (
-      key === 'supportsStructuredOutputs' ||
-      key === 'supportsPromptCache' ||
-      key === 'supportsContextManagement'
-    ) {
-      continue
-    }
-    result[key] = withoutLegacyCapabilityKeys(entry)
-  }
-  return result
-}
-
-function legacyConfig(row: ProviderConnectionRow): ProviderConfig {
-  const modelId = row.model ?? (row.adapter === 'mock' ? `mock-${row.kind}` : null)
-  if (!modelId) return emptyConfig()
-  const capabilities = providerCapabilitiesSchema.parse(
-    withoutLegacyCapabilityKeys(JSON.parse(row.capabilities_json))
-  )
-  return {
-    schemaVersion: 'provider-config/1',
-    models: [{ id: modelId, name: null, kind: row.kind, adapter: row.adapter, capabilities }],
-    modelsRefreshedAt: null
-  }
-}
-
-function parseConfig(row: ProviderConnectionRow): ProviderConfig {
-  try {
-    const parsed = providerConfigSchema.safeParse(withoutLegacyCapabilityKeys(JSON.parse(row.config_json)))
-    // 显式空数组表示“已刷新且目录为空”；只有不可解析的旧 config 才回退到单模型。
-    if (parsed.success) return parsed.data
-  } catch {
-    // Fall through to the legacy single-model view.
-  }
-  return legacyConfig(row)
-}
-
-/** 固定 Provider 的产品预设模型始终可用；连接里额外保存的旧模型保留在后面。 */
-function allModelsForRow(row: ProviderConnectionRow): ProviderModelProfile[] {
-  const stored = parseConfig(row).models
-  const preset = fixedPresetForBaseUrl(row.base_url)
-  if (!preset) return stored
-  const presetIds = new Set(preset.presetModels.map((model) => model.id))
-  const extras = stored.filter((model) => !presetIds.has(model.id))
-  return [...preset.presetModels, ...extras]
-}
-
-function configJsonFor(models: ProviderModelProfile[] | undefined, refreshedAt: number): string {
-  if (models === undefined) return '{}'
+function configJsonFor(
+  models: ProviderModelProfile[],
+  refreshedAt: number | null,
+  defaultModelId: string | null
+): string {
   const parsed = providerModelProfilesSchema.parse(models)
   return JSON.stringify({
     schemaVersion: 'provider-config/1',
     models: parsed,
-    modelsRefreshedAt: refreshedAt
+    modelsRefreshedAt: refreshedAt,
+    defaultModelId
   })
 }
 
-export class ProviderConnectionService {
-  constructor(
-    private readonly deps: {
-      db: Database.Database
-      events: EventStore
-      audit: AuditService
-      clock: Clock
+/** 旧单模型创建按 model 与 capabilities 生成单模型目录，Mock 缺模型时沿用 mock-<kind>。 */
+function legacyCreateModels(input: CreateProviderConnectionInput): ProviderModelProfile[] {
+  const modelId = input.model ?? (input.adapter === 'mock' ? `mock-${input.kind}` : null)
+  if (modelId === null) {
+    throw new AppError('REQUEST_INVALID', { reason: 'model is required' })
+  }
+  if (input.capabilities === undefined) {
+    throw new AppError('REQUEST_INVALID', { reason: 'capabilities are required' })
+  }
+  const profile = providerModelProfileSchema.safeParse({
+    id: modelId,
+    name: null,
+    kind: input.kind,
+    adapter: input.adapter,
+    capabilities: input.capabilities
+  })
+  if (!profile.success) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: 'single-model capabilities do not match the connection'
+    })
+  }
+  return [profile.data]
+}
+
+function resolveCreateBase(input: CreateProviderConnectionInput): {
+  baseUrl: string | null | undefined
+  presetId: ProviderPresetId | null
+} {
+  const preset = input.presetId && input.presetId !== 'custom' ? getFixedProviderPreset(input.presetId) : null
+  return {
+    baseUrl: preset ? preset.baseUrl : normalizeProviderBaseUrl(input.adapter, input.baseUrl),
+    presetId: input.presetId ?? (input.adapter === 'mock' ? null : 'custom')
+  }
+}
+
+function resolveCreateDefaultModelId(
+  input: CreateProviderConnectionInput,
+  models: ProviderModelProfile[],
+  presetId: ProviderPresetId | null
+): string | null {
+  const effective = mergePresetModels(presetId, models)
+  if (input.defaultModelId !== undefined) {
+    if (!effective.some((model) => model.id === input.defaultModelId)) {
+      throw new AppError('REQUEST_INVALID', { reason: 'defaultModelId is not in the model catalog' })
     }
-  ) {}
+    return input.defaultModelId
+  }
+  if (input.models === undefined) return models[0]!.id
+  return input.model !== undefined && effective.some((model) => model.id === input.model) ? input.model : null
+}
+
+function resolveCreateProfile(input: CreateProviderConnectionInput): CreateProfile {
+  const { baseUrl, presetId } = resolveCreateBase(input)
+  const models =
+    input.models !== undefined ? providerModelProfilesSchema.parse(input.models) : legacyCreateModels(input)
+  assertModelsMatchConnection(models, input.adapter, presetId, input.kind)
+  validateConnection({
+    adapter: input.adapter,
+    kind: input.kind,
+    baseUrl,
+    secretRef: input.secretRef,
+    enabled: input.enabled
+  })
+  return {
+    baseUrl,
+    presetId,
+    models,
+    defaultModelId: resolveCreateDefaultModelId(input, models, presetId)
+  }
+}
+
+function insertProviderConnection(
+  deps: ConnectionServiceDeps,
+  input: CreateProviderConnectionInput,
+  profile: CreateProfile,
+  configJson: string,
+  now: number,
+  events: EventBuffer,
+  ids: RequestIds
+): ProviderConnectionDto {
+  const id = newId('providerConnection')
+  deps.db
+    .prepare(
+      `insert into provider_connections
+       (id, label, kind, adapter, base_url, model, secret_ref, config_json, capabilities_json, enabled,
+        created_at, updated_at, row_version, preset_id)
+       values (?, ?, ?, ?, ?, null, ?, ?, '{}', ?, ?, ?, 1, ?)`
+    )
+    .run(
+      id,
+      input.label,
+      input.kind,
+      input.adapter,
+      profile.baseUrl ?? null,
+      input.secretRef ?? null,
+      configJson,
+      input.enabled ? 1 : 0,
+      now,
+      now,
+      profile.presetId
+    )
+  deps.audit.append({
+    actor: { kind: 'local-user' },
+    action: 'provider.created',
+    targetType: 'provider_connection',
+    targetId: id,
+    outcome: 'success',
+    requestId: ids.requestId,
+    traceId: ids.traceId,
+    metadata: {
+      adapter: input.adapter,
+      kind: input.kind,
+      credentialConfigured: Boolean(input.secretRef)
+    }
+  })
+  events.append({
+    type: 'provider.created',
+    scopeKind: 'system',
+    scopeId: 'system',
+    payload: { connectionId: id, kind: input.kind, adapter: input.adapter },
+    requestId: ids.requestId,
+    traceId: ids.traceId
+  })
+  return toDto(
+    deps.db.prepare('select * from provider_connections where id = ?').get(id) as ProviderConnectionRow
+  )
+}
+
+function assertFixedPresetBaseUrl(
+  current: ProviderConnectionRow,
+  patch: UpdateProviderConnectionInput
+): void {
+  if (patch.baseUrl === undefined) return
+  const preset = presetOfRow(current)
+  if (!preset) return
+  const nextBaseUrl = normalizeProviderBaseUrl(current.adapter, patch.baseUrl)
+  if (normalizeProviderUrl(nextBaseUrl ?? '') !== normalizeProviderUrl(preset.baseUrl)) {
+    throw new AppError('REQUEST_INVALID', { reason: 'fixed provider base URL cannot be changed' })
+  }
+}
+
+function resolveUpdateDefaultModelId(
+  currentConfig: ProviderConfig,
+  patch: UpdateProviderConnectionInput,
+  effective: ProviderModelProfile[]
+): string | null {
+  if (patch.defaultModelId !== undefined) {
+    if (patch.defaultModelId !== null && !effective.some((model) => model.id === patch.defaultModelId)) {
+      throw new AppError('REQUEST_INVALID', { reason: 'defaultModelId is not in the model catalog' })
+    }
+    return patch.defaultModelId
+  }
+  if (patch.models === undefined) return currentConfig.defaultModelId
+  return currentConfig.defaultModelId !== null &&
+    effective.some((model) => model.id === currentConfig.defaultModelId)
+    ? currentConfig.defaultModelId
+    : null
+}
+
+function persistProviderUpdate(
+  deps: ConnectionServiceDeps,
+  current: ProviderConnectionRow,
+  patch: UpdateProviderConnectionInput,
+  next: UpdateFields,
+  configJson: string,
+  expectedVersion: number,
+  now: number,
+  events: EventBuffer,
+  ids: RequestIds
+): ProviderConnectionDto {
+  const result = deps.db
+    .prepare(
+      `update provider_connections set label = ?, base_url = ?, secret_ref = ?, enabled = ?,
+       config_json = ?, updated_at = ?, row_version = row_version + 1
+       where id = ? and row_version = ?`
+    )
+    .run(
+      patch.label ?? current.label,
+      next.baseUrl,
+      next.secretRef,
+      next.enabled ? 1 : 0,
+      configJson,
+      now,
+      current.id,
+      expectedVersion
+    )
+  if (result.changes !== 1) {
+    throw new AppError('ROW_VERSION_CONFLICT', { expected: expectedVersion })
+  }
+  deps.audit.append({
+    actor: { kind: 'local-user' },
+    action: 'provider.updated',
+    targetType: 'provider_connection',
+    targetId: current.id,
+    outcome: 'success',
+    requestId: ids.requestId,
+    traceId: ids.traceId,
+    metadata: { rowVersion: expectedVersion + 1 }
+  })
+  events.append({
+    type: 'provider.updated',
+    scopeKind: 'system',
+    scopeId: 'system',
+    payload: { connectionId: current.id, rowVersion: expectedVersion + 1 },
+    requestId: ids.requestId,
+    traceId: ids.traceId
+  })
+  return toDto(
+    deps.db
+      .prepare('select * from provider_connections where id = ?')
+      .get(current.id) as ProviderConnectionRow
+  )
+}
+
+function validateSeedreamModels(models: ProviderModelProfile[]): void {
+  const allowed = new Set(SEEDREAM_CAPABILITIES.image!.sizes)
+  for (const model of models) {
+    if (model.adapter !== 'seedream') continue
+    const image = model.capabilities.image
+    if (!image) {
+      throw new AppError('REQUEST_INVALID', { reason: 'seedream requires image capabilities' })
+    }
+    if (image.maxReferenceImages > 14) {
+      throw new AppError('REQUEST_INVALID', { reason: 'seedream max refs is 14' })
+    }
+    if (image.maxCount > 4) {
+      throw new AppError('REQUEST_INVALID', { reason: 'seedream max count is 4' })
+    }
+    if (image.sizes.some((size) => !allowed.has(size))) {
+      throw new AppError('REQUEST_INVALID', { reason: 'unsupported seedream size' })
+    }
+  }
+}
+
+function assertModelAdapters(
+  models: ProviderModelProfile[],
+  connectionAdapter: ProviderConnectionRow['adapter']
+): void {
+  for (const model of models) {
+    if (connectionAdapter === 'mock' && model.adapter !== 'mock') {
+      throw new AppError('REQUEST_INVALID', { reason: 'mock connection requires mock models' })
+    }
+    if (connectionAdapter !== 'mock' && model.adapter === 'mock') {
+      throw new AppError('REQUEST_INVALID', { reason: 'real connection cannot use mock models' })
+    }
+  }
+}
+
+/** Ark 连接保留 chat 分类，混合目录仍可选 image；只有纯图像目录允许 seedream/image 形态。 */
+function assertArkModels(
+  models: ProviderModelProfile[],
+  connectionAdapter: ProviderConnectionRow['adapter'],
+  kind: 'chat' | 'image'
+): void {
+  if (connectionAdapter === 'seedream') {
+    if (kind !== 'image' || models.some((model) => model.kind !== 'image' || model.adapter !== 'seedream')) {
+      throw new AppError('REQUEST_INVALID', {
+        reason: 'image-only Ark connections require Seedream image models'
+      })
+    }
+    return
+  }
+  if (connectionAdapter !== 'openai-compatible') {
+    throw new AppError('REQUEST_INVALID', { reason: 'ark connections use chat or image adapters' })
+  }
+  if (kind !== 'chat') {
+    throw new AppError('REQUEST_INVALID', { reason: 'ark chat connections use the chat kind' })
+  }
+  const invalid = models.some(
+    (model) =>
+      !(
+        (model.kind === 'chat' && model.adapter === 'openai-compatible') ||
+        (model.kind === 'image' && model.adapter === 'seedream')
+      )
+  )
+  if (invalid) {
+    throw new AppError('REQUEST_INVALID', { reason: 'ark models must be chat or Seedream images' })
+  }
+}
+
+function assertChatPresetModels(
+  models: ProviderModelProfile[],
+  connectionAdapter: ProviderConnectionRow['adapter']
+): void {
+  if (connectionAdapter !== 'openai-compatible') {
+    throw new AppError('REQUEST_INVALID', { reason: 'preset requires the openai-compatible adapter' })
+  }
+  if (models.some((model) => model.kind !== 'chat' || model.adapter !== 'openai-compatible')) {
+    throw new AppError('REQUEST_INVALID', { reason: 'preset only supports chat models' })
+  }
+}
+
+function assertModelsMatchConnection(
+  models: ProviderModelProfile[],
+  connectionAdapter: ProviderConnectionRow['adapter'],
+  presetId: ProviderPresetId | null,
+  kind: 'chat' | 'image'
+): void {
+  if (models.length === 0) return
+  assertModelAdapters(models, connectionAdapter)
+  validateSeedreamModels(models)
+  if (presetId === 'volcengine-ark') {
+    assertArkModels(models, connectionAdapter, kind)
+    return
+  }
+  if (presetId !== null && presetId !== 'custom') {
+    assertChatPresetModels(models, connectionAdapter)
+    return
+  }
+  if (
+    connectionAdapter !== 'mock' &&
+    models.some((model) => model.kind !== kind || model.adapter === 'mock')
+  ) {
+    throw new AppError('REQUEST_INVALID', { reason: 'custom models must match the connection kind' })
+  }
+}
+
+function validateConnection(input: {
+  adapter: ProviderConnectionDto['adapter']
+  kind: 'chat' | 'image'
+  baseUrl: string | null | undefined
+  secretRef: string | null | undefined
+  enabled: boolean
+}): void {
+  if (input.adapter === 'seedream' && input.kind !== 'image') {
+    throw new AppError('REQUEST_INVALID', { reason: 'seedream requires image connections' })
+  }
+  if (input.adapter === 'openai-compatible') {
+    if (input.kind !== 'chat') {
+      throw new AppError('REQUEST_INVALID', { reason: 'openai-compatible requires chat connections' })
+    }
+    if (!input.baseUrl) throw new AppError('REQUEST_INVALID', { reason: 'baseUrl is required' })
+  }
+  if (input.adapter !== 'mock' && input.enabled && !input.secretRef) {
+    throw new AppError('PROVIDER_NOT_CONFIGURED', {})
+  }
+}
+
+function toDto(row: ProviderConnectionRow): ProviderConnectionDto {
+  const catalog = readConnectionCatalog(row)
+  return {
+    id: row.id,
+    label: row.label,
+    kind: row.kind,
+    adapter: row.adapter,
+    baseUrl: row.base_url,
+    presetId: row.preset_id,
+    defaultModelId: catalog.defaultModelId,
+    enabled: Boolean(row.enabled),
+    models: catalog.models,
+    modelsRefreshedAt: catalog.modelsRefreshedAt,
+    hasSecret: Boolean(row.secret_ref),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    rowVersion: row.row_version
+  }
+}
+
+export class ProviderConnectionService {
+  constructor(private readonly deps: ConnectionServiceDeps) {}
 
   list(): ProviderConnectionDto[] {
     return (
@@ -145,7 +459,7 @@ export class ProviderConnectionService {
   }
 
   modelsForRow(row: ProviderConnectionRow): ProviderModelProfile[] {
-    return allModelsForRow(row)
+    return readConnectionCatalog(row).models
   }
 
   resolveModel(
@@ -156,11 +470,20 @@ export class ProviderConnectionService {
   ): ProviderModelSelection {
     const row = this.row(connectionId)
     if (!row.enabled) throw new AppError('PROVIDER_NOT_CONFIGURED', { connectionId })
-    const models = allModelsForRow(row).filter((model) => model.kind === kind)
-    const candidates = options.requireVision
-      ? models.filter((model) => model.capabilities.chat?.supportsVision === true)
-      : models
-    const selected = modelId ? candidates.find((model) => model.id === modelId) : candidates[0]
+    const catalog = readConnectionCatalog(row)
+    const explicit =
+      modelId === undefined
+        ? null
+        : (catalog.models.find(
+            (model) =>
+              model.id === modelId &&
+              model.kind === kind &&
+              (options.requireVision !== true || model.capabilities.chat?.supportsVision === true)
+          ) ?? null)
+    const selected =
+      modelId === undefined
+        ? selectCatalogModel(catalog.models, catalog.defaultModelId, kind, options)
+        : explicit
     if (!selected) {
       throw new AppError('PROVIDER_MODEL_NOT_AVAILABLE', {
         connectionId,
@@ -185,64 +508,16 @@ export class ProviderConnectionService {
   }
 
   create(input: CreateProviderConnectionInput, ids: RequestIds): ProviderConnectionDto {
-    const preset =
-      input.presetId && input.presetId !== 'custom' ? getFixedProviderPreset(input.presetId) : null
-    const baseUrl = preset ? preset.baseUrl : normalizeProviderBaseUrl(input.adapter, input.baseUrl)
-    validateAdapter({ ...input, baseUrl })
-    const models = input.models ? providerModelProfilesSchema.parse(input.models) : undefined
-    assertModelsMatchConnection(
-      models,
-      input.adapter,
-      preset?.id ?? (input.presetId === 'custom' ? 'custom' : undefined),
-      input.kind
-    )
+    const profile = resolveCreateProfile(input)
     const now = this.deps.clock.now()
-    return withEvents(this.deps.db, this.deps.events, (events) => {
-      const id = newId('providerConnection')
-      this.deps.db
-        .prepare(
-          `insert into provider_connections
-           (id, label, kind, adapter, base_url, model, secret_ref, config_json, capabilities_json, enabled, created_at, updated_at, row_version)
-           values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
-        )
-        .run(
-          id,
-          input.label,
-          input.kind,
-          input.adapter,
-          baseUrl ?? null,
-          input.model ?? null,
-          input.secretRef ?? null,
-          configJsonFor(models, now),
-          JSON.stringify(input.capabilities),
-          input.enabled ? 1 : 0,
-          now,
-          now
-        )
-      this.deps.audit.append({
-        actor: { kind: 'local-user' },
-        action: 'provider.created',
-        targetType: 'provider_connection',
-        targetId: id,
-        outcome: 'success',
-        requestId: ids.requestId,
-        traceId: ids.traceId,
-        metadata: {
-          adapter: input.adapter,
-          kind: input.kind,
-          credentialConfigured: Boolean(input.secretRef)
-        }
-      })
-      events.append({
-        type: 'provider.created',
-        scopeKind: 'system',
-        scopeId: 'system',
-        payload: { connectionId: id, kind: input.kind, adapter: input.adapter },
-        requestId: ids.requestId,
-        traceId: ids.traceId
-      })
-      return this.get(id)
-    })
+    const configJson = configJsonFor(
+      profile.models,
+      input.models === undefined ? null : now,
+      profile.defaultModelId
+    )
+    return withEvents(this.deps.db, this.deps.events, (events) =>
+      insertProviderConnection(this.deps, input, profile, configJson, now, events, ids)
+    )
   }
 
   update(
@@ -258,202 +533,42 @@ export class ProviderConnectionService {
         actual: current.row_version
       })
     }
-    // 固定服务商的 Base URL 以服务端目录为准；PATCH 不得把已保存的密钥重定向到别的主机。
-    // Seedream 端点形态先按适配器归一化，等价写法仍然允许。
-    const fixedPreset = fixedPresetForBaseUrl(current.base_url)
-    if (fixedPreset && patch.baseUrl !== undefined) {
-      const nextBaseUrl = normalizeProviderBaseUrl(current.adapter, patch.baseUrl)
-      if (normalizeProviderUrl(nextBaseUrl ?? '') !== normalizeProviderUrl(fixedPreset.baseUrl)) {
-        throw new AppError('REQUEST_INVALID', { reason: 'fixed provider base URL cannot be changed' })
-      }
-    }
-    const currentConfig = parseConfig(current)
-    const models =
+    assertFixedPresetBaseUrl(current, patch)
+    const currentConfig = parseProviderConfig(current.config_json)
+    const storedModels =
       patch.models === undefined ? currentConfig.models : providerModelProfilesSchema.parse(patch.models)
     if (patch.models !== undefined) {
-      assertModelsMatchConnection(
-        models,
-        current.adapter,
-        fixedPresetForBaseUrl(current.base_url)?.id ?? (current.base_url ? 'custom' : undefined),
-        current.kind
-      )
+      assertModelsMatchConnection(storedModels, current.adapter, current.preset_id, current.kind)
     }
-    const now = this.deps.clock.now()
-    const configJson = patch.models === undefined ? current.config_json : configJsonFor(models, now)
-    const merged: MergedInput = {
-      label: patch.label ?? current.label,
-      baseUrl: patch.baseUrl === undefined ? current.base_url : patch.baseUrl,
-      model: patch.model === undefined ? current.model : patch.model,
+    const effective = mergePresetModels(current.preset_id, storedModels)
+    const defaultModelId = resolveUpdateDefaultModelId(currentConfig, patch, effective)
+    const next: UpdateFields = {
+      baseUrl:
+        patch.baseUrl === undefined
+          ? current.base_url
+          : normalizeProviderBaseUrl(current.adapter, patch.baseUrl),
       secretRef: patch.secretRef === undefined ? current.secret_ref : patch.secretRef,
-      enabled: patch.enabled === undefined ? Boolean(current.enabled) : patch.enabled,
-      capabilities:
-        patch.capabilities === undefined ? JSON.parse(current.capabilities_json) : patch.capabilities,
-      configJson
+      enabled: patch.enabled === undefined ? Boolean(current.enabled) : patch.enabled
     }
-    validateAdapter({ ...merged, adapter: current.adapter, kind: current.kind })
-    merged.baseUrl = normalizeProviderBaseUrl(current.adapter, merged.baseUrl)
-    return withEvents(this.deps.db, this.deps.events, (events) => {
-      const result = this.deps.db
-        .prepare(
-          `update provider_connections set label = ?, base_url = ?, model = ?, secret_ref = ?, enabled = ?,
-           capabilities_json = ?, config_json = ?, updated_at = ?, row_version = row_version + 1
-           where id = ? and row_version = ?`
-        )
-        .run(
-          merged.label,
-          merged.baseUrl,
-          merged.model,
-          merged.secretRef,
-          merged.enabled ? 1 : 0,
-          JSON.stringify(merged.capabilities),
-          merged.configJson,
-          now,
-          id,
-          expectedVersion
-        )
-      if (result.changes !== 1) {
-        throw new AppError('ROW_VERSION_CONFLICT', { expected: expectedVersion })
-      }
-      this.deps.audit.append({
-        actor: { kind: 'local-user' },
-        action: 'provider.updated',
-        targetType: 'provider_connection',
-        targetId: id,
-        outcome: 'success',
-        requestId: ids.requestId,
-        traceId: ids.traceId,
-        metadata: { rowVersion: expectedVersion + 1 }
-      })
-      events.append({
-        type: 'provider.updated',
-        scopeKind: 'system',
-        scopeId: 'system',
-        payload: { connectionId: id, rowVersion: expectedVersion + 1 },
-        requestId: ids.requestId,
-        traceId: ids.traceId
-      })
-      return this.get(id)
+    validateConnection({
+      adapter: current.adapter,
+      kind: current.kind,
+      baseUrl: next.baseUrl,
+      secretRef: next.secretRef,
+      enabled: next.enabled
     })
-  }
-}
-
-function toDto(row: ProviderConnectionRow): ProviderConnectionDto {
-  const config = parseConfig(row)
-  return {
-    id: row.id,
-    label: row.label,
-    kind: row.kind,
-    adapter: row.adapter,
-    baseUrl: row.base_url,
-    model: row.model,
-    enabled: Boolean(row.enabled),
-    capabilities: JSON.parse(row.capabilities_json),
-    models: allModelsForRow(row),
-    modelsRefreshedAt: config.modelsRefreshedAt,
-    hasSecret: Boolean(row.secret_ref),
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    rowVersion: row.row_version
-  }
-}
-
-function assertModelsMatchConnection(
-  models: ProviderModelProfile[] | undefined,
-  connectionAdapter: ProviderConnectionRow['adapter'],
-  presetId: FixedProviderPresetId | 'custom' | undefined,
-  kind: 'chat' | 'image'
-): void {
-  if (!models || models.length === 0) return
-  for (const model of models) {
-    if (connectionAdapter === 'mock' && model.adapter !== 'mock') {
-      throw new AppError('REQUEST_INVALID', { reason: 'mock connection requires mock models' })
-    }
-    if (connectionAdapter !== 'mock' && model.adapter === 'mock') {
-      throw new AppError('REQUEST_INVALID', { reason: 'real connection cannot use mock models' })
-    }
-  }
-  // 旧 API 创建的单模型连接 / Mock 旧连接没有 presetId，不做固定目录约束。
-  if (!presetId) return
-  if (
-    presetId === 'deepseek-chat' ||
-    presetId === 'zhipu-vision' ||
-    presetId === 'kimi-chat' ||
-    presetId === 'qwen-chat' ||
-    presetId === 'minimax-chat'
-  ) {
-    if (connectionAdapter !== 'openai-compatible') {
-      throw new AppError('REQUEST_INVALID', { reason: 'preset requires the openai-compatible adapter' })
-    }
-    if (models.some((model) => model.kind !== 'chat' || model.adapter !== 'openai-compatible')) {
-      throw new AppError('REQUEST_INVALID', { reason: 'preset only supports chat models' })
-    }
-  }
-  if (presetId === 'volcengine-ark') {
-    // Ark 目录可能只有 image 模型：此时 legacy 连接用 seedream/image。
-    if (connectionAdapter !== 'openai-compatible' && connectionAdapter !== 'seedream') {
-      throw new AppError('REQUEST_INVALID', { reason: 'ark connections use chat or image legacy adapters' })
-    }
-    const invalid = models.some(
-      (model) =>
-        !(
-          (model.kind === 'chat' && model.adapter === 'openai-compatible') ||
-          (model.kind === 'image' && model.adapter === 'seedream')
-        )
+    const now = this.deps.clock.now()
+    const configJson =
+      patch.models === undefined && defaultModelId === currentConfig.defaultModelId
+        ? current.config_json
+        : configJsonFor(
+            storedModels,
+            patch.models === undefined ? currentConfig.modelsRefreshedAt : now,
+            defaultModelId
+          )
+    return withEvents(this.deps.db, this.deps.events, (events) =>
+      persistProviderUpdate(this.deps, current, patch, next, configJson, expectedVersion, now, events, ids)
     )
-    if (invalid) {
-      throw new AppError('REQUEST_INVALID', { reason: 'ark models must be chat or Seedream images' })
-    }
-  }
-  if (presetId === 'custom') {
-    if (models.some((model) => model.kind !== kind || model.adapter === 'mock')) {
-      throw new AppError('REQUEST_INVALID', { reason: 'custom models must match the connection kind' })
-    }
-  }
-}
-
-function validateAdapter(input: {
-  adapter: ProviderConnectionDto['adapter']
-  kind: 'chat' | 'image'
-  baseUrl?: string | null | undefined
-  model?: string | null | undefined
-  secretRef?: string | null | undefined
-  enabled: boolean
-  capabilities: unknown
-}): void {
-  const capabilities = providerCapabilitiesSchema.parse(input.capabilities)
-  if (input.adapter === 'seedream') {
-    if (input.kind !== 'image' || !capabilities.image) {
-      throw new AppError('REQUEST_INVALID', { reason: 'seedream requires image capabilities' })
-    }
-    if (!input.model) throw new AppError('REQUEST_INVALID', { reason: 'seedream model is required' })
-    if (capabilities.image.maxReferenceImages > 14) {
-      throw new AppError('REQUEST_INVALID', { reason: 'seedream max refs is 14' })
-    }
-    if (capabilities.image.maxCount > 4) {
-      throw new AppError('REQUEST_INVALID', { reason: 'seedream max count is 4' })
-    }
-    const allowed = new Set(SEEDREAM_CAPABILITIES.image!.sizes)
-    if (capabilities.image.sizes.some((size) => !allowed.has(size))) {
-      throw new AppError('REQUEST_INVALID', { reason: 'unsupported seedream size' })
-    }
-  }
-  if (input.adapter === 'openai-compatible') {
-    if (input.kind !== 'chat' || !capabilities.chat) {
-      throw new AppError('REQUEST_INVALID', { reason: 'openai-compatible requires chat capabilities' })
-    }
-    if (!input.baseUrl) throw new AppError('REQUEST_INVALID', { reason: 'baseUrl is required' })
-    if (!input.model) throw new AppError('REQUEST_INVALID', { reason: 'model is required' })
-  }
-  if (input.adapter === 'mock') {
-    if (input.kind === 'image' && !capabilities.image) {
-      throw new AppError('REQUEST_INVALID', { reason: 'image capabilities required' })
-    }
-    if (input.kind === 'chat' && !capabilities.chat) {
-      throw new AppError('REQUEST_INVALID', { reason: 'chat capabilities required' })
-    }
-  }
-  if (input.adapter !== 'mock' && input.enabled && !input.secretRef) {
-    throw new AppError('PROVIDER_NOT_CONFIGURED', {})
   }
 }
 

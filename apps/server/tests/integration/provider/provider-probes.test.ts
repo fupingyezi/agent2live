@@ -60,7 +60,8 @@ function connectionRow(
     enabled: 1,
     created_at: 1,
     updated_at: 1,
-    row_version: 1
+    row_version: 1,
+    preset_id: null
   }
 }
 

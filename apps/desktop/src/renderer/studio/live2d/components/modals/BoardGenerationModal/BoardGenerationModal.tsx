@@ -2,7 +2,7 @@ import React from 'react'
 import { Link } from 'react-router-dom'
 import type { ProviderConnectionDto } from '@studio/api'
 import { ApiError } from '@studio/api'
-import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
+import { connectionDisplayName, connectionModels, modelOptionLabel, preferredModel } from '@studio/providers'
 import { Button, Modal, EmptyState, Field, InlineNotice, Select } from '@agent2live/ui-kit'
 import type { BoardExpressionRetryAction } from '@agent2live/contracts'
 import { startLive2DBoardGeneration } from '../../../api/mutations'
@@ -90,8 +90,7 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
     if (!open) return
     setError(null)
     const nextProvider = imageProviders[0] ?? null
-    const nextModels = nextProvider ? connectionModels(nextProvider, 'image') : []
-    const nextModel = nextModels.find((model) => model.id === nextProvider?.model) ?? nextModels[0] ?? null
+    const nextModel = preferredModel(nextProvider, 'image')
     setProviderId(nextProvider?.id ?? '')
     setModelId(nextModel?.id ?? '')
     setSize(defaultBoardSize(nextModel?.capabilities.image?.sizes ?? []))
@@ -100,9 +99,7 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
   React.useEffect(() => {
     if (!selectedProvider) return
     if (!imageModels.some((model) => model.id === modelId)) {
-      setModelId(
-        imageModels.find((model) => model.id === selectedProvider.model)?.id ?? imageModels[0]?.id ?? ''
-      )
+      setModelId(preferredModel(selectedProvider, 'image')?.id ?? '')
     }
   }, [selectedProvider?.id, imageModels, modelId])
 

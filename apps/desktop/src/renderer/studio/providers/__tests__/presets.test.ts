@@ -41,9 +41,9 @@ function connection(patch: Partial<ProviderConnectionDto> = {}): ProviderConnect
     kind: 'chat',
     adapter: 'openai-compatible',
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    model: 'chat-a',
+    presetId: 'volcengine-ark',
+    defaultModelId: 'chat-a',
     enabled: true,
-    capabilities: CHAT,
     models: [
       { id: 'chat-a', name: null, kind: 'chat', adapter: 'openai-compatible', capabilities: CHAT },
       { id: 'vision-a', name: null, kind: 'chat', adapter: 'openai-compatible', capabilities: VISION },
@@ -86,8 +86,10 @@ describe('provider catalog helpers', () => {
   it('derives preset ids, counts and default selections from the catalog', () => {
     const ark = connection()
     expect(presetIdForConnection(ark)).toBe('volcengine-ark')
-    expect(presetIdForConnection(connection({ baseUrl: 'https://example.com/v1' }))).toBe('custom')
-    expect(presetIdForConnection(connection({ adapter: 'mock', baseUrl: null }))).toBeNull()
+    expect(presetIdForConnection(connection({ presetId: 'custom', baseUrl: 'https://example.com/v1' }))).toBe(
+      'custom'
+    )
+    expect(presetIdForConnection(connection({ adapter: 'mock', presetId: null, baseUrl: null }))).toBeNull()
     // 视觉模型同时也是对话模型，对话计数包含视觉。
     expect(connectionModelCounts(ark)).toEqual({ chat: 2, vision: 1, image: 1 })
     expect(connectionModels(ark, 'chat').map((model) => model.id)).toEqual(['chat-a', 'vision-a'])
@@ -102,19 +104,20 @@ describe('provider catalog helpers', () => {
     expect(modelOptionLabel(ark.models[1]!)).toContain('（对话 · 视觉）')
     expect(modelOptionLabel(ark.models[2]!)).toContain('（生图）')
     expect(connectionDisplayName(ark)).toBe('火山方舟')
-    expect(connectionDisplayName(connection({ baseUrl: 'https://example.com/v1' }))).toBe(
+    expect(connectionDisplayName(connection({ presetId: 'custom', baseUrl: 'https://example.com/v1' }))).toBe(
       '自定义 · example.com'
     )
   })
 
   it('prefers the connection default model selected in settings', () => {
-    const selected = connection({ model: 'vision-a' })
+    const selected = connection({ defaultModelId: 'vision-a' })
     expect(findDefaultTextSelection([selected])).toMatchObject({ model: { id: 'vision-a' } })
     expect(findDefaultVisionSelection([selected])).toMatchObject({ model: { id: 'vision-a' } })
   })
 
   it('falls back to a vision chat model when the catalog has no text-only model', () => {
     const visionOnly = connection({
+      defaultModelId: null,
       models: [
         { id: 'vision-only', name: null, kind: 'chat', adapter: 'openai-compatible', capabilities: VISION },
         { id: 'image-a', name: null, kind: 'image', adapter: 'seedream', capabilities: IMAGE }
@@ -122,5 +125,22 @@ describe('provider catalog helpers', () => {
     })
     expect(findDefaultTextSelection([visionOnly])).toMatchObject({ model: { id: 'vision-only' } })
     expect(findDefaultTextSelection([connection({ enabled: false })])).toBeNull()
+  })
+})
+
+describe('provider connection classification labels', () => {
+  it('keeps a custom connection with a preset endpoint as custom and labels mock connections plainly', () => {
+    const custom = connection({
+      presetId: 'custom',
+      baseUrl: 'https://api.deepseek.com/v1',
+      models: [
+        { id: 'custom-chat', name: null, kind: 'chat', adapter: 'openai-compatible', capabilities: CHAT }
+      ],
+      defaultModelId: 'custom-chat'
+    })
+    expect(presetIdForConnection(custom)).toBe('custom')
+    expect(connectionDisplayName(custom)).toBe('自定义 · api.deepseek.com')
+    const mock = connection({ adapter: 'mock', presetId: null, baseUrl: null, defaultModelId: 'mock-chat' })
+    expect(connectionDisplayName(mock)).toBe('Mock')
   })
 })

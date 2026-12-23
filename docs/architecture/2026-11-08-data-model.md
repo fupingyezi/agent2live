@@ -205,24 +205,35 @@ MCP 工具的 schema 审批记录在 `mcp_tools.approved_schema_hash`，Skill �
 
 ### 3.3 `provider_connections`
 
-| 字段                | 类型      | 必填 | 约束         | 说明                              |
-| ------------------- | --------- | ---- | ------------ | --------------------------------- |
-| `id`                | TEXT      | 是   | PK           | Provider connection ID            |
-| `label`             | TEXT      | 是   | 1..80        | 用户可读名称                      |
-| `kind`              | TEXT      | 是   | `chat/image` |                                   |
-| `adapter`           | TEXT      | 是   | enum         | `openai-compatible/seedream/mock` |
-| `base_url`          | TEXT NULL | 否   | ≤500         | mock 可为空；其它 chat 适配器必填 |
-| `model`             | TEXT NULL | 否   | ≤200         | 连接默认模型                      |
-| `secret_ref`        | TEXT NULL | 否   | `sec_` 前缀  | OS keychain 引用                  |
-| `config_json`       | TEXT      | 是   | JSON         | 额外参数，不含密钥                |
-| `capabilities_json` | TEXT      | 是   | JSON         | 多图、SSE、结构化输出等           |
-| `enabled`           | INTEGER   | 是   | 0/1          | 是否启用                          |
-| `created_at`        | INTEGER   | 是   |              |                                   |
-| `updated_at`        | INTEGER   | 是   |              |                                   |
-| `row_version`       | INTEGER   | 是   | ≥1           |                                   |
+| 字段                | 类型      | 必填 | 约束         | 说明                                                 |
+| ------------------- | --------- | ---- | ------------ | ---------------------------------------------------- |
+| `id`                | TEXT      | 是   | PK           | Provider connection ID                               |
+| `label`             | TEXT      | 是   | 1..80        | 用户可读名称                                         |
+| `kind`              | TEXT      | 是   | `chat/image` | 连接用途；Ark 混合目录保留 `chat`                    |
+| `adapter`           | TEXT      | 是   | enum         | `openai-compatible/seedream/mock`                    |
+| `base_url`          | TEXT NULL | 否   | ≤500         | mock 可为空；其它 chat 适配器必填                    |
+| `preset_id`         | TEXT NULL | 否   | enum         | 固定预设分类；自定义连接为 `custom`，Mock 为 null    |
+| `model`             | TEXT NULL | 否   | ≤200         | 旧单模型字段，仅一次性转换读取，服务不再读写         |
+| `secret_ref`        | TEXT NULL | 否   | `sec_` 前缀  | OS keychain 引用                                     |
+| `config_json`       | TEXT      | 是   | JSON         | `provider-config/1` 模型目录与默认模型，唯一读取入口 |
+| `capabilities_json` | TEXT      | 是   | JSON         | 旧单模型能力字段，仅转换清理；新连接写入空对象       |
+| `enabled`           | INTEGER   | 是   | 0/1          | 是否启用                                             |
+| `created_at`        | INTEGER   | 是   |              |                                                      |
+| `updated_at`        | INTEGER   | 是   |              |                                                      |
+| `row_version`       | INTEGER   | 是   | ≥1           |                                                      |
 
 约束：除 `mock` 外的连接必须提供 `base_url`；`seedream` 只能用于 image，chat 使用
 `openai-compatible` 或 `mock`。
+
+`config_json` 保存 `{ schemaVersion: 'provider-config/1', models, modelsRefreshedAt, defaultModelId }`。
+模型目录与默认选择只经这一份配置读取：固定预设按 `preset_id` 合并内置模型，其余模型按保存顺序保留；
+默认选择按目标模型类型（chat / image）从目录中取 `defaultModelId` 命中的模型，否则取第一个可用候选。
+`defaultModelId` 由连接编辑器写入，`model` 与 `capabilities_json` 不再写入。
+
+旧单模型连接（无 `schemaVersion` 或无法解析 `config_json`）与废弃能力键（`supportsStructuredOutputs`、
+`supportsPromptCache`、`supportsContextManagement`）由启动时的一次性转换写回：可用 `preflight` 预检，
+重复运行不修改已转换行；合法空目录保持为空，分类不明确或损坏的连接列入跳过清单。转换完成后读取路径严格解析，
+损坏配置显式失败，不回退到旧字段或预设默认模型。
 
 ### 3.4 `provider_invocations`
 

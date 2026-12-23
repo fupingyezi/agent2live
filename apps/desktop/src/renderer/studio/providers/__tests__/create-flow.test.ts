@@ -62,9 +62,9 @@ function connection(overrides: Record<string, unknown> = {}) {
     kind: 'chat' as const,
     adapter: 'openai-compatible' as const,
     baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-    model: 'chat-a',
+    presetId: 'volcengine-ark' as const,
+    defaultModelId: 'chat-a',
     enabled: true,
-    capabilities: CHAT_MODEL.capabilities,
     models: [CHAT_MODEL, IMAGE_MODEL],
     modelsRefreshedAt: '2026-11-23T00:00:00.000Z',
     hasSecret: true,
@@ -94,12 +94,11 @@ describe('provider create flow', () => {
       kind: 'chat',
       adapter: 'openai-compatible',
       baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
-      model: 'chat-a',
+      defaultModelId: 'chat-a',
       presetId: 'volcengine-ark',
       models: [CHAT_MODEL, IMAGE_MODEL],
       enabled: false
     })
-    expect(JSON.stringify(input)).not.toContain('sk-test')
   })
 
   it('uses built-in models for fixed providers and allows manual custom models', () => {
@@ -108,7 +107,7 @@ describe('provider create flow', () => {
       presetId: 'volcengine-ark',
       kind: 'chat',
       adapter: 'openai-compatible',
-      model: 'doubao-seed-2-1-pro-260915'
+      defaultModelId: 'doubao-seed-2-1-pro-260915'
     })
     expect(fixed.models).toHaveLength(9)
     const custom = buildCreateConnectionInput(
@@ -127,6 +126,7 @@ describe('provider create flow', () => {
       kind: 'image',
       adapter: 'seedream',
       baseUrl: 'https://example.com/v1',
+      defaultModelId: 'my-image-model',
       models: [expect.objectContaining({ id: 'my-image-model', kind: 'image' })]
     })
   })
@@ -135,7 +135,7 @@ describe('provider create flow', () => {
     const current = connection({
       kind: 'chat',
       adapter: 'openai-compatible',
-      model: 'chat-a',
+      defaultModelId: 'chat-a',
       models: [CHAT_MODEL, IMAGE_MODEL]
     })
     await expect(
@@ -227,7 +227,12 @@ describe('provider create flow', () => {
 })
 
 function customConnection(overrides: Record<string, unknown> = {}) {
-  return connection({ label: '自定义', baseUrl: 'https://old.example.com/v1', ...overrides })
+  return connection({
+    label: '自定义',
+    presetId: 'custom',
+    baseUrl: 'https://old.example.com/v1',
+    ...overrides
+  })
 }
 
 function customValues(overrides: Partial<ProviderConnectionFormValues> = {}): ProviderConnectionFormValues {
@@ -293,5 +298,88 @@ describe('provider custom endpoint edit', () => {
       expect.objectContaining({ baseUrl: 'https://new.example.com/v1', models }),
       current.rowVersion
     )
+  })
+})
+
+describe('provider default model and mock edits', () => {
+  const VISION_MODEL: ProviderModelProfile = {
+    id: 'vision-a',
+    name: null,
+    kind: 'chat',
+    adapter: 'openai-compatible',
+    capabilities: {
+      schemaVersion: 'provider-capabilities/1',
+      chat: { maxImages: 8, maxPromptChars: 20_000, supportsVision: true }
+    }
+  }
+
+  it('patches the catalog default model instead of legacy model and capabilities fields', async () => {
+    const current = connection({
+      defaultModelId: 'chat-a',
+      models: [CHAT_MODEL, VISION_MODEL, IMAGE_MODEL]
+    })
+    const p = port({ update: vi.fn(async () => connection({ rowVersion: 2 })) })
+    await updateProviderConnectionFlow(p, current, values({ defaultModelId: 'vision-a', apiKey: '' }), {})
+    expect(p.update).toHaveBeenCalledWith(current.id, { defaultModelId: 'vision-a' }, current.rowVersion)
+    const patch = vi.mocked(p.update).mock.calls[0]?.[1] as Record<string, unknown>
+    expect(patch).not.toHaveProperty('model')
+    expect(patch).not.toHaveProperty('capabilities')
+  })
+
+  it('edits a mock connection without requiring a base URL or API key', async () => {
+    const mockModel: ProviderModelProfile = {
+      ...IMAGE_MODEL,
+      id: 'mock-image',
+      adapter: 'mock'
+    }
+    const current = connection({
+      label: 'Mock 生图',
+      kind: 'image',
+      adapter: 'mock',
+      baseUrl: null,
+      presetId: null,
+      defaultModelId: 'mock-image',
+      models: [mockModel],
+      hasSecret: false,
+      enabled: true
+    })
+    const p = port({ update: vi.fn(async () => connection({ rowVersion: 2 })) })
+    await updateProviderConnectionFlow(
+      p,
+      current,
+      values({
+        presetId: 'custom',
+        label: 'Mock 生图改名',
+        baseUrl: '',
+        kind: 'image',
+        adapter: 'mock',
+        defaultModelId: 'mock-image',
+        customModelId: '',
+        apiKey: '',
+        enabled: false
+      }),
+      {}
+    )
+    expect(p.update).toHaveBeenCalledWith(
+      current.id,
+      { label: 'Mock 生图改名', enabled: false },
+      current.rowVersion
+    )
+    expect(editConnectionCatalogPatch(values({ adapter: 'mock' }), current, null)).toBeUndefined()
+  })
+})
+
+describe('provider preset classification', () => {
+  it('keeps the fixed preset chat classification when a catalog image model is selected', () => {
+    const input = buildCreateConnectionInput(values({ defaultModelId: 'image-a' }), [CHAT_MODEL, IMAGE_MODEL])
+    expect(input).toMatchObject({
+      presetId: 'volcengine-ark',
+      kind: 'chat',
+      adapter: 'openai-compatible',
+      defaultModelId: 'image-a'
+    })
+    expect(input).not.toHaveProperty('model')
+    expect(input).not.toHaveProperty('capabilities')
+    expect(JSON.stringify(input)).not.toContain('sk-test')
   })
 })

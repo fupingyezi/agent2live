@@ -26,11 +26,38 @@ export interface ProviderConnectionEditorProps {
   failure: ProviderConnectionFormFailure | null
   saving: boolean
   models: ProviderModelProfile[] | null
-  legacyMock: boolean
   hasSecret: boolean
   onChange(patch: Partial<ProviderConnectionFormValues>): void
   onPresetChange(presetId: ProviderPresetId): void
   onSubmit(event: React.FormEvent<HTMLFormElement>): void
+}
+
+function editorCopy(values: ProviderConnectionFormValues): {
+  mock: boolean
+  custom: boolean
+  customFields: boolean
+  presetDescription: string
+  presetLabel: string
+  protocolLabel: string
+} {
+  const mock = values.adapter === 'mock'
+  const custom = values.presetId === 'custom'
+  const presetDescription = mock
+    ? '测试用 Mock 连接，不访问网络。'
+    : custom
+      ? '自定义 Base URL、协议和模型名。'
+      : (getFixedProviderPreset(values.presetId)?.description ?? '')
+  const presetLabel = mock
+    ? 'Mock'
+    : custom
+      ? '自定义'
+      : (getFixedProviderPreset(values.presetId)?.name ?? values.presetId)
+  const protocolLabel = mock
+    ? 'Mock'
+    : values.adapter === 'seedream'
+      ? 'Seedream 兼容生图'
+      : 'OpenAI 兼容对话'
+  return { mock, custom, customFields: custom && !mock, presetDescription, presetLabel, protocolLabel }
 }
 
 export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> = ({
@@ -39,23 +66,17 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
   failure,
   saving,
   models,
-  legacyMock,
   hasSecret,
   onChange,
   onPresetChange,
   onSubmit
 }) => {
   const [keyDirty, setKeyDirty] = useState(false)
-  const presetDescription =
-    values.presetId === 'custom'
-      ? '自定义 Base URL、协议和模型名。'
-      : (getFixedProviderPreset(values.presetId)?.description ?? '')
-
-  const custom = values.presetId === 'custom'
-  const customModelVisible = custom && (!models || models.length === 0)
+  const { mock, custom, customFields, presetDescription, presetLabel, protocolLabel } = editorCopy(values)
+  const customModelVisible = customFields && (!models || models.length === 0)
   const selectableModels =
     mode === 'edit' && models ? modelsForConnectionKind(models, values.kind) : (models ?? [])
-  const modelSelectVisible = !legacyMock && selectableModels.length > 0
+  const modelSelectVisible = selectableModels.length > 0
   const modelError = failure?.fields.model
   const showSecretMask = mode === 'edit' && hasSecret && !keyDirty
 
@@ -66,7 +87,7 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
       noValidate
       onSubmit={onSubmit}
     >
-      {legacyMock ? null : mode === 'create' ? (
+      {mode === 'create' ? (
         <Field label="供应商类型" description={presetDescription}>
           <Select
             data-testid="provider-preset"
@@ -84,13 +105,11 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
         </Field>
       ) : (
         <Field label="供应商类型" description={presetDescription}>
-          <span data-testid="provider-preset-readonly">
-            {custom ? '自定义' : (getFixedProviderPreset(values.presetId)?.name ?? values.presetId)}
-          </span>
+          <span data-testid="provider-preset-readonly">{presetLabel}</span>
         </Field>
       )}
 
-      {legacyMock || !custom ? null : (
+      {customFields ? (
         <Field label="API Base URL" {...(failure?.fields.baseUrl ? { error: failure.fields.baseUrl } : {})}>
           <TextField
             data-testid="provider-base-url"
@@ -99,9 +118,9 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
             spellCheck={false}
           />
         </Field>
-      )}
+      ) : null}
 
-      {legacyMock || !custom ? null : mode === 'create' ? (
+      {!custom ? null : mode === 'create' ? (
         <>
           <Field label="类型">
             <Select
@@ -137,14 +156,12 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
             <span data-testid="provider-kind-readonly">{values.kind === 'chat' ? '对话' : '生图'}</span>
           </Field>
           <Field label="协议">
-            <span data-testid="provider-protocol-readonly">
-              {values.adapter === 'seedream' ? 'Seedream 兼容生图' : 'OpenAI 兼容对话'}
-            </span>
+            <span data-testid="provider-protocol-readonly">{protocolLabel}</span>
           </Field>
         </>
       )}
 
-      {legacyMock ? null : (
+      {mock ? null : (
         <Field label="API Key">
           <TextField
             data-testid="provider-api-key"
@@ -208,9 +225,7 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
           <div>
             <span className={styles['provider-toggle-label']!}>保存后启用</span>
             <p className={styles['provider-toggle-hint']!}>
-              {legacyMock
-                ? 'Mock 旧连接只保留启用状态，不访问网络。'
-                : '真实供应商在密钥保存并通过校验后启用。'}
+              {mock ? 'Mock 连接不访问网络。' : '真实供应商在密钥保存并通过校验后启用。'}
             </p>
           </div>
           <Switch
@@ -221,10 +236,6 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
             onCheckedChange={(checked) => onChange({ enabled: checked })}
           />
         </div>
-      ) : null}
-
-      {legacyMock ? (
-        <InlineNotice tone="info">Mock 旧连接只支持启用/停用；它不访问网络，也没有模型目录。</InlineNotice>
       ) : null}
 
       {failure ? (

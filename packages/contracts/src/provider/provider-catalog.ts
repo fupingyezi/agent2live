@@ -264,7 +264,8 @@ export const providerConfigSchema = z
   .object({
     schemaVersion: z.literal('provider-config/1'),
     models: providerModelProfilesSchema,
-    modelsRefreshedAt: z.number().int().nonnegative().nullable().default(null)
+    modelsRefreshedAt: z.number().int().nonnegative().nullable().default(null),
+    defaultModelId: z.string().trim().min(1).max(200).nullable().default(null)
   })
   .strict()
 

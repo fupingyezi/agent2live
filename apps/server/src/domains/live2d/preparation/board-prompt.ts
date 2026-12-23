@@ -278,11 +278,14 @@ export class BoardPromptService {
   private visionSelection(): ProviderModelSelection {
     for (const connection of this.deps.connections.list()) {
       if (!connection.enabled) continue
-      const model = connection.models.find(
-        (candidate) => candidate.kind === 'chat' && candidate.capabilities.chat?.supportsVision === true
-      )
-      if (model === undefined) continue
-      return this.deps.connections.resolveModel(connection.id, 'chat', model.id)
+      try {
+        return this.deps.connections.resolveModel(connection.id, 'chat', undefined, {
+          requireVision: true
+        })
+      } catch (error) {
+        if (error instanceof AppError && error.code === 'PROVIDER_MODEL_NOT_AVAILABLE') continue
+        throw error
+      }
     }
     throw new AppError('LIVE2D_AUDIT_PROVIDER_UNAVAILABLE', { reason: 'NO_VISION_CHAT_PROVIDER' })
   }

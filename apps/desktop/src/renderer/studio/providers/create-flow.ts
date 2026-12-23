@@ -101,11 +101,10 @@ export function buildCreateConnectionInput(
 
   return {
     label,
-    kind: primary.kind,
-    adapter: primary.adapter,
+    kind: values.kind,
+    adapter: values.adapter,
     baseUrl,
-    model: primary.id,
-    capabilities: primary.capabilities,
+    defaultModelId: primary.id,
     presetId: values.presetId,
     models: profiles,
     enabled: false
@@ -152,7 +151,7 @@ export function editConnectionCatalogPatch(
   current: ProviderConnectionDto,
   models: ProviderModelProfile[] | null
 ): ProviderModelProfile[] | undefined {
-  if (values.presetId !== 'custom') return undefined
+  if (values.presetId !== 'custom' || values.adapter === 'mock') return undefined
   const urlChanged = values.baseUrl.trim() !== (current.baseUrl ?? '')
   if (urlChanged) {
     if (models !== null && models.length > 0) return models
@@ -177,45 +176,7 @@ export async function updateProviderConnectionFlow(
   values: ProviderConnectionFormValues,
   options: UpdateProviderConnectionOptions = {}
 ): Promise<ProviderConnectionDto> {
-  const label = values.label.trim()
-  const fields: Partial<Record<ProviderConnectionFormField, string>> = {}
-  if (!label) fields.label = '请输入连接名称。'
-  if (label.length > 80) fields.label = '连接名称不能超过 80 个字符。'
-  if (values.presetId === 'custom') {
-    const baseError = validateProviderBaseUrl(values.baseUrl.trim())
-    if (baseError) fields.baseUrl = baseError
-  }
-  if (values.enabled && !current.hasSecret && !values.apiKey.trim()) {
-    fields.apiKey = '启用真实供应商需要现有密钥或新密钥。'
-  }
-  const customUrlChanged = values.presetId === 'custom' && values.baseUrl.trim() !== (current.baseUrl ?? '')
-  if (customUrlChanged && (!options.models || options.models.length === 0) && !values.customModelId.trim()) {
-    fields.model = '修改 Base URL 后请重新获取模型，或手工填写模型名。'
-  }
-  if (Object.keys(fields).length > 0) throw new ProviderConnectionFormError(fields)
-
-  const patch: UpdateProviderConnectionInput = {}
-  if (label !== current.label) patch.label = label
-  if (customUrlChanged) {
-    patch.baseUrl = values.baseUrl.trim()
-  }
-  if (values.enabled !== current.enabled) patch.enabled = values.enabled
-  if (options.models) patch.models = options.models
-  const selectedDefault = (options.models ?? current.models).find(
-    (model) => model.id === selectedModelId(values)
-  )
-  if (selectedDefault && selectedDefault.kind !== current.kind) {
-    throw new ProviderConnectionFormError({ model: '所选模型类型与连接类型不一致。' })
-  }
-  if (selectedDefault && selectedDefault.adapter !== current.adapter) {
-    throw new ProviderConnectionFormError({ model: '所选模型协议与连接协议不一致。' })
-  }
-  if (selectedDefault && selectedDefault.id !== current.model) {
-    // 设置页选中的默认模型落到 legacy model/capabilities，后续任务默认使用它。
-    patch.model = selectedDefault.id
-    patch.capabilities = selectedDefault.capabilities
-  }
-
+  const patch: UpdateProviderConnectionInput = buildUpdatePatch(current, values, options)
   let rotated = false
   if (values.apiKey.trim()) {
     const { secretRef } = await port.storeSecret({
@@ -232,4 +193,63 @@ export async function updateProviderConnectionFlow(
     await port.deleteSecret(options.draftSecretRef).catch(() => undefined)
   }
   return updated
+}
+
+function assertUpdateFields(
+  current: ProviderConnectionDto,
+  values: ProviderConnectionFormValues,
+  options: UpdateProviderConnectionOptions
+): { label: string; customUrlChanged: boolean } {
+  const isMock = values.adapter === 'mock'
+  const label = values.label.trim()
+  const fields: Partial<Record<ProviderConnectionFormField, string>> = {}
+  if (!label) fields.label = '请输入连接名称。'
+  if (label.length > 80) fields.label = '连接名称不能超过 80 个字符。'
+  if (values.presetId === 'custom' && !isMock) {
+    const baseError = validateProviderBaseUrl(values.baseUrl.trim())
+    if (baseError) fields.baseUrl = baseError
+  }
+  if (values.enabled && !current.hasSecret && !values.apiKey.trim() && current.adapter !== 'mock') {
+    fields.apiKey = '启用真实供应商需要现有密钥或新密钥。'
+  }
+  const customUrlChanged =
+    values.presetId === 'custom' && !isMock && values.baseUrl.trim() !== (current.baseUrl ?? '')
+  if (customUrlChanged && (!options.models || options.models.length === 0) && !values.customModelId.trim()) {
+    fields.model = '修改 Base URL 后请重新获取模型，或手工填写模型名。'
+  }
+  if (Object.keys(fields).length > 0) throw new ProviderConnectionFormError(fields)
+  return { label, customUrlChanged }
+}
+
+function defaultModelPatch(
+  current: ProviderConnectionDto,
+  values: ProviderConnectionFormValues,
+  options: UpdateProviderConnectionOptions
+): Partial<UpdateProviderConnectionInput> {
+  const selectedDefault = (options.models ?? current.models).find(
+    (model) => model.id === selectedModelId(values)
+  )
+  if (!selectedDefault || selectedDefault.id === current.defaultModelId) return {}
+  if (selectedDefault.kind !== current.kind) {
+    throw new ProviderConnectionFormError({ model: '所选模型类型与连接类型不一致。' })
+  }
+  if (selectedDefault.adapter !== current.adapter) {
+    throw new ProviderConnectionFormError({ model: '所选模型协议与连接协议不一致。' })
+  }
+  return { defaultModelId: selectedDefault.id }
+}
+
+function buildUpdatePatch(
+  current: ProviderConnectionDto,
+  values: ProviderConnectionFormValues,
+  options: UpdateProviderConnectionOptions
+): UpdateProviderConnectionInput {
+  const { label, customUrlChanged } = assertUpdateFields(current, values, options)
+  return {
+    ...(label !== current.label ? { label } : {}),
+    ...(customUrlChanged ? { baseUrl: values.baseUrl.trim() } : {}),
+    ...(values.enabled !== current.enabled ? { enabled: values.enabled } : {}),
+    ...(options.models ? { models: options.models } : {}),
+    ...defaultModelPatch(current, values, options)
+  }
 }

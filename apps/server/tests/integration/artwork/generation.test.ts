@@ -989,3 +989,75 @@ describe('generation jobs', () => {
     }
   })
 })
+
+describe('generation Ark routing', () => {
+  it('routes Ark generation through the selected image model capability', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { project, version } = await committedPrompt(ctx)
+      const arkChat = {
+        id: 'doubao-seed-2-1-pro-260915',
+        name: null,
+        kind: 'chat' as const,
+        adapter: 'openai-compatible' as const,
+        capabilities: {
+          schemaVersion: 'provider-capabilities/1' as const,
+          chat: { maxImages: 8, maxPromptChars: 20_000, supportsVision: true }
+        }
+      }
+      const arkImage = {
+        id: 'doubao-seedream-5-0-pro-260628',
+        name: null,
+        kind: 'image' as const,
+        adapter: 'seedream' as const,
+        capabilities: {
+          schemaVersion: 'provider-capabilities/1' as const,
+          image: {
+            maxReferenceImages: 4,
+            maxPromptChars: 20_000,
+            supportsNegativePrompt: false,
+            supportsWeightSyntax: false,
+            supportsSeed: true,
+            maxCount: 4,
+            sizes: ['1024x1024']
+          }
+        }
+      }
+      const connection = ctx.services.providerConnections.create(
+        {
+          label: '火山方舟',
+          kind: 'chat',
+          adapter: 'openai-compatible',
+          presetId: 'volcengine-ark',
+          secretRef: 'sec_01J00000000000000000000000',
+          enabled: true,
+          models: [arkChat, arkImage],
+          defaultModelId: arkImage.id
+        },
+        { requestId: 'req_ark_prepare', traceId: 'trc_ark_prepare' }
+      )
+      expect(ctx.services.providerConnections.resolveModel(connection.id, 'chat')).toMatchObject({
+        modelId: arkChat.id,
+        adapter: 'openai-compatible'
+      })
+      const prepared = ctx.services.generations.prepare(project.id, {
+        promptVersionId: version.id,
+        providerConnectionId: connection.id,
+        count: 1,
+        size: '1024x1024',
+        includeBaseArtworkReference: false
+      })
+      expect(prepared.model).toMatchObject({ modelId: arkImage.id, adapter: 'seedream' })
+      const explicit = ctx.services.generations.prepare(project.id, {
+        promptVersionId: version.id,
+        providerConnectionId: connection.id,
+        modelId: arkImage.id,
+        count: 1,
+        includeBaseArtworkReference: false
+      })
+      expect(explicit.model).toMatchObject({ modelId: arkImage.id, adapter: 'seedream' })
+    } finally {
+      await ctx.close()
+    }
+  })
+})

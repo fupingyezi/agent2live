@@ -14,7 +14,7 @@ interface ProviderJson {
   label: string
   adapter: string
   baseUrl: string | null
-  model: string | null
+  defaultModelId: string | null
   enabled: boolean
   hasSecret: boolean
   models: Array<{ id: string; kind: string }>

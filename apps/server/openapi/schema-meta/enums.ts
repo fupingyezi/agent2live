@@ -404,6 +404,25 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
     seedream: '火山 Seedream',
     mock: '测试用模拟实现'
   },
+  'deepseek-chat|zhipu-vision|volcengine-ark|kimi-chat|qwen-chat|minimax-chat|custom': {
+    'deepseek-chat': 'DeepSeek 固定预设',
+    'zhipu-vision': '智谱固定预设',
+    'volcengine-ark': '火山方舟固定预设',
+    'kimi-chat': 'Kimi 固定预设',
+    'qwen-chat': '通义千问固定预设',
+    'minimax-chat': 'MiniMax 固定预设',
+    custom: '自定义连接'
+  },
+  'deepseek-chat|zhipu-vision|volcengine-ark|kimi-chat|qwen-chat|minimax-chat|custom|null': {
+    'deepseek-chat': 'DeepSeek 固定预设',
+    'zhipu-vision': '智谱固定预设',
+    'volcengine-ark': '火山方舟固定预设',
+    'kimi-chat': 'Kimi 固定预设',
+    'qwen-chat': '通义千问固定预设',
+    'minimax-chat': 'MiniMax 固定预设',
+    custom: '自定义连接',
+    null: 'Mock 连接'
+  },
   'binder|external_import': {
     binder: '内置绑定器构建',
     external_import: '外部模型导入'

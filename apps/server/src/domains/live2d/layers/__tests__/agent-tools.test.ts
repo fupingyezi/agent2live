@@ -138,7 +138,7 @@ describe('createLayerAssetGenerateCallback', () => {
           {
             id: 'conn_image',
             enabled: true,
-            model: 'image-default',
+            defaultModelId: 'image-default',
             models: [
               {
                 id: 'image-first',
@@ -157,9 +157,9 @@ describe('createLayerAssetGenerateCallback', () => {
         ]
       },
       resolveModel(connectionId: string, kind: 'chat' | 'image', modelId?: string) {
-        const model = connections
-          .list()[0]!
-          .models.find((candidate) => candidate.id === (modelId ?? 'image-first'))!
+        const connection = connections.list()[0]!
+        const requested = modelId ?? connection.defaultModelId ?? 'image-first'
+        const model = connection.models.find((candidate) => candidate.id === requested)!
         return {
           providerConnectionId: connectionId,
           modelId: model.id,

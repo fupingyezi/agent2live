@@ -113,9 +113,9 @@ export interface ProviderConnectionDto {
   kind: 'chat' | 'image'
   adapter: 'openai-compatible' | 'seedream' | 'mock'
   baseUrl: string | null
-  model: string | null
+  presetId: string | null
+  defaultModelId: string | null
   enabled: boolean
-  capabilities: unknown
   models: ProviderModelProfile[]
   modelsRefreshedAt: number | null
   hasSecret: boolean

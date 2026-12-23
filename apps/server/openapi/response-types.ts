@@ -143,9 +143,17 @@ export interface ProviderConnectionDto {
   kind: 'chat' | 'image'
   adapter: 'openai-compatible' | 'seedream' | 'mock'
   baseUrl: string | null
-  model: string | null
+  presetId:
+    | 'deepseek-chat'
+    | 'zhipu-vision'
+    | 'volcengine-ark'
+    | 'kimi-chat'
+    | 'qwen-chat'
+    | 'minimax-chat'
+    | 'custom'
+    | null
+  defaultModelId: string | null
   enabled: boolean
-  capabilities: unknown
   models: ProviderModelProfile[]
   modelsRefreshedAt: number | null
   hasSecret: boolean

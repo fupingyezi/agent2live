@@ -13,7 +13,7 @@ import type { PromptReference } from '../prompt/prompt-reference'
 import { characterBriefContentSchema } from '../character/character-brief'
 import { providerBaseUrlSchema, providerSecretRefSchema } from '../provider/provider-shared'
 import { providerPresetIdSchema, providerModelProfilesSchema } from '../provider/provider-catalog'
-import type { ProviderModelProfile } from '../provider/provider-catalog'
+import type { ProviderModelProfile, ProviderPresetId } from '../provider/provider-catalog'
 
 /**
  * HTTP 输入 schema 与响应 DTO 的唯一事实源。
@@ -181,7 +181,11 @@ export const promptInputMetadataSchema = z
   .strict()
   .superRefine(validateInitialInput)
 
-/** 新建供应商连接：明文密钥不入库，只传 secretRef；能力画像必填以约束模型调用。 */
+/**
+ * 新建供应商连接：明文密钥不入库，只传 secretRef。
+ * 目录创建使用 models 与 defaultModelId；旧单模型调用仍可传 model 与 capabilities，
+ * 由服务端生成单模型目录。
+ */
 export const createProviderConnectionInputSchema = z
   .object({
     label: z.string().trim().min(1).max(80),
@@ -191,21 +195,30 @@ export const createProviderConnectionInputSchema = z
     model: z.string().min(1).max(200).optional(),
     secretRef: providerSecretRefSchema.optional(),
     enabled: z.boolean().default(true),
-    capabilities: providerCapabilitiesSchema,
+    capabilities: providerCapabilitiesSchema.optional(),
     presetId: providerPresetIdSchema.optional(),
-    models: providerModelProfilesSchema.optional()
+    models: providerModelProfilesSchema.optional(),
+    defaultModelId: z.string().trim().min(1).max(200).optional()
   })
   .strict()
+  .superRefine((value, ctx) => {
+    if (value.models === undefined && value.capabilities === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['capabilities'],
+        message: 'capabilities are required for single-model connections'
+      })
+    }
+  })
 
 export const updateProviderConnectionInputSchema = z
   .object({
     label: z.string().trim().min(1).max(80).optional(),
     baseUrl: providerBaseUrlSchema.nullable().optional(),
-    model: z.string().min(1).max(200).nullable().optional(),
     secretRef: providerSecretRefSchema.nullable().optional(),
     enabled: z.boolean().optional(),
-    capabilities: providerCapabilitiesSchema.optional(),
-    models: providerModelProfilesSchema.optional()
+    models: providerModelProfilesSchema.optional(),
+    defaultModelId: z.string().trim().min(1).max(200).nullable().optional()
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, { message: 'patch is empty' })
@@ -535,9 +548,9 @@ export interface ProviderConnectionDto {
   kind: 'chat' | 'image'
   adapter: 'openai-compatible' | 'seedream' | 'mock'
   baseUrl: string | null
-  model: string | null
+  presetId: ProviderPresetId | null
+  defaultModelId: string | null
   enabled: boolean
-  capabilities: unknown
   models: ProviderModelProfile[]
   modelsRefreshedAt: number | null
   hasSecret: boolean

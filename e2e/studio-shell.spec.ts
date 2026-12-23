@@ -425,12 +425,9 @@ test('optimizes creation prompts before starting reference reverse', async () =>
       kind: 'chat',
       adapter: 'mock',
       baseUrl: 'https://api.deepseek.com/v1',
-      model: 'deepseek-chat',
+      presetId: null,
+      defaultModelId: 'deepseek-chat',
       enabled: true,
-      capabilities: {
-        schemaVersion: 'provider-capabilities/1',
-        chat: { maxImages: 0, maxPromptChars: 20_000, supportsVision: false }
-      },
       models: [
         {
           id: 'deepseek-chat',
@@ -453,11 +450,7 @@ test('optimizes creation prompts before starting reference reverse', async () =>
       id: 'conn_zhipu_e2e',
       label: '智谱',
       baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-      model: 'glm-5.3-flash',
-      capabilities: {
-        schemaVersion: 'provider-capabilities/1',
-        chat: { maxImages: 6, maxPromptChars: 20_000, supportsVision: true }
-      },
+      defaultModelId: 'glm-5.3-flash',
       models: [
         {
           id: 'glm-5.3-flash',

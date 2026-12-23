@@ -80,6 +80,10 @@ export type {
   UseAgentRunResult
 } from './agent-chat'
 
+/** 供应商目录、预设分类与默认模型的共享读取入口。 */
+export { findDefaultTextSelection, preferredModel, presetIdForConnection } from './provider-catalog'
+export type { ProviderCatalogConnection, ProviderSelection } from './provider-catalog'
+
 /** 页面内 Live2D 探测面板，用于开发态展示模型加载结果。 */
 export { ProbePanel } from './probe-panel'
 export type { ProbePanelProps } from './probe-panel'

@@ -52,9 +52,9 @@ vi.mock('@studio/api', async (importOriginal) => ({
       kind: 'chat',
       adapter: 'openai-compatible',
       baseUrl: 'https://api.deepseek.com/v1',
-      model: 'deepseek-chat',
+      presetId: 'deepseek-chat',
+      defaultModelId: 'deepseek-chat',
       enabled: true,
-      capabilities: {},
       models: [
         {
           id: 'deepseek-chat',
@@ -138,5 +138,70 @@ describe('ModelsAndAgentsPage', () => {
       }),
       2
     )
+  })
+})
+
+describe('ModelsAndAgentsPage mock edits', () => {
+  it('edits a mock connection through the standard editor flow', async () => {
+    const user = userEvent.setup()
+    const mockProvider = {
+      id: 'prov_mock',
+      label: 'Mock 生图',
+      kind: 'image',
+      adapter: 'mock',
+      baseUrl: null,
+      presetId: null,
+      defaultModelId: 'mock-image',
+      enabled: true,
+      models: [
+        {
+          id: 'mock-image',
+          name: null,
+          kind: 'image',
+          adapter: 'mock',
+          capabilities: {
+            schemaVersion: 'provider-capabilities/1',
+            image: {
+              maxReferenceImages: 4,
+              maxPromptChars: 20_000,
+              supportsNegativePrompt: false,
+              supportsWeightSyntax: false,
+              supportsSeed: true,
+              maxCount: 4,
+              sizes: ['1024x1024']
+            }
+          }
+        }
+      ],
+      modelsRefreshedAt: null,
+      hasSecret: false,
+      createdAt: '2026-11-23T00:00:00.000Z',
+      updatedAt: '2026-11-23T00:00:00.000Z',
+      rowVersion: 2
+    }
+    const { listProviders, updateProvider } = await import('@studio/api')
+    vi.mocked(listProviders).mockResolvedValueOnce([mockProvider] as never)
+    vi.mocked(updateProvider).mockResolvedValueOnce({
+      ...mockProvider,
+      enabled: false,
+      rowVersion: 3
+    } as never)
+
+    renderPage()
+    await screen.findByText('Claude Agent')
+    await user.click(screen.getByRole('tab', { name: '服务商' }))
+    const row = await screen.findByTestId('provider-card')
+    expect(within(row).getAllByText('Mock').length).toBeGreaterThan(0)
+    await user.click(within(row).getByRole('button', { name: '编辑' }))
+    const dialog = await screen.findByRole('dialog', { name: '编辑模型供应商' })
+    expect(within(dialog).getByTestId('provider-preset-readonly')).toHaveTextContent('Mock')
+    expect(within(dialog).queryByLabelText('API Key')).not.toBeInTheDocument()
+    expect(within(dialog).getByTestId('provider-model-select')).toBeInTheDocument()
+    await user.click(within(dialog).getByRole('switch', { name: '保存后启用' }))
+    await user.click(within(dialog).getByRole('button', { name: '保存连接' }))
+
+    await vi.waitFor(() => {
+      expect(updateProvider).toHaveBeenCalledWith('prov_mock', { enabled: false }, 2)
+    })
   })
 })

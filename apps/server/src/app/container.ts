@@ -28,6 +28,7 @@ import { AssetService } from '../platform/services/assets'
 import { AuditService } from '../platform/services/audit'
 import { IdempotencyService } from '../platform/services/idempotency'
 import { ProviderConnectionService } from '../domains/provider'
+import { applyProviderConnectionConversion } from '../domains/provider'
 import { ProviderModelsService } from '../domains/provider'
 import { ProviderRegistry } from '../domains/provider'
 import { ProviderInvocationService } from '../domains/provider'
@@ -393,6 +394,13 @@ function warnLive2DDocumentConversion(report: ReturnType<typeof applyLive2DDocum
   })
 }
 
+function warnProviderConnectionConversion(
+  report: ReturnType<typeof applyProviderConnectionConversion>
+): void {
+  if (report.skipped.length === 0) return
+  console.warn('provider connection conversion completed', { skipped: report.skipped })
+}
+
 export function createServices(deps: ServiceDeps): Services {
   const { db, clock, events, secrets } = deps
   // 旧主图键与冻结运行上下文在服务装配前归一；没有旧键的重复启动不产生写入。
@@ -407,6 +415,8 @@ export function createServices(deps: ServiceDeps): Services {
   const assets = new AssetService({ db, blobs, events, audit, clock })
   // 一次性文档转换在构造文档与绑定服务前完成：旧绑定文档修复与旧局部选区迁移不进入正常执行路径。
   warnLive2DDocumentConversion(applyLive2DDocumentConversion(db, { dataDir: deps.dataDir, assets }))
+  // Provider 服务按目录严格读取；旧单模型连接与废弃能力键在构造前完成一次性转换。
+  warnProviderConnectionConversion(applyProviderConnectionConversion(db))
   const providerConnections = new ProviderConnectionService({ db, events, audit, clock })
   const providerModels = new ProviderModelsService({
     connections: providerConnections,

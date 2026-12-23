@@ -11,7 +11,7 @@ import {
   requestPromptSuggestionFromVersion
 } from '@studio/api'
 import type { PromptSpecV2 } from '@studio/api'
-import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
+import { connectionDisplayName, connectionModels, modelOptionLabel, preferredModel } from '@studio/providers'
 import {
   Button,
   Modal,
@@ -190,11 +190,9 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
 
   useEffect(() => {
     if (!chatModels.some((model) => model.id === modelId)) {
-      setModelId(
-        chatModels.find((model) => model.id === selectedProvider?.model)?.id ?? chatModels[0]?.id ?? ''
-      )
+      setModelId(preferredModel(selectedProvider, 'chat')?.id ?? '')
     }
-  }, [chatModels, modelId, selectedProvider?.model])
+  }, [chatModels, modelId, selectedProvider?.defaultModelId])
 
   const { run, progress: runProgress } = useWorkbenchAgentRun(activeJob?.runId)
   const terminal = run ? isTerminalRunStatus(run.status) : false

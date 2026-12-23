@@ -1,24 +1,15 @@
-import type { ProviderConnectionDto, ProviderModelSelection } from '@agent2live/contracts'
+import type { ProviderModelSelection } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
 import type { ProviderConnectionService } from '../provider'
 
 type ImageConnections = Pick<ProviderConnectionService, 'list' | 'resolveModel'>
-
-/** 连接保存了默认模型时优先使用它，避免在目录里漂移到未配置的图像模型。 */
-function configuredImageModel(connection: ProviderConnectionDto): string | undefined {
-  if (connection.model !== null) {
-    const model = connection.models.find((candidate) => candidate.id === connection.model)
-    if (model?.kind === 'image') return connection.model
-  }
-  return connection.models.find((candidate) => candidate.kind === 'image')?.id
-}
 
 /** 图像 Provider 选择与聊天 Provider 解耦：启用连接没有图像模型时继续尝试下一个。 */
 export function requireImageSelection(connections: ImageConnections): ProviderModelSelection {
   for (const connection of connections.list()) {
     if (!connection.enabled) continue
     try {
-      return connections.resolveModel(connection.id, 'image', configuredImageModel(connection))
+      return connections.resolveModel(connection.id, 'image')
     } catch {
       // 没有图像模型的连接不参与选择。
     }

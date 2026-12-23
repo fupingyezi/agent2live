@@ -71,9 +71,10 @@ describe('openapi schema registry', () => {
     expect(schemas.ProviderConnectionDto.properties.models.items).toMatchObject({
       $ref: expect.stringMatching(/ProviderModelProfile$/)
     })
-    expect(schemas.ProviderConnectionDto.properties.capabilities).toMatchObject({
-      $ref: '#/components/schemas/ProviderCapabilities'
-    })
+    expect(schemas.ProviderConnectionDto.properties.defaultModelId).toBeDefined()
+    expect(schemas.ProviderConnectionDto.properties.presetId).toBeDefined()
+    expect(schemas.ProviderConnectionDto.properties).not.toHaveProperty('model')
+    expect(schemas.ProviderConnectionDto.properties).not.toHaveProperty('capabilities')
     expect(schemas.ProblemDetails).toBeDefined()
   })
 

@@ -125,9 +125,9 @@ const imageProvider: ProviderConnectionDto = {
   kind: 'image',
   adapter: 'mock',
   baseUrl: null,
-  model: 'mock-image',
+  presetId: null,
+  defaultModelId: 'mock-image',
   enabled: true,
-  capabilities: imageCapabilities,
   models: [
     {
       id: 'mock-image',

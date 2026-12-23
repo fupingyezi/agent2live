@@ -27,7 +27,7 @@ export async function previewModelsForForm(
           return {
             target: 'custom' as const,
             kind: values.kind,
-            adapter: values.adapter,
+            adapter: values.adapter === 'seedream' ? 'seedream' : 'openai-compatible',
             baseUrl,
             secretRef: ''
           }

@@ -1,5 +1,4 @@
 import {
-  fixedPresetForBaseUrl,
   getFixedProviderPreset,
   type ProviderModelListDto,
   type ProviderModelsPreviewInput,
@@ -8,6 +7,7 @@ import {
 import { discoverModels, type ModelDiscoveryFlavor } from '@agent2live/providers'
 import { AppError } from '../../../platform/errors'
 import { providerFailureAppError } from './provider-diagnostics'
+import { presetOfRow } from './connection-catalog'
 import type { ProviderConnectionDto, ProviderConnectionService } from './provider-connections'
 import type { RequestIds } from '../../../platform/services/request-ids'
 import type { SecretResolver } from '../../../platform/services/secret-resolver'
@@ -83,7 +83,7 @@ export class ProviderModelsService {
     }
     if (!row.secret_ref) throw new AppError('PROVIDER_NOT_CONFIGURED', { connectionId })
     const apiKey = await this.resolveSecret(row.secret_ref)
-    const preset = fixedPresetForBaseUrl(row.base_url)
+    const preset = presetOfRow(row)
     const baseUrl = preset?.baseUrl ?? row.base_url
     if (!baseUrl) throw new AppError('REQUEST_INVALID', { reason: 'connection has no base url' })
     const flavor: ModelDiscoveryFlavor =

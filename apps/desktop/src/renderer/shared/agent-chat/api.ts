@@ -11,7 +11,6 @@ import {
   type ProviderConnectionDto as ContractProviderConnectionDto,
   type WithIsoTimestamps
 } from '@agent2live/contracts'
-import { fixedPresetForBaseUrl } from '@agent2live/contracts/provider-catalog'
 import { ApiClient, newIdempotencyKey } from '../http/client'
 import { SseParser, SSE_BACKOFF_MS, type SseFrame } from '../server-events'
 import type { FetchLike } from '../http/client'
@@ -138,44 +137,8 @@ export function failureText(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 240) : '操作失败'
 }
 
-/** 连接展示名只从契约 preset 与 baseUrl 派生，不依赖 Studio 侧供应商页面。 */
-export function connectionDisplayName(connection: ProviderConnectionDto): string {
-  if (connection.adapter === 'mock') return 'Mock（旧连接）'
-  const preset = fixedPresetForBaseUrl(connection.baseUrl)
-  if (preset) return preset.name
-  try {
-    const host = new URL(connection.baseUrl ?? '').host
-    return host ? `自定义 · ${host}` : '自定义'
-  } catch {
-    return '自定义'
-  }
-}
-
-export function connectionModels(
-  connection: ProviderConnectionDto,
-  kind?: 'chat' | 'image'
-): NonNullable<ProviderConnectionDto['models']> {
-  return kind ? connection.models.filter((model) => model.kind === kind) : connection.models
-}
-
-export function findDefaultVisionSelection(
-  connections: ProviderConnectionDto[]
-): { connection: ProviderConnectionDto; model: ProviderConnectionDto['models'][number] } | null {
-  const candidates = connections
-    .filter((connection) => connection.enabled)
-    .flatMap((connection) =>
-      connection.models
-        .filter((model) => model.kind === 'chat' && model.capabilities.chat?.supportsVision === true)
-        .map((model) => ({ connection, model }))
-    )
-  const selected = candidates.find(({ connection, model }) => connection.model === model.id)
-  return (
-    selected ??
-    candidates.find(({ connection }) => connection.baseUrl?.includes('open.bigmodel.cn')) ??
-    candidates[0] ??
-    null
-  )
-}
+/** 连接目录与默认选择统一从共享 Provider 目录读取。 */
+export { connectionDisplayName, connectionModels, findDefaultVisionSelection } from '../provider-catalog'
 
 export interface AgentRunEventEnvelope {
   schemaVersion: 'agent-chunk/2'

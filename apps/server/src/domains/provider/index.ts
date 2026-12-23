@@ -5,6 +5,26 @@ export {
   type ProviderConnectionRow
 } from './services/provider-connections'
 
+/** 目录与默认选择的唯一读取入口。 */
+export {
+  mergePresetModels,
+  parseProviderConfig,
+  presetOfRow,
+  readConnectionCatalog,
+  selectCatalogModel,
+  type ConnectionCatalog,
+  type ProviderCatalogRow
+} from './services/connection-catalog'
+
+/** 旧单模型连接与废弃能力键的一次性转换。 */
+export {
+  applyProviderConnectionConversion,
+  preflightProviderConnectionConversion,
+  type ProviderConnectionConversionReport,
+  type ProviderConnectionConversionSkip,
+  type ProviderConnectionConversionSkipReason
+} from './services/connection-conversion'
+
 /** 上游模型目录的发现与刷新。 */
 export { ProviderModelsService } from './services/provider-models'
 

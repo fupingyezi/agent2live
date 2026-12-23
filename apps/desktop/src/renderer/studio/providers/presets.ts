@@ -1,14 +1,29 @@
 import {
   FIXED_PROVIDER_PRESETS,
-  fixedPresetForBaseUrl,
   getFixedProviderPreset,
   type ProviderModelProfile,
   type ProviderPresetId
 } from '@agent2live/contracts/provider-catalog'
 import { SEEDREAM_CAPABILITIES, TEXT_CHAT_CAPABILITIES } from '@agent2live/contracts/capabilities'
+import {
+  connectionDisplayName,
+  connectionModels,
+  findDefaultTextSelection,
+  findDefaultVisionSelection,
+  preferredModel,
+  presetIdForConnection
+} from '@renderer/shared'
 import type { ProviderConnectionDto } from '@studio/api'
 
-export { FIXED_PROVIDER_PRESETS, fixedPresetForBaseUrl, getFixedProviderPreset }
+export { FIXED_PROVIDER_PRESETS, getFixedProviderPreset }
+export {
+  connectionDisplayName,
+  connectionModels,
+  findDefaultTextSelection,
+  findDefaultVisionSelection,
+  preferredModel,
+  presetIdForConnection
+}
 export type { ProviderModelProfile, ProviderPresetId }
 
 export interface ProviderConnectionFormValues {
@@ -16,7 +31,7 @@ export interface ProviderConnectionFormValues {
   label: string
   baseUrl: string
   kind: 'chat' | 'image'
-  adapter: 'openai-compatible' | 'seedream'
+  adapter: 'openai-compatible' | 'seedream' | 'mock'
   /** 固定预设或已拉取目录中选中的默认模型。 */
   defaultModelId: string
   /** 自定义供应商且没有模型目录时手填的模型名。 */
@@ -47,18 +62,6 @@ export function initialProviderConnectionValues(presetId: ProviderPresetId): Pro
     apiKey: '',
     enabled: true
   }
-}
-
-export function presetIdForConnection(connection: ProviderConnectionDto): ProviderPresetId | null {
-  if (connection.adapter === 'mock') return null
-  return fixedPresetForBaseUrl(connection.baseUrl)?.id ?? 'custom'
-}
-
-export function connectionModels(
-  connection: ProviderConnectionDto,
-  kind?: 'chat' | 'image'
-): ProviderModelProfile[] {
-  return kind ? connection.models.filter((model) => model.kind === kind) : connection.models
 }
 
 export function modelsForConnectionKind(
@@ -96,29 +99,6 @@ export function modelOptionLabel(model: ProviderModelProfile): string {
   return `${model.name ?? model.id}（${modelKindLabel(model)}）`
 }
 
-export function connectionDisplayName(connection: ProviderConnectionDto): string {
-  if (connection.adapter === 'mock') return 'Mock（旧连接）'
-  const preset = fixedPresetForBaseUrl(connection.baseUrl)
-  if (preset) return preset.name
-  try {
-    const host = new URL(connection.baseUrl ?? '').host
-    return host ? `自定义 · ${host}` : '自定义'
-  } catch {
-    return '自定义'
-  }
-}
-
-export function preferredModel(
-  connection: ProviderConnectionDto,
-  kind: 'chat' | 'image',
-  requireVision = false
-): ProviderModelProfile | null {
-  const models = connectionModels(connection, kind).filter(
-    (model) => !requireVision || model.capabilities.chat?.supportsVision === true
-  )
-  return models.find((model) => model.id === connection.model) ?? models[0] ?? null
-}
-
 export function customModelProfile(values: ProviderConnectionFormValues): ProviderModelProfile {
   const id = values.customModelId.trim()
   if (!id) throw new Error('MODEL_REQUIRED')
@@ -129,39 +109,4 @@ export function customModelProfile(values: ProviderConnectionFormValues): Provid
     adapter: values.adapter,
     capabilities: values.kind === 'image' ? SEEDREAM_CAPABILITIES : TEXT_CHAT_CAPABILITIES
   }
-}
-
-export function findDefaultTextSelection(
-  connections: ProviderConnectionDto[]
-): { connection: ProviderConnectionDto; model: ProviderModelProfile } | null {
-  const candidates = connections
-    .filter((connection) => connection.enabled)
-    .flatMap((connection) =>
-      connection.models.filter((model) => model.kind === 'chat').map((model) => ({ connection, model }))
-    )
-  // 设置页选中的默认模型优先；否则优先纯文本模型，再次是任意 chat（VLM 也能处理文本）。
-  const selected = candidates.find(({ connection, model }) => connection.model === model.id)
-  if (selected) return selected
-  const textOnly = candidates.filter(({ model }) => model.capabilities.chat?.supportsVision !== true)
-  const pool = textOnly.length > 0 ? textOnly : candidates
-  return pool.find(({ connection }) => connection.baseUrl?.includes('api.deepseek.com')) ?? pool[0] ?? null
-}
-
-export function findDefaultVisionSelection(
-  connections: ProviderConnectionDto[]
-): { connection: ProviderConnectionDto; model: ProviderModelProfile } | null {
-  const candidates = connections
-    .filter((connection) => connection.enabled)
-    .flatMap((connection) =>
-      connection.models
-        .filter((model) => model.kind === 'chat' && model.capabilities.chat?.supportsVision === true)
-        .map((model) => ({ connection, model }))
-    )
-  const selected = candidates.find(({ connection, model }) => connection.model === model.id)
-  if (selected) return selected
-  return (
-    candidates.find(({ connection }) => connection.baseUrl?.includes('open.bigmodel.cn')) ??
-    candidates[0] ??
-    null
-  )
 }

@@ -135,11 +135,6 @@ const propertyPatches: Array<{
     schema: { type: 'array', items: ref('ProviderModelProfile') }
   },
   {
-    type: 'ProviderConnectionDto',
-    path: ['properties', 'capabilities'],
-    schema: ref('ProviderCapabilities')
-  },
-  {
     type: 'ProviderModelListDto',
     path: ['properties', 'items'],
     schema: { type: 'array', items: ref('ProviderModelProfile') }

@@ -323,13 +323,19 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
   const startEdit = (connection: ProviderConnectionDto): void => {
     const presetId = presetIdForConnection(connection)
     const fallbackModels = presetId && presetId !== 'custom' ? presetModelsFor(presetId) : []
-    const models = modelsForConnectionKind(
-      connection.models.length > 0 ? connection.models : fallbackModels,
-      connection.kind
-    )
-    const selected = models.find((model) => model.id === connection.model) ?? models[0]
-    const customManual = presetId === 'custom' && models.length === 0
-    const persistedModelId = connection.model ?? ''
+    const sourceModels = connection.models.length > 0 ? connection.models : fallbackModels
+    const kindModels = modelsForConnectionKind(sourceModels, connection.kind)
+    const defaultModel =
+      connection.defaultModelId !== null
+        ? (sourceModels.find((model) => model.id === connection.defaultModelId) ?? null)
+        : null
+    const models =
+      defaultModel !== null && !kindModels.some((model) => model.id === defaultModel.id)
+        ? [...kindModels, defaultModel]
+        : kindModels
+    const selected = models.find((model) => model.id === connection.defaultModelId) ?? models[0]
+    const customManual = presetId === 'custom' && connection.adapter !== 'mock' && models.length === 0
+    const persistedModelId = connection.defaultModelId ?? ''
     setEditor({
       mode: 'edit',
       connection,
@@ -338,7 +344,7 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
         label: connection.label,
         baseUrl: connection.baseUrl ?? '',
         kind: connection.kind,
-        adapter: connection.adapter === 'seedream' ? 'seedream' : 'openai-compatible',
+        adapter: connection.adapter,
         defaultModelId: customManual ? '' : (selected?.id ?? persistedModelId),
         customModelId: customManual ? persistedModelId : '',
         apiKey: '',
@@ -395,17 +401,6 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
         await createProviderConnectionFlow(connectionPort, editor.values, editor.models ?? [], null)
         setNotice('模型供应商已保存。')
       } else if (editor.connection) {
-        if (editor.connection.adapter === 'mock') {
-          await updateProvider(
-            editor.connection.id,
-            { enabled: editor.values.enabled },
-            editor.connection.rowVersion
-          )
-          setNotice('模型供应商已更新。')
-          setEditor(null)
-          await invalidateProviders()
-          return
-        }
         const models = editConnectionCatalogPatch(editor.values, editor.connection, editor.models)
         await updateProviderConnectionFlow(connectionPort, editor.connection, editor.values, {
           ...(models ? { models } : {})
@@ -653,7 +648,6 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
             failure={failure}
             saving={saving}
             models={editor.models}
-            legacyMock={editor.connection?.adapter === 'mock'}
             hasSecret={editor.connection?.hasSecret ?? false}
             onChange={updateValues}
             onPresetChange={onPresetChange}

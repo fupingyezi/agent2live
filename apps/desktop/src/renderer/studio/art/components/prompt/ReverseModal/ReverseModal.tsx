@@ -20,6 +20,15 @@ import { useWorkbenchAgentRun } from '../../../hooks'
 
 type ReverseJob = { kind: 'reverse'; runId: string }
 
+interface ProviderModelEntry {
+  provider: Pick<ProviderConnectionDto, 'defaultModelId'>
+  model: { id: string }
+}
+
+function isDefaultModel(entry: ProviderModelEntry): boolean {
+  return entry.provider.defaultModelId === entry.model.id
+}
+
 export interface ReverseModalProps {
   open: boolean
   projectId: string
@@ -65,7 +74,7 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
         ),
     [providers, references.length]
   )
-  const initial = available.find((entry) => entry.provider.model === entry.model.id) ?? available[0]
+  const initial = available.find(isDefaultModel) ?? available[0]
   const [providerId, setProviderId] = useState(initial?.provider.id ?? '')
   const [modelId, setModelId] = useState(initial?.model.id ?? '')
   const [activeJob, setActiveJob] = useState<ReverseJob | null>(initialJob)
@@ -90,7 +99,7 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
     if (!available.some((entry) => entry.provider.id === providerId)) {
       const first = available[0]
       const models = available.filter((entry) => entry.provider.id === first?.provider.id)
-      const preferred = models.find((entry) => entry.model.id === first?.provider.model) ?? models[0]
+      const preferred = models.find(isDefaultModel) ?? models[0]
       setProviderId(first?.provider.id ?? '')
       setModelId(preferred?.model.id ?? '')
     }
@@ -98,8 +107,7 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
 
   useEffect(() => {
     if (modelOptions.some((entry) => entry.model.id === modelId)) return
-    const preferred =
-      modelOptions.find((entry) => entry.model.id === modelOptions[0]?.provider.model) ?? modelOptions[0]
+    const preferred = modelOptions.find(isDefaultModel) ?? modelOptions[0]
     setModelId(preferred?.model.id ?? '')
   }, [modelOptions, modelId])
 
