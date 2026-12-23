@@ -3,8 +3,17 @@ import sharp from 'sharp'
 import { z } from 'zod'
 import {
   BOARD_REFERENCE_ASSET_ROLES,
+  LAYER_FACIAL_PREPARE_TOOL_ID,
   LAYER_VALIDATE_TOOL_ID,
   boardReferenceAssetsSchema,
+  facialExpressionPlanSchema,
+  layerFacialPrepareInputSchema,
+  layerFacialPrepareResultSchema,
+  normalizeFacialActionName,
+  type BoardReferenceAsset,
+  type FacialPartConfirmation,
+  type LayerFacialPrepareInput,
+  type LayerFacialPrepareResult,
   layerIntersectMaskInputSchema,
   layerMaskIntersectionSchema,
   layerOperationsSchema,
@@ -25,7 +34,6 @@ import {
   type LayerReferenceInput,
   type LayerReferenceResult,
   type LayerSplitByPathInput,
-  type BoardReferenceAsset,
   type LayerSplitResult,
   type Live2DLayerCutPath,
   type Live2DLayerDocumentItem,
@@ -51,6 +59,15 @@ import type { LayerProposalValidator } from './layer-proposal-validation'
 import type { LayerPreviewService } from './preview-service'
 import { generateValidatedImages } from '../../../application/agent/image-provider'
 import { sourceArtAssetIdOf } from '../preparation/layer-art'
+import { analyzeFacialParts, facialBaseLayersFingerprint, facialPartGroupOf } from './facial-parts'
+import { facialActionScope, facialScopeGroups } from './facial-state-operations'
+import {
+  assessAndExtractFacialPart,
+  compositeDocumentRaw,
+  facialAssetCacheKey,
+  facialPartNameForAction,
+  prepareTransparentPart
+} from './facial-assets'
 import {
   intersectLayerMask,
   splitLayerByColor,
@@ -149,7 +166,9 @@ export const layerAssetGenerateInputSchema = z
     width: z.number().int().min(1).max(GENERATE_MAX_EDGE),
     height: z.number().int().min(1).max(GENERATE_MAX_EDGE),
     layerId: entityIdSchema.optional(),
-    referenceAssetIds: z.array(entityIdSchema).max(4).optional()
+    referenceAssetIds: z.array(entityIdSchema).max(4).optional(),
+    /** 脸部计划模式下必须指明动作键，宿主据此阻止对已准备动作重复生图。 */
+    actionKey: z.string().min(1).max(64).optional()
   })
   .strict()
 
@@ -544,6 +563,10 @@ export interface LayerAgentToolDeps {
   previews: Pick<LayerPreviewService, 'render'>
   generateAsset: LayerAssetGenerateCallback
   validateProposal: LayerProposalValidator
+  facialConfirmation?:
+    | ((documentId: string, state: Live2DLayerDocumentState) => FacialPartConfirmation | null)
+    | undefined
+  hasPreparedFacialPart?: ((input: { runId: string; actionKey: string }) => boolean) | undefined
 }
 
 export interface LayerAssetGenerateCallbackDeps {
@@ -567,7 +590,9 @@ function parseLayersState(value: Record<string, unknown>): Live2DLayerDocumentSt
 function layersDocumentScope(
   documents: Pick<Live2DDocumentService, 'get'>,
   toolId: string,
-  options: { validate?: (state: Live2DLayerDocumentState, input: unknown) => void } = {}
+  options: {
+    validate?: (state: Live2DLayerDocumentState, input: unknown, context?: { run: { id: string } }) => void
+  } = {}
 ): ToolScope {
   return {
     kinds: [LIVE2D_DOCUMENT_AGENT_SCOPE],
@@ -588,7 +613,9 @@ function layersDocumentScope(
         throw new Error(`${toolId} requires a layers document`)
       }
       if (options.validate !== undefined) {
-        options.validate(parseLayersState(document.state), value)
+        options.validate(parseLayersState(document.state), value, {
+          run: { id: context.run.id }
+        })
       }
       return {
         rootScope: context.run.scope,
@@ -1261,6 +1288,334 @@ function createLayerValidateTool(input: LayerAgentToolDeps): ToolHandle {
   )
 }
 
+function facialPlanFromSnapshot(snapshot: unknown) {
+  const record = recordValue(snapshot)
+  if (record === null) return null
+  const parsed = facialExpressionPlanSchema.safeParse(record['facialPlan'])
+  return parsed.success ? parsed.data : null
+}
+
+function facialRuntimeError(code: string, detail: string): never {
+  throw new AgentRuntimeError(code, { detail })
+}
+
+function referenceActionKeyOf(reference: BoardReferenceAsset): string | null {
+  if (reference.expressionMeta !== undefined) return reference.expressionMeta.actionKey
+  const raw = reference.expressionKey ?? reference.label.replace(/^表情参考(?:\s*[·：:\-]\s*)?/u, '').trim()
+  const normalized = normalizeFacialActionName(raw)
+  return normalized === null || normalized.custom ? null : normalized.actionKey
+}
+
+/** 受限的部件准备入口：宿主核验冻结归属、主图哈希、坐标与尺寸后登记本次运行合法资产。 */
+export async function prepareFacialPart(
+  input: Pick<LayerAgentToolDeps, 'documents' | 'assets' | 'facialConfirmation'>,
+  value: LayerFacialPrepareInput,
+  snapshot: unknown,
+  context: { runId: string }
+): Promise<LayerFacialPrepareResult> {
+  const document = input.documents.get(value.documentId)
+  if (document.kind !== 'layers') {
+    throw new AppError('REQUEST_INVALID', { reason: 'facial.prepare requires a layers document' })
+  }
+  const parsedState = live2dLayerDocumentStateSchema.safeParse(document.state)
+  if (!parsedState.success) {
+    throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
+  }
+  const state = parsedState.data
+  if (facialPlanFromSnapshot(snapshot) === null) {
+    facialRuntimeError('FACIAL_PLAN_REQUIRED', 'facial.prepare requires a frozen facial expression plan')
+  }
+  const base = {
+    schemaVersion: 'live2d-facial-prepare/1' as const,
+    documentId: document.id,
+    actionKey: value.actionKey,
+    referenceAssetId: value.referenceAssetId
+  }
+  const references = boardReferencesFromSnapshot(snapshot)
+  const reference = references.find(
+    (candidate) => candidate.assetId === value.referenceAssetId && candidate.role === 'expression'
+  )
+  if (reference === undefined) {
+    facialRuntimeError('FACIAL_REFERENCE_NOT_FROZEN', 'reference is not in the frozen board references')
+  }
+  const meta = reference.expressionMeta ?? null
+  if (meta === null) {
+    return {
+      ...base,
+      quality: 'reference_only',
+      parts: [],
+      transform: null,
+      reason: '参考缺少动作元数据，只能作为视觉参考',
+      cacheKey: facialAssetCacheKey({
+        mainContentHash: null,
+        actionKey: value.actionKey,
+        transform: null,
+        maskAssetId: null,
+        baseFingerprint: facialBaseLayersFingerprint(state)
+      })
+    }
+  }
+  if (meta.actionKey !== value.actionKey) {
+    facialRuntimeError('FACIAL_REFERENCE_MISMATCH', 'reference action does not match the requested action')
+  }
+  if (meta.canvas.width !== state.width || meta.canvas.height !== state.height) {
+    facialRuntimeError('FACIAL_REFERENCE_INVALID', 'reference canvas does not match the layer document')
+  }
+  const preparation = input.documents
+    .listVersionDocuments(document.live2dProjectVersionId)
+    .find((candidate) => candidate.kind === 'preparation')
+  const boardArtAssetId = stringOfValue(preparation?.state.boardArtAssetId)
+  const boardArtContentHash = stringOfValue(preparation?.state.boardArtContentHash)
+  if (boardArtAssetId !== null && boardArtAssetId !== meta.mainAssetId) {
+    facialRuntimeError(
+      'FACIAL_REFERENCE_STALE',
+      'reference main image does not match the current board main view'
+    )
+  }
+  if (boardArtContentHash !== null && boardArtContentHash !== meta.mainContentHash) {
+    facialRuntimeError(
+      'FACIAL_REFERENCE_STALE',
+      'reference main hash does not match the current board main view'
+    )
+  }
+  let mainAsset
+  try {
+    mainAsset = input.assets.getAsset(meta.mainAssetId)
+  } catch {
+    facialRuntimeError('FACIAL_REFERENCE_STALE', 'reference main asset is missing')
+  }
+  if (mainAsset.sha256 !== meta.mainContentHash) {
+    facialRuntimeError('FACIAL_REFERENCE_STALE', 'reference main hash does not match the main asset')
+  }
+  const confirmation = input.facialConfirmation?.(document.id, state) ?? null
+  const inventory = await analyzeFacialParts({
+    state,
+    openContent: (assetId) => ({ bytes: input.assets.openContent(assetId).bytes }),
+    confirmation
+  })
+  const scope = facialActionScope(value.actionKey)
+  const groups = facialScopeGroups(scope)
+  const stateById = new Map(state.items.map((item) => [item.id, item]))
+  const hideIds: string[] = []
+  for (const groupId of groups) {
+    for (const layerId of facialPartGroupOf(inventory, groupId).replaceIds) {
+      const item = stateById.get(layerId)
+      if (item !== undefined && item.source?.kind !== 'layer_state' && !hideIds.includes(layerId)) {
+        hideIds.push(layerId)
+      }
+    }
+  }
+  const cacheKey = facialAssetCacheKey({
+    mainContentHash: meta.mainContentHash,
+    actionKey: value.actionKey,
+    transform: meta.transform,
+    maskAssetId: meta.maskAssetId,
+    baseFingerprint: inventory.baseFingerprint
+  })
+  const referenceOnly = (
+    reason: string,
+    transform: LayerFacialPrepareResult['transform'] = meta.transform
+  ): LayerFacialPrepareResult => ({
+    ...base,
+    quality: 'reference_only',
+    parts: [],
+    transform,
+    reason,
+    cacheKey
+  })
+  if (groups.length === 0) return referenceOnly('该动作范围未明确，无法准备透明部件')
+  const scopeBlocker = inventory.blockers.find(
+    (blocker) =>
+      blocker.groupIds.some((groupId) => groups.includes(groupId)) &&
+      !(scope === 'eyes' && blocker.code === 'SHARED_EYE_LAYER')
+  )
+  if (scopeBlocker !== undefined) return referenceOnly(scopeBlocker.message)
+  if (hideIds.length === 0) return referenceOnly('当前图层分组缺少该动作的替换层')
+  const hideItems = hideIds
+    .map((layerId) => stateById.get(layerId))
+    .filter((item): item is Live2DLayerDocumentState['items'][number] => item !== undefined)
+  const targetBbox: [number, number, number, number] = [
+    Math.min(...hideItems.map((item) => item.bbox[0])),
+    Math.min(...hideItems.map((item) => item.bbox[1])),
+    Math.max(...hideItems.map((item) => item.bbox[2])),
+    Math.max(...hideItems.map((item) => item.bbox[3]))
+  ]
+  const ingestPart = async (
+    part: {
+      bytes: Buffer
+      bbox: [number, number, number, number]
+      name: string
+      width: number
+      height: number
+    },
+    qualityTag: string,
+    index: number
+  ) => {
+    const ingested = await input.assets.ingestGenerated({
+      bytes: part.bytes,
+      mimeType: 'image/png',
+      sourceRef: `live2d-layer-asset:${context.runId}`,
+      modelRef: `live2d-facial-part@${value.actionKey}@${qualityTag}@${String(index)}@${String(part.width)}x${String(part.height)}`,
+      minimumDimension: 1
+    })
+    return {
+      assetId: ingested.asset.id,
+      previewAssetId: ingested.asset.id,
+      bbox: part.bbox,
+      width: part.width,
+      height: part.height,
+      name: part.name
+    }
+  }
+  if (meta.quality.status === 'reusable' && meta.partAssetIds.length > 0) {
+    const parts: LayerFacialPrepareResult['parts'] = []
+    let firstFailure: string | null = null
+    for (const [index, partAssetId] of meta.partAssetIds.entries()) {
+      let bytes: Buffer
+      try {
+        bytes = input.assets.openContent(partAssetId).bytes
+      } catch {
+        firstFailure ??= '透明部件资产不可读取'
+        continue
+      }
+      const checked = await prepareTransparentPart({
+        bytes,
+        canvas: { width: state.width, height: state.height },
+        targetBbox
+      })
+      if (!checked.ok) {
+        firstFailure ??= checked.reason
+        continue
+      }
+      const name = facialPartNameForAction(
+        value.actionKey,
+        scope,
+        checked.bbox,
+        state.width,
+        index,
+        meta.partAssetIds.length
+      )
+      parts.push(
+        await ingestPart(
+          { bytes: checked.bytes, bbox: checked.bbox, name, width: checked.width, height: checked.height },
+          'reusable',
+          index
+        )
+      )
+    }
+    if (parts.length > 0) {
+      return { ...base, quality: 'reusable', parts, transform: meta.transform, reason: null, cacheKey }
+    }
+    return referenceOnly(firstFailure ?? '透明部件不可用')
+  }
+  if (meta.quality.status === 'extractable') {
+    let referenceBytes: Buffer
+    try {
+      referenceBytes = input.assets.openContent(value.referenceAssetId).bytes
+    } catch {
+      return referenceOnly('表情参考资产不可读取')
+    }
+    let maskBytes: Buffer | null = null
+    if (meta.maskAssetId !== null) {
+      try {
+        maskBytes = input.assets.openContent(meta.maskAssetId).bytes
+      } catch {
+        return referenceOnly('表情参考蒙版不可读取')
+      }
+    }
+    try {
+      const openContent = (assetId: string) => ({ bytes: input.assets.openContent(assetId).bytes })
+      const [currentComposite, hiddenBase] = await Promise.all([
+        compositeDocumentRaw({ state, openContent }),
+        compositeDocumentRaw({ state, openContent, excludeLayerIds: new Set(hideIds) })
+      ])
+      const extraction = await assessAndExtractFacialPart({
+        referenceBytes,
+        referenceMeta: meta,
+        currentComposite,
+        hiddenBase,
+        actionKey: value.actionKey,
+        actionScope: scope,
+        targetBbox,
+        maskBytes,
+        baseFingerprint: inventory.baseFingerprint
+      })
+      if (extraction.quality !== 'extractable' || extraction.parts.length === 0) {
+        return referenceOnly(extraction.reason ?? '无法从参考中提取透明部件', extraction.transform)
+      }
+      const parts: LayerFacialPrepareResult['parts'] = []
+      for (const [index, part] of extraction.parts.entries()) {
+        const name = facialPartNameForAction(
+          value.actionKey,
+          scope,
+          part.bbox,
+          state.width,
+          index,
+          extraction.parts.length
+        )
+        parts.push(
+          await ingestPart(
+            { bytes: part.bytes, bbox: part.bbox, name, width: part.width, height: part.height },
+            'extracted',
+            index
+          )
+        )
+      }
+      return {
+        ...base,
+        quality: 'extractable',
+        parts,
+        transform: extraction.transform,
+        reason: null,
+        cacheKey: extraction.cacheKey
+      }
+    } catch {
+      return referenceOnly('无法从参考中提取透明部件')
+    }
+  }
+  return referenceOnly(meta.quality.reason ?? '参考仅作视觉参考')
+}
+
+function stringOfValue(value: unknown): string | null {
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+function enforcePreparedFacialPartGuard(input: LayerAgentToolDeps, value: unknown, runId: string): void {
+  if (value === null || typeof value !== 'object') return
+  const actionKey = (value as { actionKey?: unknown }).actionKey
+  if (typeof actionKey !== 'string' || actionKey.length === 0) return
+  if (input.hasPreparedFacialPart?.({ runId, actionKey }) === true) {
+    throw new AgentRuntimeError('FACIAL_PART_ALREADY_PREPARED', {
+      detail: `prepared facial parts already exist for ${actionKey}; reuse them instead of generating`
+    })
+  }
+}
+
+function enforceFacialGenerateGuard(
+  input: LayerAgentToolDeps,
+  value: LayerAssetGenerateInput,
+  context: ToolContext
+): void {
+  const plan = facialPlanFromSnapshot(context.snapshot)
+  if (plan === null) return
+  if (value.actionKey === undefined) {
+    throw new AgentRuntimeError('FACIAL_ACTION_KEY_REQUIRED', {
+      detail: 'asset.generate requires actionKey in facial plan mode'
+    })
+  }
+  const item = plan.items.find((candidate) => candidate.actionKey === value.actionKey)
+  if (item === undefined || item.progress !== 'pending') {
+    throw new AgentRuntimeError('FACIAL_ACTION_NOT_PENDING', {
+      detail: `action is not pending in the frozen facial plan: ${value.actionKey}`
+    })
+  }
+  if (input.hasPreparedFacialPart?.({ runId: context.runId, actionKey: value.actionKey }) === true) {
+    throw new AgentRuntimeError('FACIAL_PART_ALREADY_PREPARED', {
+      detail: `prepared facial parts already exist for ${value.actionKey}; reuse them instead of generating`
+    })
+  }
+}
+
 /**
  * 图层助手的宿主工具：读取与选区检查只读，预览只登记内容寻址的对比图，
  * 新像素生成属于外部副作用因此每次都需要审批。任何工具都不写图层文档；
@@ -1406,7 +1761,10 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       approval: 'always',
       capabilities: ['network'],
       scope: layersDocumentScope(input.documents, LAYER_ASSET_GENERATE_TOOL_ID, {
-        validate: (state, value) => validateGenerateInput(input.assets, state, value)
+        validate: (state, value, context) => {
+          validateGenerateInput(input.assets, state, value)
+          if (context !== undefined) enforcePreparedFacialPartGuard(input, value, context.run.id)
+        }
       }),
       timeoutMs: GENERATE_TIMEOUT_MS,
       maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,
@@ -1426,6 +1784,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     },
     async (value, context) => {
       enforceGenerateReferenceAllowlist(context.snapshot, value.referenceAssetIds)
+      enforceFacialGenerateGuard(input, value, context)
       return input.generateAsset(value, { runId: context.runId, signal: context.signal })
     }
   )
@@ -1471,6 +1830,34 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
       viewBoardReference(input, value, context.snapshot, { runId: context.runId })
   )
 
+  const facialPrepare = defineTool(
+    {
+      id: LAYER_FACIAL_PREPARE_TOOL_ID,
+      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+      description:
+        '校验本次运行冻结的表情参考并准备可直接用于新图层的透明部件资产：合格的透明部件直接复用，同画布整脸参考可尝试提取线稿；不合格时返回仅作参考的原因。',
+      inputSchema: layerFacialPrepareInputSchema,
+      outputSchema: layerFacialPrepareResultSchema,
+      sideEffect: 'proposal',
+      approval: 'never',
+      scope: layersDocumentScope(input.documents, LAYER_FACIAL_PREPARE_TOOL_ID),
+      timeoutMs: 120_000,
+      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+      concurrency: 'safe',
+      mediaOutputs: (output) => {
+        const parsed = layerFacialPrepareResultSchema.safeParse(output)
+        if (!parsed.success) return []
+        return parsed.data.parts.map((part) => ({
+          assetId: part.previewAssetId,
+          mimeType: 'image/png' as const,
+          label: part.name
+        }))
+      }
+    },
+    async (value, context: ToolContext) =>
+      prepareFacialPart(input, value, context.snapshot, { runId: context.runId })
+  )
+
   return [
     readDocument,
     inspectSelection,
@@ -1482,7 +1869,8 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     ...createLayerOperatorToolHandles(input),
     createLayerValidateTool(input),
     boardList,
-    boardView
+    boardView,
+    facialPrepare
   ]
 }
 

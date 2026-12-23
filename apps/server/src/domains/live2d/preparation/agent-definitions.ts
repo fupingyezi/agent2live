@@ -6,6 +6,7 @@ import { z } from 'zod'
 import {
   BOARD_REFERENCE_ASSET_ROLES,
   LIVE2D_BOARD_GENERATION_SCHEMA,
+  boardExpressionRetryActionsSchema,
   LIVE2D_BOARD_PROMPT_SCHEMA,
   live2dBoardGenerationSchema,
   live2dBoardPromptSchema,
@@ -24,7 +25,7 @@ import {
   type WorkflowAgentDefinition
 } from '@agent2live/agent-runtime'
 import { normalizeText } from '../../prompt'
-import { parseBoardPromptSections, type BoardReferencePrompt } from './board-prompt-sections'
+import { parseBoardPromptSections, type BoardReferencePrompt } from '@agent2live/contracts'
 import {
   LIVE2D_BOARD_GENERATE_TOOL_ID,
   IMAGE_GENERATE_TOOL_ID,
@@ -693,6 +694,9 @@ export const live2dBoardGenerateDefinition: WorkflowAgentDefinition = {
         const providerConnectionId = stringOf(view?.imageProviderConnectionId)
         const modelId = stringOf(view?.imageModelId)
         const imageSize = stringOf(view?.imageSize)
+        const retryMainAssetId = stringOf(view?.retryMainAssetId)
+        const retryMainHash = stringOf(view?.retryMainHash)
+        const retryActions = boardExpressionRetryActionsSchema.safeParse(view?.retryActions)
         if (
           projectVersionId === null ||
           boardPromptHash === null ||
@@ -708,7 +712,14 @@ export const live2dBoardGenerateDefinition: WorkflowAgentDefinition = {
           generationSeq,
           ...(providerConnectionId === null ? {} : { providerConnectionId }),
           ...(modelId === null ? {} : { modelId }),
-          ...(imageSize === null ? {} : { imageSize })
+          ...(imageSize === null ? {} : { imageSize }),
+          ...(retryMainAssetId !== null && retryMainHash !== null && retryActions.success
+            ? {
+                retryMainAssetId,
+                retryMainHash,
+                retryActions: retryActions.data
+              }
+            : {})
         }
       }
     }

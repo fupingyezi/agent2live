@@ -364,6 +364,67 @@ export const live2dSchemaMeta: Record<string, SchemaMeta> = {
       items: '编辑运行条目'
     }
   },
+  Live2DFacialExpressionResultListResponse: {
+    title: 'Live2D 脸部表情结果列表响应',
+    description: '按文档与可选运行筛选的脸部表情逐项结果',
+    example: {
+      items: [
+        {
+          id: 'l2dfr_01M8Y3K2E0JRZVGG3VK1XN77R',
+          agentRunId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
+          documentId: 'l2ddoc_01M8Y3K2E0JRZVGG3VK1XN77RG',
+          actionKey: 'eyes.closed',
+          label: '闭眼',
+          scope: 'eyes',
+          required: true,
+          order: 1,
+          planVersion: 'facial-expression-plan/1:0a1b2c3d',
+          source: 'default',
+          status: 'needs_confirmation',
+          stage: 'completed',
+          reason: null,
+          retryable: false,
+          candidateId: 'l2drun_01M8Y3K2E0JRZVGG3VK1XN77RH',
+          materialSource: 'generated',
+          evidence: {},
+          dependencyFingerprint: 'a'.repeat(64),
+          createdAt: 1_700_000_000_000,
+          updatedAt: 1_700_000_000_000
+        }
+      ]
+    },
+    properties: { items: '脸部表情逐项结果' }
+  },
+  Live2DFacialPartsViewResponse: {
+    title: 'Live2D 脸部部件归组响应',
+    description: '当前图层文档的部件归组、阻塞项与确认状态',
+    example: {
+      parts: {
+        schemaVersion: 'live2d-facial-parts/1',
+        baseFingerprint: 'a'.repeat(64),
+        groups: ['eyes.left', 'eyes.right', 'eyes.shared', 'mouth'].map((id) => ({
+          id,
+          replaceIds: [],
+          protectedIds: [],
+          unresolvedIds: [],
+          evidence: [],
+          confirmedSource: 'auto',
+          fingerprint: 'b'.repeat(64),
+          bbox: null
+        })),
+        protectedIds: [],
+        unresolvedIds: [],
+        blockers: []
+      },
+      saved: false,
+      rowVersion: null
+    },
+    properties: {
+      parts: '部件归组与阻塞项',
+      saved: '是否已保存分组确认',
+      rowVersion: '分组确认行版本'
+    }
+  },
   Live2DBoardPromptStartResult: {
     title: '画板提示词启动结果',
     description: '发起画板提示词生成后返回的智能体运行 ID',

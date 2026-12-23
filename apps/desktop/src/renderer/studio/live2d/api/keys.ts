@@ -12,6 +12,9 @@ export const live2dKeys = {
   operations: (documentId: string) => ['live2d', 'documents', documentId, 'operations'] as const,
   editRuns: (documentId: string) => ['live2d', 'documents', documentId, 'edit-runs'] as const,
   layerAgentRuns: (documentId: string) => ['live2d', 'documents', documentId, 'layer-agent-runs'] as const,
+  facialExpressionResults: (documentId: string) =>
+    ['live2d', 'documents', documentId, 'facial-expression-results'] as const,
+  facialParts: (documentId: string) => ['live2d', 'documents', documentId, 'facial-parts'] as const,
   layerCandidates: (versionId: string) => ['live2d', 'versions', versionId, 'layer-candidates'] as const,
   layerRuns: (versionId: string) => ['live2d', 'versions', versionId, 'layer-runs'] as const,
   seeThroughModes: (versionId: string) => ['live2d', 'versions', versionId, 'see-through-modes'] as const,

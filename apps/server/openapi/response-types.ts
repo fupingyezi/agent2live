@@ -447,6 +447,16 @@ export interface Live2DEditRunListResponse {
   items: Live2DEditRunDto[]
 }
 
+export interface Live2DFacialExpressionResultListResponse {
+  items: unknown[]
+}
+
+export interface Live2DFacialPartsViewResponse {
+  parts: unknown
+  saved: boolean
+  rowVersion: number | null
+}
+
 export interface Live2DBoardPromptStartResult {
   agentRunId: string
   sessionId: string
@@ -1287,6 +1297,8 @@ export const responseTypeNames = [
   'Live2DEditOperationListResponse',
   'Live2DEditRunDto',
   'Live2DEditRunListResponse',
+  'Live2DFacialExpressionResultListResponse',
+  'Live2DFacialPartsViewResponse',
   'Live2DBoardPromptStartResult',
   'Live2DBoardGenerationStartResult',
   'Live2DBoardSourceUploadResult',

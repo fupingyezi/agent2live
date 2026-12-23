@@ -19,6 +19,11 @@ import type { ProviderModelProfile } from '../provider/provider-catalog'
  * HTTP 输入 schema 与响应 DTO 的唯一事实源。
  * 请求体一律 .strict() 拒绝未知字段，是 server 路由与 desktop 客户端共用的校验边界。
  */
+
+/** 客户端契约版本头：旧客户端不发送时服务端投影掉旧严格 schema 不认识的可选字段。 */
+export const API_CLIENT_CONTRACT_HEADER = 'x-agent2live-client-version'
+
+export const API_CLIENT_CONTRACT_VERSION = '2'
 const title = z.string().trim().min(1).max(100)
 const description = z.string().max(4000)
 const assetId = z.string().regex(/^ast_[0-9A-HJKMNP-TV-Z]{26}$/)

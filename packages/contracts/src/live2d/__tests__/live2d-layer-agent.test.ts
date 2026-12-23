@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   layerValidateInputSchema,
   layerValidateResultSchema,
-  startLive2DLayerAgentRunInputSchema
+  startLive2DLayerAgentRunInputSchema,
+  startLive2DLayerStateRunInputSchema
 } from '../live2d-layer-agent'
 
 const baseInput = {
@@ -98,5 +99,39 @@ describe('layerValidate contracts', () => {
         ]
       })
     ).toMatchObject({ ok: false })
+  })
+})
+
+describe('startLive2DLayerStateRunInputSchema', () => {
+  it('accepts optional facial mode, explicit actions and base pose', () => {
+    expect(
+      startLive2DLayerStateRunInputSchema.parse({
+        intent: '生成脸部表情',
+        mode: 'facial_expressions',
+        actions: ['张嘴', 'eyes.closed'],
+        basePose: { eyes: 'open', mouth: 'closed' },
+        expectedDocumentRowVersion: 3
+      })
+    ).toMatchObject({
+      mode: 'facial_expressions',
+      actions: ['张嘴', 'eyes.closed'],
+      basePose: { eyes: 'open', mouth: 'closed' }
+    })
+  })
+
+  it('keeps legacy inputs without mode valid and rejects unknown modes', () => {
+    expect(
+      startLive2DLayerStateRunInputSchema.parse({
+        intent: '补充后发',
+        expectedDocumentRowVersion: 1
+      })
+    ).not.toHaveProperty('mode')
+    expect(() =>
+      startLive2DLayerStateRunInputSchema.parse({
+        intent: '生成脸部表情',
+        mode: 'facial',
+        expectedDocumentRowVersion: 1
+      })
+    ).toThrow()
   })
 })

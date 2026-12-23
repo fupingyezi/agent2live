@@ -20,3 +20,7 @@ export type {
 export type { PsdViewToolbarProps } from './PsdViewToolbar'
 export type { LayerTreeProps } from './LayerTree'
 export type { LayerAssistantProps } from './LayerAssistant'
+
+/** 脸部表情逐项结果与部件分组纠错。 */
+export { FacialExpressionPanel, FacialPartsEditor } from './FacialExpressionsPanel'
+export type { FacialExpressionPanelProps, FacialPartsEditorProps } from './FacialExpressionsPanel'

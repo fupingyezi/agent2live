@@ -4,6 +4,7 @@ import type { ProviderConnectionDto } from '@studio/api'
 import { ApiError } from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
 import { Button, Modal, EmptyState, Field, InlineNotice, Select } from '@agent2live/ui-kit'
+import type { BoardExpressionRetryAction } from '@agent2live/contracts'
 import { startLive2DBoardGeneration } from '../../../api/mutations'
 import styles from './BoardGenerationModal.module.scss'
 
@@ -11,6 +12,8 @@ export interface BoardGenerationModalProps {
   open: boolean
   documentId: string
   boardPromptHash: string | null
+  plannedImages: number
+  expressionRetry?: { mainHash: string; actions: BoardExpressionRetryAction[] } | null
   providers: ProviderConnectionDto[]
   providersLoading: boolean
   providersError: string | null
@@ -56,6 +59,8 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
   open,
   documentId,
   boardPromptHash,
+  plannedImages,
+  expressionRetry = null,
   providers,
   providersLoading,
   providersError,
@@ -124,7 +129,8 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
       const started = await startLive2DBoardGeneration(documentId, {
         boardPromptHash,
         model: { connectionId: selectedProvider.id, modelId: selectedModel.id },
-        size
+        size,
+        ...(expressionRetry === null ? {} : { expressionRetry })
       })
       onStarted(started.agentRunId)
       onClose()
@@ -147,8 +153,12 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
       onOpenChange={(next) => {
         if (!next && !submitting) onClose()
       }}
-      title="生成角色板"
-      description="选择图像模型与尺寸，生成角色板主视图与参考图"
+      title={expressionRetry === null ? '生成角色板' : '重试未完成表情'}
+      description={
+        expressionRetry === null
+          ? '选择图像模型与尺寸，生成角色板主视图与参考图'
+          : '选择图像模型，仅重新生成未完成的表情参考图'
+      }
       busy={submitting}
       className={styles.modal ?? ''}
       footer={
@@ -164,7 +174,7 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
             disabled={!canSubmit}
             onClick={() => void submit()}
           >
-            开始生成
+            {expressionRetry === null ? '开始生成' : '开始重试'}
           </Button>
         </>
       }
@@ -218,7 +228,9 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
           </Field>
 
           <p className={styles.note}>
-            会生成主视图与表情、配色、视角、局部细节和遮挡参考图，多次调用外部生图服务，可能产生费用。
+            {expressionRetry === null
+              ? `本次计划生成 ${String(plannedImages)} 张图片（主视图与参考图），会调用外部生图服务，可能产生费用。`
+              : `本次仅重新生成 ${String(expressionRetry.actions.length)} 个未完成表情，不重新生成主图，会调用外部生图服务，可能产生费用。`}
           </p>
 
           {error !== null ? (

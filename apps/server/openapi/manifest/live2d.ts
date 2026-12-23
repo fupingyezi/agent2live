@@ -13,6 +13,7 @@ import {
   patchLive2DDocumentInputSchema,
   planPreparationInputSchema,
   recordModelStageValidationInputSchema,
+  saveFacialPartsInputSchema,
   setLive2DStageInputSchema,
   startModelBuildInputSchema,
   startLive2DAuditInputSchema,
@@ -480,6 +481,42 @@ export const live2dOperations: OperationSpec[] = [
       '返回图层优化与图层状态补层运行产生的候选，按创建时间倒序；补层候选使用 candidateOperations 表达增量操作，导入与分解候选由版本端点提供。',
     params: params({ id: id('l2ddoc') }),
     responses: { 200: json('Live2DEditRunListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-documents/:id/facial-expression-results',
+    operationId: 'live2d.facial.results.list',
+    tag: 'Live2D',
+    summary: '列出脸部表情逐项结果',
+    description:
+      '返回脸部表情运行按动作记录的状态、阶段、原因、候选关联与依赖指纹；可按 agent 运行 id 过滤。',
+    params: params({ id: id('l2ddoc') }),
+    query: z.object({ runId: z.string().min(1).max(64).optional() }),
+    responses: { 200: json('Live2DFacialExpressionResultListResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'GET',
+    path: '/api/v1/live2d-documents/:id/facial-parts',
+    operationId: 'live2d.facial.parts.get',
+    tag: 'Live2D',
+    summary: '读取脸部部件归组',
+    description: '返回当前图层文档的部件归组、保护层、未决层与阻塞项；已保存的确认只在基础层结构未变时生效。',
+    params: params({ id: id('l2ddoc') }),
+    responses: { 200: json('Live2DFacialPartsViewResponse') }
+  },
+  {
+    group: 'live2d',
+    method: 'PUT',
+    path: '/api/v1/live2d-documents/:id/facial-parts',
+    operationId: 'live2d.facial.parts.save',
+    tag: 'Live2D',
+    summary: '保存脸部部件归组确认',
+    description: '保存用户确认或修正的部件归组；未知或重复图层会被拒绝，基础层结构变化后旧确认自动失效。',
+    params: params({ id: id('l2ddoc') }),
+    request: { kind: 'json', schema: saveFacialPartsInputSchema },
+    responses: { 200: json('Live2DFacialPartsViewResponse') }
   },
   {
     group: 'live2d',

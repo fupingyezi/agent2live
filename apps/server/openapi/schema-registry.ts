@@ -20,7 +20,9 @@ import {
   promptSpecSchema,
   providerCapabilitiesSchema,
   providerModelProfileSchema,
-  skillDtoSchema
+  skillDtoSchema,
+  live2dFacialExpressionResultSchema,
+  live2dFacialPartsViewSchema
 } from '@agent2live/contracts'
 import { generationRequestDisplaySchema, referencePlanSchema } from '../src/domains/artwork'
 import { API_TIMESTAMP_KEYS } from '../src/platform/http/api-json'
@@ -73,7 +75,11 @@ const zodOverrides: Record<string, z.ZodTypeAny> = {
   ProviderModelProfile: providerModelProfileSchema,
   GenerationRequestDisplay: generationRequestDisplaySchema,
   ReferencePlan: referencePlanSchema,
-  SkillApprovalResponse: skillDtoSchema
+  SkillApprovalResponse: skillDtoSchema,
+  Live2DFacialExpressionResultListResponse: z.object({
+    items: z.array(live2dFacialExpressionResultSchema)
+  }),
+  Live2DFacialPartsViewResponse: live2dFacialPartsViewSchema
 }
 
 const ref = (name: string): JsonSchemaObject => ({ $ref: `#/definitions/${name}` })

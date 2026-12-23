@@ -1,4 +1,4 @@
-import type { BoardReferenceAssetRole } from '@agent2live/contracts'
+import type { BoardReferenceAssetRole } from './live2d-preparation'
 
 export interface BoardReferencePrompt {
   role: BoardReferenceAssetRole

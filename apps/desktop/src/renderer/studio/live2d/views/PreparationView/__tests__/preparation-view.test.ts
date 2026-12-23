@@ -692,3 +692,26 @@ describe('preparationPlanHash', () => {
     expect(await preparationPlanHash(reordered)).toBe(await preparationPlanHash(plan))
   })
 })
+
+describe('readLive2DPreparationV2 compatibility', () => {
+  it('reads old preparation states without facial metadata fields', () => {
+    const view = readLive2DPreparationV2({
+      boardPrompt: '旧提示词',
+      boardPromptHash: 'a'.repeat(64),
+      boardArtAssetId: 'asset_board',
+      boardReferenceAssets: [
+        { assetId: 'asset_ref', role: 'expression', label: '表情参考 · 闭眼', expressionKey: '闭眼' }
+      ],
+      boardGenerationCount: 1
+    })
+    expect(view).toMatchObject({
+      boardPrompt: '旧提示词',
+      boardArtAssetId: 'asset_board',
+      boardArtContentHash: null,
+      boardExpressionFailures: [],
+      target: null
+    })
+    expect(view.boardReferenceAssets).toHaveLength(1)
+    expect(view.boardReferenceAssets[0]?.expressionMeta).toBeUndefined()
+  })
+})

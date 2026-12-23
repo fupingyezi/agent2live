@@ -32,6 +32,8 @@ const SERVICE_KEYS = [
   'live2dBuilds',
   'live2dDocuments',
   'live2dEditRuns',
+  'live2dFacialParts',
+  'live2dFacialResults',
   'live2dLayerAgent',
   'live2dLayerImports',
   'live2dModelImports',

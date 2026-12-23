@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { LAYER_ROLES } from './live2d-layers'
 import { layerOperationsSchema } from './live2d-layer-operations'
 import { live2dLayerCutPathSchema } from './live2d-layer-cut-path'
+import { facialExpressionBasePoseSchema } from './facial-expression-plan'
+import { boardExpressionTransformSchema } from './live2d-preparation'
 
 /** 一次图层助手运行只接受用户明确的意图、选区与目标层；row version 冻结用户看到的版本。 */
 export const startLive2DLayerAgentRunInputSchema = z
@@ -55,6 +57,14 @@ export type Live2DLayerAgentProposal = z.infer<typeof live2dLayerAgentProposalSc
 export const startLive2DLayerStateRunInputSchema = z
   .object({
     intent: z.string().trim().min(1).max(4000),
+    /** facial_expressions 只处理脸部动作计划；缺省保持通用状态与补层逻辑。 */
+    mode: z.literal('facial_expressions').optional(),
+    /** 用户显式指定的动作键或中文名；仅 facial_expressions 模式使用。 */
+    actions: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
+    /** 为 true 时计划只包含 actions 列出的动作，用于单项重试。 */
+    onlyActions: z.boolean().optional(),
+    /** 当前底图姿态；省略时计划标记为待确认，不默认为睁眼闭嘴。 */
+    basePose: facialExpressionBasePoseSchema.optional(),
     expectedDocumentRowVersion: z.number().int().positive(),
     sessionId: z.string().min(1).max(64).optional(),
     causedByRunId: z.string().min(1).max(64).optional(),
@@ -368,6 +378,47 @@ export type LayerSplitByColorResult = LayerSplitResult
 export const layerSplitByOcclusionResultSchema = layerSplitResultSchema
 
 export type LayerSplitByOcclusionResult = LayerSplitResult
+
+export const LAYER_FACIAL_PREPARE_TOOL_ID = 'facial.prepare'
+
+export const layerFacialPrepareInputSchema = z
+  .object({
+    documentId: layerAgentEntityIdSchema,
+    actionKey: z.string().min(1).max(64),
+    referenceAssetId: layerAgentEntityIdSchema
+  })
+  .strict()
+
+export type LayerFacialPrepareInput = z.infer<typeof layerFacialPrepareInputSchema>
+
+export const layerFacialPreparedPartSchema = z
+  .object({
+    assetId: layerAgentEntityIdSchema,
+    previewAssetId: layerAgentEntityIdSchema,
+    bbox: z.tuple([z.number().int(), z.number().int(), z.number().int(), z.number().int()]),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    name: z.string().min(1).max(80)
+  })
+  .strict()
+
+export type LayerFacialPreparedPart = z.infer<typeof layerFacialPreparedPartSchema>
+
+export const layerFacialPrepareResultSchema = z
+  .object({
+    schemaVersion: z.literal('live2d-facial-prepare/1'),
+    documentId: layerAgentEntityIdSchema,
+    actionKey: z.string().min(1).max(64),
+    referenceAssetId: layerAgentEntityIdSchema,
+    quality: z.enum(['reusable', 'extractable', 'reference_only']),
+    parts: z.array(layerFacialPreparedPartSchema).max(8),
+    transform: boardExpressionTransformSchema.nullable(),
+    reason: z.string().min(1).max(300).nullable(),
+    cacheKey: z.string().regex(/^[0-9a-f]{64}$/)
+  })
+  .strict()
+
+export type LayerFacialPrepareResult = z.infer<typeof layerFacialPrepareResultSchema>
 
 export const LAYER_VALIDATE_TOOL_ID = 'layer.validate'
 

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import {
+  saveFacialPartsInputSchema,
   startLive2DLayerAgentRunInputSchema,
   startLive2DLayerStateRunInputSchema,
   startLive2DSeeThroughRunInputSchema
@@ -9,6 +10,8 @@ import type { LayerAgentService } from '../layers/layer-agent-service'
 import { PSD_LIMITS } from '../layers/psd-limits'
 import type { Live2DLayerImportService } from '../layers/layer-imports'
 import type { SeeThroughService } from '../layers/see-through-service'
+import type { FacialExpressionResultService } from '../layers/facial-expression-results'
+import type { FacialPartsService } from '../layers/facial-parts-service'
 import { idsOf, requireIdempotencyKey } from '../../../platform/routes/helpers'
 import { mapMultipartError, readMultipart } from '../../../platform/routes/multipart'
 
@@ -16,6 +19,8 @@ export interface Live2DLayerRouteDeps {
   live2dLayerImports: Pick<Live2DLayerImportService, 'startPsdImport'>
   live2dLayerAgent: Pick<LayerAgentService, 'start' | 'startState' | 'listCandidates'>
   live2dSeeThrough: Pick<SeeThroughService, 'start' | 'listCandidates' | 'listRuns' | 'availableModes'>
+  live2dFacialResults: Pick<FacialExpressionResultService, 'listForDocument'>
+  live2dFacialParts: Pick<FacialPartsService, 'view' | 'save'>
 }
 
 /** 读取上限略高于解析上限，让超限字节数能在服务层得到精确报告而不是被静默截断。 */
@@ -117,5 +122,25 @@ export function registerLive2DLayerRoutes(app: FastifyInstance, deps: Live2DLaye
   app.get('/api/v1/live2d-documents/:id/layer-agent-runs', async (request) => {
     const { id } = request.params as { id: string }
     return { items: deps.live2dLayerAgent.listCandidates(id) }
+  })
+
+  app.get('/api/v1/live2d-documents/:id/facial-expression-results', async (request) => {
+    const { id } = request.params as { id: string }
+    const query = request.query as { runId?: unknown }
+    const agentRunId = typeof query.runId === 'string' && query.runId.length > 0 ? query.runId : undefined
+    return {
+      items: deps.live2dFacialResults.listForDocument(id, agentRunId === undefined ? {} : { agentRunId })
+    }
+  })
+
+  app.get('/api/v1/live2d-documents/:id/facial-parts', async (request) => {
+    const { id } = request.params as { id: string }
+    return deps.live2dFacialParts.view(id)
+  })
+
+  app.put('/api/v1/live2d-documents/:id/facial-parts', async (request) => {
+    const { id } = request.params as { id: string }
+    const input = saveFacialPartsInputSchema.parse(request.body ?? {})
+    return deps.live2dFacialParts.save(id, input)
   })
 }

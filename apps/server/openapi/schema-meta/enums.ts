@@ -4,6 +4,69 @@
  * 注入时遇到未登记的签名直接报错，新增枚举必须同步补充含义。
  */
 export const enumValueMeanings: Record<string, Record<string, string>> = {
+  'eyes.left|eyes.right|eyes.shared|mouth': {
+    'eyes.left': '左眼',
+    'eyes.right': '右眼',
+    'eyes.shared': '双眼共用',
+    mouth: '嘴部'
+  },
+  'live2d-facial-parts/1': { 'live2d-facial-parts/1': '脸部部件归组结构版本' },
+  'facial-expression-plan/1': { 'facial-expression-plan/1': '脸部表情计划结构版本' },
+  'none|eyes|eye_left|eye_right|mouth|unspecified': {
+    none: '默认基准，无部件改动',
+    eyes: '双眼',
+    eye_left: '左眼',
+    eye_right: '右眼',
+    mouth: '嘴部',
+    unspecified: '范围未指定'
+  },
+  'pending|running|present|reused|needs_confirmation|needs_repair|unauthorized|failed|skipped': {
+    pending: '待处理',
+    running: '处理中',
+    present: '底图已具备',
+    reused: '已复用合格素材',
+    needs_confirmation: '待确认',
+    needs_repair: '需修复',
+    unauthorized: '未授权生成',
+    failed: '失败',
+    skipped: '已跳过'
+  },
+  'planning|material|generation|validation|preview|write|completed': {
+    planning: '计划阶段',
+    material: '素材准备',
+    generation: '生成阶段',
+    validation: '校验阶段',
+    preview: '预览阶段',
+    write: '写入阶段',
+    completed: '已完成'
+  },
+  'none|reference|generated|reused|base': {
+    none: '无素材',
+    reference: '引用已有资产',
+    generated: '本次生成',
+    reused: '复用透明部件',
+    base: '基础图层'
+  },
+  'default|target|explicit|base_pose|reference|confirmed_state': {
+    default: '默认动作',
+    target: '项目目标',
+    explicit: '显式要求',
+    base_pose: '底图姿态补齐',
+    reference: '可用参考',
+    confirmed_state: '已有状态核验'
+  },
+  'auto|user': { auto: '自动识别', user: '用户确认' },
+  'EYES_MISSING|MOUTH_MISSING|FACE_BAKED|LAYER_CONFLICT|COVERAGE_HOLE|UNRESOLVED_OVERLAP|SHARED_EYE_LAYER|CONFIRMATION_INVALID':
+    {
+      EYES_MISSING: '缺少独立眼部图层',
+      MOUTH_MISSING: '缺少独立嘴部图层',
+      FACE_BAKED: '五官与底图合层',
+      LAYER_CONFLICT: '部件与保护层冲突',
+      COVERAGE_HOLE: '隐藏后出现透明穿孔',
+      UNRESOLVED_OVERLAP: '未归属图层与目标区域重叠',
+      SHARED_EYE_LAYER: '左右眼共用图层',
+      CONFIRMATION_INVALID: '分组确认无效'
+    },
   null: { null: '无' },
   'artwork.prompt.suggestion': { 'artwork.prompt.suggestion': '提示词助手' },
   artProject: { artProject: '立绘项目' },

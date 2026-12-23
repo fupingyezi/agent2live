@@ -129,6 +129,7 @@ async function commitLayerDraft(refresh: () => Promise<void>): Promise<void> {
 interface PreviewVisibilityState {
   visibility: ReadonlyMap<string, boolean>
   toggle(layerId: string, visible: boolean): void
+  replace(next: ReadonlyMap<string, boolean>): void
 }
 
 function pruneSelectedLayerIds(current: readonly string[], state: Live2DLayerDocumentState): string[] {
@@ -149,7 +150,10 @@ function usePreviewVisibility(state: Live2DLayerDocumentState | null): PreviewVi
   const toggle = React.useCallback((layerId: string, visible: boolean): void => {
     setVisibility((current) => new Map(current).set(layerId, visible))
   }, [])
-  return { visibility, toggle }
+  const replace = React.useCallback((next: ReadonlyMap<string, boolean>): void => {
+    setVisibility(next)
+  }, [])
+  return { visibility, toggle, replace }
 }
 
 async function refreshDocumentQueries(queryClient: QueryClient, documentId: string): Promise<void> {
@@ -385,7 +389,30 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
 
   const parsedState = layerDocument.status === 'ready' ? layerDocument.state : null
   const state = store.draft !== null && store.documentId === document?.id ? store.draft : parsedState
-  const { visibility: previewVisibility, toggle: togglePreviewVisibility } = usePreviewVisibility(state)
+  const {
+    visibility: previewVisibility,
+    toggle: togglePreviewVisibility,
+    replace: replacePreviewVisibility
+  } = usePreviewVisibility(state)
+  const previewVisibilityRef = React.useRef(previewVisibility)
+  previewVisibilityRef.current = previewVisibility
+  const previewVisibilitySnapshotRef = React.useRef<ReadonlyMap<string, boolean> | null>(null)
+  const applyPreviewLayerGroup = React.useCallback(
+    (layerIds: readonly string[] | null): void => {
+      if (layerIds === null) {
+        if (previewVisibilitySnapshotRef.current !== null) {
+          replacePreviewVisibility(previewVisibilitySnapshotRef.current)
+          previewVisibilitySnapshotRef.current = null
+        }
+        return
+      }
+      if (previewVisibilitySnapshotRef.current === null) {
+        previewVisibilitySnapshotRef.current = previewVisibilityRef.current
+      }
+      replacePreviewVisibility(new Map(layerIds.map((layerId) => [layerId, false])))
+    },
+    [replacePreviewVisibility]
+  )
   const selection = store.selection
   const selectionPreview = store.selectionPreview
   const activeLayerId = selectedLayerIds[selectedLayerIds.length - 1] ?? null
@@ -420,7 +447,10 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
   const invalidateDocument = (): Promise<void> => refreshDocumentQueries(queryClient, documentId)
 
   const invalidateCandidates = async (): Promise<void> => {
-    await queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(documentId) })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(documentId) }),
+      queryClient.invalidateQueries({ queryKey: live2dKeys.facialExpressionResults(documentId) })
+    ])
   }
 
   const runAction = async (action: string, operation: () => Promise<void>): Promise<void> => {
@@ -474,6 +504,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     const acceptedInfo = targetCandidate === null ? null : layerStateCandidateInfo(targetCandidate)
     void runAction('accept', async () => {
       await acceptEditRun(document.id, candidateId, document.rowVersion)
+      applyPreviewLayerGroup(null)
       setViewMode('current')
       setActiveCandidate(null)
       setPreviewCandidate(null)
@@ -488,6 +519,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
     const rejectedInfo = targetCandidate === null ? null : layerStateCandidateInfo(targetCandidate)
     void runAction('reject', async () => {
       await rejectEditRun(document.id, candidateId)
+      applyPreviewLayerGroup(null)
       setActiveCandidate(null)
       setPreviewCandidate(null)
       setViewMode('current')
@@ -757,6 +789,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
           onClearSelection={() => applySelection(null)}
           onRemoveLayerSelection={toggleLayerSelection}
           onClearCutPath={clearCutPath}
+          onPreviewLayers={applyPreviewLayerGroup}
         />
       }
       actionBar={

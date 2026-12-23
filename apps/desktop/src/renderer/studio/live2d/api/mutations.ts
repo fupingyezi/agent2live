@@ -5,6 +5,7 @@ import type {
   Live2DBoardPromptInput,
   Live2DBoardPromptReplaceInput,
   Live2DBoardSourceUploadResult,
+  SaveFacialPartsInput,
   StartLive2DLayerAgentRunInput,
   StartLive2DLayerStateRunInput,
   StartLive2DRigAgentRunInput,
@@ -14,6 +15,7 @@ import type {
 import { api as live2dApi, newIdempotencyKey } from '@studio/api'
 import { getLive2DProject } from './queries'
 import type {
+  FacialPartsView,
   Live2DDocumentDto,
   Live2DEditRunDto,
   Live2DProjectDto,
@@ -319,4 +321,12 @@ export function startLayerStateRun(
     body: input,
     idempotencyKey
   })
+}
+
+/** 保存部件归组确认；基础层变化后旧确认自动失效，由服务端返回最新视图。 */
+export function saveFacialParts(documentId: string, input: SaveFacialPartsInput): Promise<FacialPartsView> {
+  return live2dApi.request<FacialPartsView>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/facial-parts`,
+    { method: 'PUT', body: input }
+  )
 }

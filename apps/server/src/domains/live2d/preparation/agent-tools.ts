@@ -3,6 +3,7 @@ import sharp from 'sharp'
 import { z } from 'zod'
 import {
   SUITABILITY_CHECK_IDS,
+  boardExpressionRetryActionsSchema,
   live2dBoardGenerationSchema,
   suitabilityCheckSchema,
   type Live2DDocumentDto
@@ -101,7 +102,10 @@ export const live2dBoardGenerateInputSchema = z
     generationSeq: z.number().int().positive(),
     providerConnectionId: entityIdSchema.optional(),
     modelId: z.string().min(1).max(128).optional(),
-    imageSize: z.string().min(1).max(32).optional()
+    imageSize: z.string().min(1).max(32).optional(),
+    retryMainAssetId: entityIdSchema.optional(),
+    retryMainHash: hashSchema.optional(),
+    retryActions: boardExpressionRetryActionsSchema.optional()
   })
   .strict()
 

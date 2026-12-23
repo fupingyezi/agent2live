@@ -24,8 +24,8 @@ import { AGENT_ENTRYPOINTS } from '../../../agent-entrypoints'
 import { AgentRunPanel, AssistantChip } from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import { startLayerAgentRun, startLayerStateRun } from '../../../api/mutations'
-import { listLayerAgentRuns } from '../../../api/queries'
-import type { Live2DDocumentDto, Live2DEditRunDto } from '../../../api/types'
+import { listFacialExpressionResults, listLayerAgentRuns } from '../../../api/queries'
+import type { Live2DDocumentDto, Live2DEditRunDto, Live2DFacialExpressionResultDto } from '../../../api/types'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
   cutPathRequestOf,
@@ -38,6 +38,7 @@ import {
   type LayerCandidateReview,
   type PsdCutPathDraft
 } from '../../../views/PsdView/psd-view'
+import { FacialExpressionPanel, FacialPartsEditor } from '../FacialExpressionsPanel'
 import {
   candidateEvidenceSummary,
   candidatePreviewTitle,
@@ -59,6 +60,7 @@ export interface LayerAssistantProps {
   onClearSelection?(): void
   onRemoveLayerSelection?(layerId: string): void
   onClearCutPath?(): void
+  onPreviewLayers?(layerIds: readonly string[] | null): void
 }
 
 interface LayerCandidateCardProps {
@@ -364,7 +366,8 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   onActiveCandidateChange,
   onClearSelection,
   onRemoveLayerSelection,
-  onClearCutPath
+  onClearCutPath,
+  onPreviewLayers
 }) => {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -391,6 +394,19 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   useCandidatesErrorNotice(candidatesQuery.isError)
 
   const allCandidates = candidatesQuery.data ?? []
+  const facialResultsQuery = useQuery({
+    queryKey: live2dKeys.facialExpressionResults(document.id),
+    queryFn: ({ signal }) => listFacialExpressionResults(document.id, signal),
+    refetchInterval: runStatus !== null && !isTerminalRunStatus(runStatus) ? 2000 : false
+  })
+  const latestFacialResults = React.useMemo<Live2DFacialExpressionResultDto[]>(() => {
+    const items = facialResultsQuery.data ?? []
+    const latestRunId = items[0]?.agentRunId ?? null
+    if (latestRunId === null) return []
+    return items
+      .filter((item) => item.agentRunId === latestRunId)
+      .sort((left, right) => left.order - right.order)
+  }, [facialResultsQuery.data])
   const sessionRunIds = React.useMemo(
     () => new Set((chat.currentSession?.runs ?? []).map((run) => run.id)),
     [chat.currentSession]
@@ -437,6 +453,9 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       setRunStatus(status)
       if (isTerminalRunStatus(status)) {
         void queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) })
+        void queryClient.invalidateQueries({
+          queryKey: live2dKeys.facialExpressionResults(document.id)
+        })
         void refreshChat()
       }
     },
@@ -476,11 +495,14 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     })
   }
 
-  const startState = (): void => {
-    const intent = '生成脸部表情'
+  const startState = (options: { intent?: string; actions?: string[]; onlyActions?: boolean } = {}): void => {
+    const intent = options.intent ?? '生成脸部表情'
     void runAction('start-state', async () => {
       const started = await startLayerStateRun(document.id, {
         intent,
+        mode: 'facial_expressions',
+        ...(options.actions === undefined ? {} : { actions: options.actions }),
+        ...(options.onlyActions === true ? { onlyActions: true } : {}),
         expectedDocumentRowVersion: document.rowVersion,
         ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
         ...(chat.model === null ? {} : { model: chat.model })
@@ -489,7 +511,12 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       setRunId(started.agentRunId)
       setRunStatus('queued')
       setSubmittedIntent(intent)
-      await queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) }),
+        queryClient.invalidateQueries({
+          queryKey: live2dKeys.facialExpressionResults(document.id)
+        })
+      ])
     })
   }
 
@@ -535,6 +562,10 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
     setSelectedCandidateId(candidate.id)
     setPreviewCandidate(candidate)
     setPreviewOpen(true)
+  }
+
+  const retryFacialAction = (actionKey: string, label: string): void => {
+    startState({ intent: `重试${label}`, actions: [actionKey], onlyActions: true })
   }
 
   const selectionSummaryValue = selectionSummary(selection)
@@ -603,6 +634,30 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
       <AgentChat
         title="AI 图层助手"
         className={styles.assistantPanel ?? ''}
+        context={
+          latestFacialResults.length === 0 ? undefined : (
+            <div className={styles.facialPanels}>
+              <FacialExpressionPanel
+                document={document}
+                state={state}
+                results={latestFacialResults}
+                candidates={allCandidates}
+                busy={busy || busyAction !== null}
+                dirty={dirty}
+                onPreviewCandidate={preview}
+                onAcceptCandidate={onAcceptCandidate}
+                onRejectCandidate={onRejectCandidate}
+                onRetryAction={retryFacialAction}
+              />
+              <FacialPartsEditor
+                documentId={document.id}
+                state={state}
+                busy={busy || busyAction !== null}
+                {...(onPreviewLayers === undefined ? {} : { onPreviewLayers })}
+              />
+            </div>
+          )
+        }
         sessions={chat.sessions}
         currentSessionId={chat.currentSessionId}
         draft={chat.draft}
@@ -633,7 +688,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
               variant="secondary"
               data-testid="layer-state-action"
               disabled={stateActionDisabled}
-              onClick={startState}
+              onClick={() => startState()}
             >
               一键生成脸部表情
             </Button>

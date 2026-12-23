@@ -199,7 +199,8 @@ describe('live2d layer agent tools', () => {
       LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
       LAYER_VALIDATE_TOOL_ID,
       BOARD_LIST_TOOL_ID,
-      BOARD_VIEW_TOOL_ID
+      BOARD_VIEW_TOOL_ID,
+      'facial.prepare'
     ])
     const specs = handles.map((handle) => toolSpecOfHandle(handle))
     expect(specs[0]).toMatchObject({

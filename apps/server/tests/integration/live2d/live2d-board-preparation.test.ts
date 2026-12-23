@@ -7,7 +7,7 @@ import {
   type Live2DEditRunDto
 } from '@agent2live/contracts'
 import type { AgentHarness, CreateRunInput } from '@agent2live/agent-runtime'
-import type { ImageRequest } from '@agent2live/providers'
+import { ProviderError, type ImageRequest } from '@agent2live/providers'
 import {
   LIVE2D_BOARD_GENERATE_AGENT_ID,
   LIVE2D_BOARD_PROMPT_AGENT_ID
@@ -118,7 +118,7 @@ function fakeAgent(
 }
 
 async function fixture(): Promise<{ ctx: TestApp; seed: Live2DM0Seed }> {
-  const ctx = await createTestApp()
+  const ctx = await createTestApp({ facialFeatures: { board: true } })
   cleanups.push(() => ctx.close())
   const seed = await seedLive2DM0(ctx)
   return { ctx, seed }
@@ -340,7 +340,8 @@ describe('Live2D board generation service', () => {
     expect(prompt).toContain('基础口型')
     expect(prompt).toContain('纯色背景')
     expect(prompt).toContain('保留发夹')
-    expect(prompt).toContain('不要拆成多张参考图')
+    expect(prompt).toContain('分别作为独立表情参考图生成')
+    expect(prompt).not.toContain('不要拆成多张参考图')
     const missing = boardGenerationPrompt('银发少女正面主视图。', {})
     expect(missing).toContain('不补造缺失肢体')
   })
@@ -361,33 +362,40 @@ describe('Live2D board generation service', () => {
     expect(withExpressions.map((reference) => reference.role)).toEqual([
       'expression',
       'expression',
-      'palette',
-      'view',
-      'detail',
-      'occlusion'
-    ])
-    expect(withExpressions.slice(0, 2).map((reference) => reference.label)).toEqual([
-      '表情参考 · 闭眼',
-      '表情参考 · 微笑'
-    ])
-    expect(withExpressions.slice(0, 2).map((reference) => reference.expressionKey)).toEqual(['闭眼', '微笑'])
-    expect(withExpressions[0]?.prompt).toContain('闭眼')
-    expect(withExpressions[0]?.prompt).not.toContain('银发少女正面主视图')
-    expect(withExpressions[2]?.prompt).toContain('配色参考板')
-    expect(withExpressions[3]?.prompt).toContain('侧面视角')
-    expect(withExpressions[4]?.prompt).toContain('局部细节')
-    expect(withExpressions[5]?.prompt).toContain('遮挡')
-
-    const defaults = defaultBoardReferencePrompts({})
-    expect(defaults.map((reference) => reference.role)).toEqual([
       'expression',
       'palette',
       'view',
       'detail',
       'occlusion'
     ])
-    expect(defaults[0]).toMatchObject({ label: '表情参考' })
-    expect(defaults[0]?.expressionKey).toBeUndefined()
+    expect(withExpressions.slice(0, 3).map((reference) => reference.label)).toEqual([
+      '表情参考 · 闭眼',
+      '表情参考 · 张嘴',
+      '表情参考 · 微笑'
+    ])
+    expect(withExpressions.slice(0, 3).map((reference) => reference.expressionKey)).toEqual([
+      'eyes.closed',
+      'mouth.open',
+      'mouth.smile'
+    ])
+    expect(withExpressions[0]?.prompt).toContain('双眼自然完全闭合')
+    expect(withExpressions[0]?.prompt).not.toContain('银发少女正面主视图')
+    expect(withExpressions[3]?.prompt).toContain('配色参考板')
+    expect(withExpressions[4]?.prompt).toContain('侧面视角')
+    expect(withExpressions[5]?.prompt).toContain('局部细节')
+    expect(withExpressions[6]?.prompt).toContain('遮挡')
+
+    const defaults = defaultBoardReferencePrompts({})
+    expect(defaults.map((reference) => reference.role)).toEqual([
+      'expression',
+      'expression',
+      'palette',
+      'view',
+      'detail',
+      'occlusion'
+    ])
+    expect(defaults[0]).toMatchObject({ label: '表情参考 · 闭眼', expressionKey: 'eyes.closed' })
+    expect(defaults[1]).toMatchObject({ label: '表情参考 · 张嘴', expressionKey: 'mouth.open' })
   })
 
   it('generates the main board image and each reference image with the selected provider', async () => {
@@ -419,7 +427,12 @@ describe('Live2D board generation service', () => {
       1,
       IDS
     )
-    const requests: Array<{ prompt: string; count?: number | undefined; size: string }> = []
+    const requests: Array<{
+      prompt: string
+      count?: number | undefined
+      size: string
+      references: Buffer[]
+    }> = []
     const ingested: string[] = []
     let sequence = 0
     const callback = createBoardGenerateCallback({
@@ -452,7 +465,8 @@ describe('Live2D board generation service', () => {
             requests.push({
               prompt: request.prompt,
               count: request.count,
-              size: request.size ?? ''
+              size: request.size ?? '',
+              references: (request.referenceImages ?? []).map((reference) => reference.data)
             })
             const bytes = Buffer.from(`image-${String(requests.length)}`)
             return {
@@ -486,20 +500,35 @@ describe('Live2D board generation service', () => {
       { runId: 'arun_board_multi', signal: new AbortController().signal }
     )
 
-    expect(requests).toHaveLength(7)
+    const mainBytes = Buffer.from('image-1')
+    const sourceBytes = Buffer.from('source')
+    expect(requests).toHaveLength(8)
     expect(requests.every((request) => request.count === 1 && request.size === '1024x1792')).toBe(true)
-    expect(new Set(requests.map((request) => request.prompt)).size).toBe(7)
+    expect(new Set(requests.map((request) => request.prompt)).size).toBe(8)
     expect(requests[0]?.prompt).toContain(mainSection)
     expect(requests[0]?.prompt).toContain('角色完整不出画')
     expect(requests[0]?.prompt).not.toContain('配色参考')
-    for (const [index, section] of referenceSections.entries()) {
-      const requestPrompt = requests[index + 1]?.prompt ?? ''
+    expect(requests[0]?.references[0]?.equals(sourceBytes)).toBe(true)
+    expect(requests[1]?.prompt).toContain('双眼自然完全闭合')
+    expect(requests[1]?.prompt).toContain(referenceSections[0]![1])
+    expect(requests[2]?.prompt).toContain('嘴巴自然张开')
+    expect(requests[3]?.prompt).toContain('嘴角自然上扬微笑')
+    expect(requests[3]?.prompt).toContain(referenceSections[1]![1])
+    for (const index of [1, 2, 3]) {
+      expect(requests[index]?.references[0]?.equals(mainBytes)).toBe(true)
+      expect(requests[index]?.prompt).not.toContain(mainSection)
+    }
+    for (const [index, section] of referenceSections.slice(2).entries()) {
+      const requestPrompt = requests[index + 4]?.prompt ?? ''
       expect(requestPrompt).toContain(section[1])
       expect(requestPrompt).not.toContain(mainSection)
+      expect(requests[index + 4]?.references[0]?.equals(sourceBytes)).toBe(true)
     }
     expect(result.assetId).toBe('ast_generated_1')
     expect(result.providerVersion).toBe('mock-image/1')
+    expect(result.mainContentHash).toBe(sha256Hex(mainBytes))
     expect(result.boardReferenceAssets?.map((reference) => reference.role)).toEqual([
+      'expression',
       'expression',
       'expression',
       'palette',
@@ -508,9 +537,10 @@ describe('Live2D board generation service', () => {
       'occlusion'
     ])
     expect(result.boardReferenceAssets?.map((reference) => reference.assetId)).toEqual(ingested.slice(1))
-    expect(result.boardReferenceAssets?.slice(0, 2)).toMatchObject([
-      { label: '表情参考 · 闭眼', expressionKey: '闭眼' },
-      { label: '表情参考 · 微笑', expressionKey: '微笑' }
+    expect(result.boardReferenceAssets?.slice(0, 3)).toMatchObject([
+      { label: '表情参考 · 闭眼', expressionKey: 'eyes.closed' },
+      { label: '表情参考 · 张嘴', expressionKey: 'mouth.open' },
+      { label: '表情参考 · 微笑', expressionKey: 'mouth.smile' }
     ])
   })
 
@@ -704,5 +734,320 @@ describe('Live2D board generation service', () => {
       code: 'REQUEST_INVALID',
       details: { reason: expect.stringContaining('boardPromptHash') }
     })
+  })
+})
+
+describe('Live2D board expression isolation and retry', () => {
+  it('isolates a failed expression and retries only that action against the main image', async () => {
+    const { ctx, seed } = await fixture()
+    const model = imageConnection(ctx)
+    const prompt = '银发少女正面主视图。'
+    const promptHash = live2dBoardPromptHash(prompt)
+    const document = ctx.services.live2dDocuments.patch(
+      seed.documentIds.preparation,
+      {
+        state: {
+          ...ctx.services.live2dDocuments.get(seed.documentIds.preparation).state,
+          boardPrompt: prompt,
+          boardPromptHash: promptHash,
+          target: {
+            schemaVersion: 'live2d-target-requirements/1',
+            bodyRange: 'bust',
+            requireHands: false,
+            requireFeet: false,
+            expressions: [],
+            mouthShapes: 'basic',
+            motionRange: 'medium',
+            background: 'transparent'
+          }
+        }
+      },
+      1,
+      IDS
+    )
+    const sourceBytes = Buffer.from('source-image')
+    const generatedAssets = new Map<string, Buffer>()
+    const requests: Array<{ prompt: string; references: Buffer[] }> = []
+    let failClosedEyes = true
+    let generated = 0
+    const callback = createBoardGenerateCallback({
+      documents: {
+        listVersionDocuments: () => [document]
+      } as unknown as Parameters<typeof createBoardGenerateCallback>[0]['documents'],
+      assets: {
+        openContent: (assetId: string) => {
+          if (assetId === seed.primaryArtworkAssetId) {
+            return {
+              asset: { id: assetId, mediaType: 'image/png', width: 512, height: 512 },
+              bytes: sourceBytes
+            }
+          }
+          const bytes = generatedAssets.get(assetId)
+          if (bytes === undefined) throw new Error(`missing asset ${assetId}`)
+          return {
+            asset: { id: assetId, mediaType: 'image/png', width: 512, height: 512 },
+            bytes
+          }
+        },
+        ingestGenerated: async (input: { bytes: Buffer; mimeType: string }) => {
+          generated += 1
+          const assetId = `ast_retry_${String(generated)}`
+          generatedAssets.set(assetId, input.bytes)
+          return {
+            asset: {
+              id: assetId,
+              mediaType: input.mimeType,
+              width: 512,
+              height: 512,
+              sha256: sha256Hex(input.bytes)
+            }
+          }
+        }
+      } as unknown as Parameters<typeof createBoardGenerateCallback>[0]['assets'],
+      connections: ctx.services.providerConnections,
+      registry: {
+        image: async () => ({
+          generate: async (request: ImageRequest) => {
+            requests.push({
+              prompt: request.prompt,
+              references: (request.referenceImages ?? []).map((reference) => reference.data)
+            })
+            if (failClosedEyes && request.prompt.includes('双眼自然完全闭合')) {
+              failClosedEyes = false
+              throw new ProviderError('PROVIDER_CONTENT_FILTERED', 'content filtered')
+            }
+            const bytes = Buffer.from(`retry-image-${String(requests.length)}`)
+            return {
+              model: 'mock-image/1',
+              providerRequestId: null,
+              images: [
+                {
+                  data: bytes,
+                  mimeType: 'image/png' as const,
+                  sha256: sha256Hex(bytes),
+                  width: 512,
+                  height: 512
+                }
+              ]
+            }
+          }
+        })
+      } as unknown as Parameters<typeof createBoardGenerateCallback>[0]['registry'],
+      sourceArtworkAssetId: () => seed.primaryArtworkAssetId
+    })
+    const startValue = {
+      projectVersionId: seed.live2dProjectVersionId,
+      boardPromptHash: promptHash,
+      generationSeq: 1,
+      providerConnectionId: model.connectionId,
+      modelId: model.modelId,
+      imageSize: '1024x1792'
+    }
+    const first = await callback(startValue, {
+      runId: 'arun_board_first',
+      signal: new AbortController().signal
+    })
+    const mainBytes = Buffer.from('retry-image-1')
+    expect(first.expressionFailures).toEqual([
+      { actionKey: 'eyes.closed', label: '闭眼', reason: '内容被提供方拒绝' }
+    ])
+    expect(first.boardReferenceAssets?.map((reference) => reference.expressionKey ?? reference.role)).toEqual(
+      ['mouth.open', 'palette', 'view', 'detail', 'occlusion']
+    )
+    expect(requests[0]?.references[0]?.equals(sourceBytes)).toBe(true)
+    const mouthRequest = requests.find((request) => request.prompt.includes('嘴巴自然张开'))
+    expect(mouthRequest?.references[0]?.equals(mainBytes)).toBe(true)
+
+    const requestCountBeforeRetry = requests.length
+    const pasted = await callback(
+      {
+        ...startValue,
+        generationSeq: 2,
+        retryMainAssetId: first.assetId,
+        retryMainHash: first.mainContentHash,
+        retryActions: [{ actionKey: 'eyes.closed', label: '闭眼' }]
+      },
+      { runId: 'arun_board_retry', signal: new AbortController().signal }
+    )
+    expect(requests.length - requestCountBeforeRetry).toBe(1)
+    const retried = requests[requests.length - 1]!
+    expect(retried.prompt).toContain('双眼自然完全闭合')
+    expect(retried.references[0]?.equals(mainBytes)).toBe(true)
+    expect(pasted.assetId).toBe(first.assetId)
+    expect(pasted.mainContentHash).toBe(first.mainContentHash)
+    expect(pasted.expressionFailures).toBeUndefined()
+    expect(pasted.boardReferenceAssets).toHaveLength(1)
+    expect(pasted.boardReferenceAssets?.[0]).toMatchObject({
+      role: 'expression',
+      expressionKey: 'eyes.closed',
+      expressionMeta: {
+        actionKey: 'eyes.closed',
+        mainAssetId: first.assetId,
+        mainContentHash: first.mainContentHash,
+        quality: { status: 'extractable' }
+      }
+    })
+
+    await expect(
+      callback(
+        {
+          ...startValue,
+          generationSeq: 3,
+          retryMainAssetId: first.assetId,
+          retryMainHash: 'f'.repeat(64),
+          retryActions: [{ actionKey: 'eyes.closed', label: '闭眼' }]
+        },
+        { runId: 'arun_board_retry_stale', signal: new AbortController().signal }
+      )
+    ).rejects.toMatchObject({ code: 'REQUEST_INVALID' })
+  })
+
+  it('merges retried expression references and rejects a stale main hash at run start', async () => {
+    const { ctx, seed } = await fixture()
+    const model = imageConnection(ctx)
+    const prompt = '银发少女正面主视图。'
+    const promptHash = live2dBoardPromptHash(prompt)
+    const mainAsset = await ctx.services.assets.ingestGenerated({
+      bytes: await png(64, 64, { r: 10, g: 20, b: 30 }),
+      mimeType: 'image/png',
+      sourceRef: 'test-main',
+      modelRef: 'mock-image/1'
+    })
+    const previousMouth = await ctx.services.assets.ingestGenerated({
+      bytes: await png(64, 64, { r: 40, g: 50, b: 60 }),
+      mimeType: 'image/png',
+      sourceRef: 'test-mouth',
+      modelRef: 'mock-image/1'
+    })
+    const palette = await ctx.services.assets.ingestGenerated({
+      bytes: await png(64, 64, { r: 70, g: 80, b: 90 }),
+      mimeType: 'image/png',
+      sourceRef: 'test-palette',
+      modelRef: 'mock-image/1'
+    })
+    const newClosed = await ctx.services.assets.ingestGenerated({
+      bytes: await png(64, 64, { r: 100, g: 110, b: 120 }),
+      mimeType: 'image/png',
+      sourceRef: 'test-closed',
+      modelRef: 'mock-image/1'
+    })
+    const document = ctx.services.live2dDocuments.patch(
+      seed.documentIds.preparation,
+      {
+        state: {
+          ...ctx.services.live2dDocuments.get(seed.documentIds.preparation).state,
+          boardPrompt: prompt,
+          boardPromptHash: promptHash,
+          boardArtAssetId: mainAsset.asset.id,
+          boardArtContentHash: mainAsset.asset.sha256,
+          boardGenerationCount: 1,
+          boardReferenceAssets: [
+            {
+              assetId: previousMouth.asset.id,
+              role: 'expression',
+              label: '表情参考 · 张嘴',
+              expressionKey: 'mouth.open'
+            },
+            { assetId: palette.asset.id, role: 'palette', label: '配色参考' }
+          ],
+          boardExpressionFailures: [{ actionKey: 'eyes.closed', label: '闭眼', reason: '内容被提供方拒绝' }]
+        }
+      },
+      1,
+      IDS
+    )
+    const agent = fakeAgent(ctx, (request) => {
+      expect(request.context).toMatchObject({
+        retryMainAssetId: mainAsset.asset.id,
+        retryMainHash: mainAsset.asset.sha256,
+        retryActions: [{ actionKey: 'eyes.closed', label: '闭眼' }]
+      })
+      const payload = {
+        schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
+        assetId: mainAsset.asset.id,
+        width: 64,
+        height: 64,
+        boardReferenceAssets: [
+          {
+            assetId: newClosed.asset.id,
+            role: 'expression',
+            label: '表情参考 · 闭眼',
+            expressionKey: 'eyes.closed',
+            expressionMeta: {
+              version: 'board-expression-reference/1',
+              actionKey: 'eyes.closed',
+              mainAssetId: mainAsset.asset.id,
+              mainContentHash: mainAsset.asset.sha256,
+              canvas: { width: 64, height: 64 },
+              crop: null,
+              transform: { scale: 1, offsetX: 0, offsetY: 0, rotationDeg: 0 },
+              maskAssetId: null,
+              partAssetIds: [],
+              quality: { status: 'extractable', reason: null }
+            }
+          }
+        ],
+        mainContentHash: mainAsset.asset.sha256,
+        promptHash,
+        generationSeq: 2,
+        providerVersion: 'board-retry'
+      }
+      return {
+        kind: 'proposal',
+        proposalSchema: LIVE2D_BOARD_GENERATION_SCHEMA,
+        proposalHash: hashCanonical(payload),
+        payload
+      }
+    })
+    const service = generationService(ctx, agent)
+
+    await expect(
+      service.generate(
+        document.id,
+        {
+          boardPromptHash: promptHash,
+          model,
+          size: '1024x1792',
+          expressionRetry: {
+            mainHash: 'f'.repeat(64),
+            actions: [{ actionKey: 'eyes.closed', label: '闭眼' }]
+          }
+        },
+        'board-retry-stale',
+        IDS
+      )
+    ).rejects.toMatchObject({ code: 'REQUEST_INVALID' })
+
+    await service.generate(
+      document.id,
+      {
+        boardPromptHash: promptHash,
+        model,
+        size: '1024x1792',
+        expressionRetry: {
+          mainHash: mainAsset.asset.sha256,
+          actions: [{ actionKey: 'eyes.closed', label: '闭眼' }]
+        }
+      },
+      'board-retry-1',
+      IDS
+    )
+    const candidate = await waitForEditRun(ctx, document.id, LIVE2D_BOARD_GENERATION_SCHEMA)
+    expect(candidate.candidateState).toMatchObject({
+      boardArtAssetId: mainAsset.asset.id,
+      boardArtContentHash: mainAsset.asset.sha256,
+      boardGenerationCount: 2,
+      boardReferenceAssets: [
+        expect.objectContaining({ assetId: previousMouth.asset.id, expressionKey: 'mouth.open' }),
+        expect.objectContaining({ assetId: palette.asset.id, role: 'palette' }),
+        expect.objectContaining({
+          assetId: newClosed.asset.id,
+          expressionKey: 'eyes.closed',
+          expressionMeta: expect.objectContaining({ mainContentHash: mainAsset.asset.sha256 })
+        })
+      ]
+    })
+    expect(candidate.candidateState?.['boardExpressionFailures']).toBeUndefined()
+    expect(candidate.evidence).toMatchObject({ retryActionKeys: ['eyes.closed'] })
   })
 })

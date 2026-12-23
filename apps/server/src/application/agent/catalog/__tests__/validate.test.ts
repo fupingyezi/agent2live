@@ -93,6 +93,7 @@ const PRODUCTION_TOOL_IDS = [
   'layer.validate',
   'board.list',
   'board.view',
+  'facial.prepare',
   'asset.generate',
   'rig.preview_proposals',
   'rig.read_state',

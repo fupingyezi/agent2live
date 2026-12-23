@@ -1,5 +1,7 @@
 import {
+  boardExpressionRetryActionsSchema,
   boardReferenceAssetsSchema,
+  facialExpressionPlanSchema,
   hashCanonical,
   LIVE2D_DOCUMENT_KINDS,
   live2dDecomposeProviderConfigSchema,
@@ -10,7 +12,9 @@ import {
   layerOperationsSchema,
   rigOperationsSchema,
   targetRequirementsSchema,
+  type BoardExpressionRetryAction,
   type BoardReferenceAsset,
+  type FacialExpressionPlan,
   type LayerOperation,
   type Live2DDecomposeParameters,
   type Live2DDecomposeProviderConfig,
@@ -83,6 +87,12 @@ interface Live2DDocumentSnapshot {
   boardReferenceAssets: BoardReferenceAsset[]
   /** 图层状态运行冻结的允许参考资产 id；其他运行为 null。 */
   layerStateReferenceAssetIds: string[] | null
+  /** 角色板表情单项重试冻结的主图资产、内容哈希与动作列表。 */
+  retryMainAssetId: string | null
+  retryMainHash: string | null
+  retryActions: BoardExpressionRetryAction[] | null
+  /** 脸部表情模式冻结的动作计划；通用状态与补层运行或旧运行为 null。 */
+  facialPlan: FacialExpressionPlan | null
   /** 准备文档冻结的目标要求；缺失时为 null。 */
   targetRequirements: TargetRequirements | null
   /** 父协调者派发时写入的子任务说明；根 run 为空。 */
@@ -238,6 +248,22 @@ function optionalTargetRequirements(context: Record<string, unknown>): TargetReq
   return parsed.data
 }
 
+function optionalRetryActions(context: Record<string, unknown>): BoardExpressionRetryAction[] | null {
+  const value = context.retryActions
+  if (value === undefined || value === null) return null
+  const parsed = boardExpressionRetryActionsSchema.safeParse(value)
+  if (!parsed.success) throw invalidSnapshot('live2d snapshot context retryActions is invalid')
+  return parsed.data
+}
+
+function optionalFacialPlan(context: Record<string, unknown>): FacialExpressionPlan | null {
+  const value = context.facialPlan
+  if (value === undefined || value === null) return null
+  const parsed = facialExpressionPlanSchema.safeParse(value)
+  if (!parsed.success) throw invalidSnapshot('live2d snapshot context facialPlan is invalid')
+  return parsed.data
+}
+
 function optionalPendingRigOperations(context: Record<string, unknown>): RigOperation[] | null {
   const value = context.operations
   if (value === undefined) return null
@@ -268,6 +294,7 @@ const FROZEN_CHILD_KEYS = [
   'sourceArtAssetId',
   'targetLayerIds',
   'targetPartIds',
+  'facialPlan',
   'baseRowVersion',
   'baseContentHash'
 ] as const
@@ -399,6 +426,10 @@ export function createLive2DHostDomain(input: {
       const pinnedConstraints = context.pinnedConstraints === undefined ? null : context.pinnedConstraints
       const boardReferenceAssets = optionalBoardReferenceAssets(context)
       const layerStateReferenceAssetIds = optionalNullableStringArray(context, 'layerStateReferenceAssetIds')
+      const retryMainAssetId = nullableContextString(context, 'retryMainAssetId')
+      const retryMainHash = nullableContextString(context, 'retryMainHash')
+      const retryActions = optionalRetryActions(context)
+      const facialPlan = optionalFacialPlan(context)
       const targetRequirements = optionalTargetRequirements(context)
       const task = nullableContextString(context, 'task')
       const label = nullableContextString(context, 'label')
@@ -460,6 +491,10 @@ export function createLive2DHostDomain(input: {
         pinnedConstraints,
         boardReferenceAssets,
         layerStateReferenceAssetIds,
+        retryMainAssetId,
+        retryMainHash,
+        retryActions,
+        facialPlan,
         targetRequirements,
         task,
         label,

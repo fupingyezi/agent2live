@@ -69,13 +69,95 @@ export const BOARD_REFERENCE_ASSET_ROLES = ['expression', 'palette', 'detail', '
 
 export type BoardReferenceAssetRole = (typeof BOARD_REFERENCE_ASSET_ROLES)[number]
 
+export const BOARD_EXPRESSION_META_VERSION = 'board-expression-reference/1' as const
+
+export const BOARD_EXPRESSION_QUALITY_STATUSES = [
+  'reusable',
+  'extractable',
+  'reference_only',
+  'failed'
+] as const
+
+export type BoardExpressionQualityStatus = (typeof BOARD_EXPRESSION_QUALITY_STATUSES)[number]
+
+/** 表情参考图相对主图的坐标变换；首版默认同画布恒等变换，旧参考缺失时仅作参考。 */
+export const boardExpressionTransformSchema = z
+  .object({
+    scale: z.number().positive(),
+    offsetX: z.number(),
+    offsetY: z.number(),
+    rotationDeg: z.number()
+  })
+  .strict()
+
+export type BoardExpressionTransform = z.infer<typeof boardExpressionTransformSchema>
+
+export const boardExpressionReferenceMetaSchema = z
+  .object({
+    version: z.literal(BOARD_EXPRESSION_META_VERSION),
+    actionKey: z.string().min(1).max(64),
+    mainAssetId: entityIdSchema,
+    mainContentHash: hashSchema,
+    canvas: z
+      .object({
+        width: z.number().int().positive(),
+        height: z.number().int().positive()
+      })
+      .strict(),
+    crop: z
+      .tuple([
+        z.number().int().nonnegative(),
+        z.number().int().nonnegative(),
+        z.number().int().nonnegative(),
+        z.number().int().nonnegative()
+      ])
+      .nullable(),
+    transform: boardExpressionTransformSchema.nullable(),
+    maskAssetId: entityIdSchema.nullable(),
+    partAssetIds: z.array(entityIdSchema).max(16),
+    quality: z
+      .object({
+        status: z.enum(BOARD_EXPRESSION_QUALITY_STATUSES),
+        reason: z.string().min(1).max(300).nullable()
+      })
+      .strict()
+  })
+  .strict()
+
+export type BoardExpressionReferenceMeta = z.infer<typeof boardExpressionReferenceMetaSchema>
+
+export const boardExpressionFailureSchema = z
+  .object({
+    actionKey: z.string().min(1).max(64),
+    label: z.string().min(1).max(80),
+    reason: z.string().min(1).max(300)
+  })
+  .strict()
+
+export type BoardExpressionFailure = z.infer<typeof boardExpressionFailureSchema>
+
+export const boardExpressionFailuresSchema = z.array(boardExpressionFailureSchema).max(64)
+
+export const boardExpressionRetryActionSchema = z
+  .object({
+    actionKey: z.string().min(1).max(64),
+    label: z.string().min(1).max(80)
+  })
+  .strict()
+
+export type BoardExpressionRetryAction = z.infer<typeof boardExpressionRetryActionSchema>
+
+export const boardExpressionRetryActionsSchema = z.array(boardExpressionRetryActionSchema).min(1).max(32)
+
 /** 角色板参考资产是只读视觉参考；主分层图与它们分开存放。 */
 export const boardReferenceAssetSchema = z
   .object({
     assetId: entityIdSchema,
     role: z.enum(BOARD_REFERENCE_ASSET_ROLES),
     label: z.string().min(1).max(100),
-    expressionKey: z.string().min(1).max(64).optional()
+    expressionKey: z.string().min(1).max(64).optional(),
+    /** 表情参考的动作元数据；旧参考没有该字段，只能作为视觉参考待重新验证。 */
+    expressionMeta: boardExpressionReferenceMetaSchema.optional()
   })
   .strict()
 
@@ -307,6 +389,10 @@ export const live2dBoardGenerationSchema = z
     height: z.number().int().positive(),
     /** 主视图之外的角色板参考图；旧运行没有该字段时按空列表处理。 */
     boardReferenceAssets: boardReferenceAssetsSchema.optional(),
+    /** 单项表情生成失败时保留主图与其他成功项，逐项记录原因。 */
+    expressionFailures: boardExpressionFailuresSchema.optional(),
+    /** 主图实际内容的 sha256，供表情参考与单项重试绑定当前主图。 */
+    mainContentHash: hashSchema.optional(),
     promptHash: hashSchema,
     generationSeq: z.number().int().positive(),
     providerVersion: z.string().min(1).max(100)
@@ -345,7 +431,15 @@ export const live2dBoardGenerateInputSchema = z
   .object({
     boardPromptHash: hashSchema,
     model: boardModelSelectionSchema.optional(),
-    size: z.string().min(1).max(32).optional()
+    size: z.string().min(1).max(32).optional(),
+    /** 单项重试绑定当前主图哈希，只重新生成列出的表情动作。 */
+    expressionRetry: z
+      .object({
+        mainHash: hashSchema,
+        actions: z.array(boardExpressionRetryActionSchema).min(1).max(32)
+      })
+      .strict()
+      .optional()
   })
   .strict()
 

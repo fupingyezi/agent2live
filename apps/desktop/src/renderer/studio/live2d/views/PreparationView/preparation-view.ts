@@ -1,7 +1,9 @@
 import {
   SUITABILITY_CHECK_IDS,
+  boardExpressionFailuresSchema,
   boardReferenceAssetsSchema,
   targetRequirementsSchema,
+  type BoardExpressionFailure,
   type BoardReferenceAsset,
   type SuitabilityCheck,
   type SuitabilityCheckId,
@@ -77,9 +79,12 @@ export interface Live2DPreparationViewV2 {
   boardPrompt: string | null
   boardPromptHash: string | null
   boardArtAssetId: string | null
+  boardArtContentHash: string | null
   boardReferenceAssets: BoardReferenceAsset[]
+  boardExpressionFailures: BoardExpressionFailure[]
   boardPromptHashAtGeneration: string | null
   boardGenerationCount: number
+  target: TargetRequirements | null
   ready: boolean
 }
 
@@ -202,18 +207,23 @@ function preparationSourceOf(value: unknown): Live2DPreparationSourceView {
 export function readLive2DPreparationV2(state: Record<string, unknown>): Live2DPreparationViewV2 {
   const boardArtAssetId = stringOf(state.boardArtAssetId) ?? stringOf(state.layerReadyArtAssetId)
   const references = boardReferenceAssetsSchema.safeParse(state.boardReferenceAssets)
+  const failures = boardExpressionFailuresSchema.safeParse(state.boardExpressionFailures)
+  const target = targetRequirementsSchema.safeParse(state.target)
   const generationCount = state.boardGenerationCount
   return {
     source: preparationSourceOf(state.source),
     boardPrompt: stringOf(state.boardPrompt),
     boardPromptHash: stringOf(state.boardPromptHash),
     boardArtAssetId,
+    boardArtContentHash: stringOf(state.boardArtContentHash),
     boardReferenceAssets: references.success ? references.data : [],
+    boardExpressionFailures: failures.success ? failures.data : [],
     boardPromptHashAtGeneration: stringOf(state.boardPromptHashAtGeneration),
     boardGenerationCount:
       typeof generationCount === 'number' && Number.isSafeInteger(generationCount) && generationCount > 0
         ? generationCount
         : 0,
+    target: target.success ? target.data : null,
     ready: state.ready === true || boardArtAssetId !== null
   }
 }

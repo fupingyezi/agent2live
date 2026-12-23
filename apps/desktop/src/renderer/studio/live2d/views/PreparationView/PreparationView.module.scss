@@ -419,3 +419,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.boardFailureNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--a2l-space-2);
+  padding: var(--a2l-space-2);
+}

@@ -47,6 +47,72 @@ export interface LayerPreviewServiceDeps {
   assets: Pick<AssetService, 'openContent' | 'ingestGenerated'>
 }
 
+export interface FacialPreviewMetrics {
+  holes: number
+  changedOutsideRegion: number
+  protectedChanged: number
+  actionRegionChanged: number
+  residualOriginal: number
+}
+
+export interface FacialPreviewRenderInput {
+  documentId: string
+  state: Live2DLayerDocumentState
+  operations: readonly LayerOperation[]
+  activeLayerStateId: string
+  hideLayerIds: readonly string[]
+  groupBbox: readonly [number, number, number, number]
+  newLayerBboxes: readonly (readonly [number, number, number, number])[]
+  occluderLayerIds: readonly string[]
+}
+
+export interface FacialPreviewRenderResult {
+  defaultAssetId: string
+  hiddenAssetId: string
+  finalAssetId: string
+  width: number
+  height: number
+  metrics: FacialPreviewMetrics
+}
+
+interface ScaledRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+const COLOR_DIFF_THRESHOLD = 8
+
+function scaledRect(geometry: PreviewGeometry, bbox: readonly [number, number, number, number]): ScaledRect {
+  const left = Math.round(bbox[0] * geometry.scale)
+  const top = Math.round(bbox[1] * geometry.scale)
+  const right = left + Math.max(1, Math.round((bbox[2] - bbox[0]) * geometry.scale))
+  const bottom = top + Math.max(1, Math.round((bbox[3] - bbox[1]) * geometry.scale))
+  return { left, top, right, bottom }
+}
+
+function rectContains(rect: ScaledRect, x: number, y: number): boolean {
+  return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
+}
+
+function pixelDiffers(left: Buffer, right: Buffer, offset: number): boolean {
+  return (
+    Math.abs((left[offset] ?? 0) - (right[offset] ?? 0)) > COLOR_DIFF_THRESHOLD ||
+    Math.abs((left[offset + 1] ?? 0) - (right[offset + 1] ?? 0)) > COLOR_DIFF_THRESHOLD ||
+    Math.abs((left[offset + 2] ?? 0) - (right[offset + 2] ?? 0)) > COLOR_DIFF_THRESHOLD ||
+    Math.abs((left[offset + 3] ?? 0) - (right[offset + 3] ?? 0)) > COLOR_DIFF_THRESHOLD
+  )
+}
+
+async function decodeRaw(bytes: Buffer): Promise<{ data: Buffer; width: number; height: number }> {
+  const decoded = await sharp(bytes, { failOn: 'error' })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  return { data: decoded.data, width: decoded.info.width, height: decoded.info.height }
+}
+
 interface CompositeLayer {
   input: Buffer
   left: number
@@ -144,6 +210,99 @@ export class LayerPreviewService {
     }
   }
 
+  /**
+   * 脸部状态预览同时产出默认、仅隐藏原组与最终三帧，并核对保护区域、编辑区外差异、
+   * 透明穿孔与动作区域有效变化；像素指标只判定变化范围，不替代用户对动作语义的确认。
+   */
+  async renderFacial(input: FacialPreviewRenderInput): Promise<FacialPreviewRenderResult> {
+    const geometry = previewGeometry(input.state.width, input.state.height)
+    const cache = new Map<string, CompositeLayer | null>()
+    const defaultBytes = await this.composite(input.state, geometry, input.state.items, null, cache)
+    const neutralVisible = resolveLayerVisibility(
+      { items: input.state.items, layerStates: input.state.layerStates },
+      null
+    )
+    const hiddenVisible = new Set(neutralVisible)
+    for (const layerId of input.hideLayerIds) hiddenVisible.delete(layerId)
+    const hiddenBytes = await this.composite(input.state, geometry, input.state.items, hiddenVisible, cache)
+    let finalState: Live2DLayerDocumentState
+    try {
+      finalState = applyLayerOperations(input.state, input.operations, { actor: 'ai' })
+    } catch (error) {
+      if (error instanceof LayerOperationError) {
+        throw new AppError('REQUEST_INVALID', {
+          reason: `layer preview operations were rejected: ${error.blockers[0]?.code ?? 'UNKNOWN'}`
+        })
+      }
+      throw error
+    }
+    const finalBytes = await this.composite(
+      finalState,
+      geometry,
+      finalState.items,
+      input.activeLayerStateId,
+      cache
+    )
+    const groupVisible = new Set(input.hideLayerIds.filter((layerId) => neutralVisible.has(layerId)))
+    const groupBytes = await this.composite(input.state, geometry, input.state.items, groupVisible, cache)
+    const occluderVisible = new Set(input.occluderLayerIds.filter((layerId) => neutralVisible.has(layerId)))
+    const occluderBytes = await this.composite(
+      input.state,
+      geometry,
+      input.state.items,
+      occluderVisible,
+      cache
+    )
+
+    const [defaultRaw, finalRaw, groupRaw, occluderRaw] = await Promise.all([
+      decodeRaw(defaultBytes),
+      decodeRaw(finalBytes),
+      decodeRaw(groupBytes),
+      decodeRaw(occluderBytes)
+    ])
+    const groupRect = scaledRect(geometry, input.groupBbox)
+    const newLayerRects = input.newLayerBboxes.map((bbox) => scaledRect(geometry, bbox))
+    const allowedRects = [groupRect, ...newLayerRects]
+    const metrics: FacialPreviewMetrics = {
+      holes: 0,
+      changedOutsideRegion: 0,
+      protectedChanged: 0,
+      actionRegionChanged: 0,
+      residualOriginal: 0
+    }
+    for (let y = 0; y < finalRaw.height; y += 1) {
+      for (let x = 0; x < finalRaw.width; x += 1) {
+        const offset = (y * finalRaw.width + x) * 4
+        const diff = pixelDiffers(defaultRaw.data, finalRaw.data, offset)
+        const inGroup = rectContains(groupRect, x, y)
+        const inAllowed = allowedRects.some((rect) => rectContains(rect, x, y))
+        const inNewLayer = newLayerRects.some((rect) => rectContains(rect, x, y))
+        const groupAlpha = (groupRaw.data[offset + 3] ?? 0) / 255
+        const occluderAlpha = (occluderRaw.data[offset + 3] ?? 0) / 255
+        const defaultAlpha = (defaultRaw.data[offset + 3] ?? 0) / 255
+        const finalAlpha = (finalRaw.data[offset + 3] ?? 0) / 255
+        if (!inAllowed && diff) metrics.changedOutsideRegion += 1
+        if (occluderAlpha >= 0.5 && diff) metrics.protectedChanged += 1
+        if (inAllowed && diff) metrics.actionRegionChanged += 1
+        if (inGroup && defaultAlpha >= 0.5 && finalAlpha <= 0.05) metrics.holes += 1
+        if (groupAlpha >= 0.5 && occluderAlpha < 0.5 && !inNewLayer && !diff) {
+          metrics.residualOriginal += 1
+        }
+      }
+    }
+    const defaultAssetId = await this.ingest(input.documentId, defaultBytes, geometry)
+    const hiddenAssetId = await this.ingest(input.documentId, hiddenBytes, geometry)
+    const finalAssetId = await this.ingest(input.documentId, finalBytes, geometry)
+    return {
+      defaultAssetId,
+      hiddenAssetId,
+      finalAssetId,
+      width: geometry.width,
+      height: geometry.height,
+      metrics
+    }
+  }
+
   private async renderLayerPreviews(
     input: PreviewRenderInput,
     afterState: Live2DLayerDocumentState,
@@ -165,7 +324,8 @@ export class LayerPreviewService {
     state: Live2DLayerDocumentState,
     geometry: PreviewGeometry,
     items: readonly Live2DLayerDocumentItem[],
-    activeLayerStateId: string | null | ReadonlySet<string>
+    activeLayerStateId: string | null | ReadonlySet<string>,
+    cache?: Map<string, CompositeLayer | null>
   ): Promise<Buffer> {
     const visible =
       activeLayerStateId === null || typeof activeLayerStateId === 'string'
@@ -174,25 +334,15 @@ export class LayerPreviewService {
     const layers: CompositeLayer[] = []
     for (const item of items) {
       if (item.opacity <= 0 || !visible.has(item.id)) continue
-      const layerSized = item.pixelAssetId !== undefined || state.previewSpace === 'layer'
-      const sourceAssetId = item.pixelAssetId ?? item.previewAssetId
-      const source = this.deps.assets.openContent(sourceAssetId)
-      if (!layerSized) {
-        const resized = await sharp(source.bytes)
-          .resize(geometry.width, geometry.height, { fit: 'fill' })
-          .ensureAlpha()
-          .png()
-          .toBuffer()
-        layers.push({ input: await opacityAdjusted(resized, item.opacity), left: 0, top: 0 })
-        continue
+      const cacheKey = `${item.id}:${item.pixelAssetId ?? item.previewAssetId}:${item.opacity}`
+      let layer: CompositeLayer | null
+      if (cache?.has(cacheKey) === true) {
+        layer = cache.get(cacheKey) ?? null
+      } else {
+        layer = await this.prepareLayer(state, geometry, item)
+        cache?.set(cacheKey, layer)
       }
-      const box = scaledLayerSize(state, item.bbox)
-      const resized = await sharp(source.bytes)
-        .resize(box.width, box.height, { fit: 'fill' })
-        .ensureAlpha()
-        .png()
-        .toBuffer()
-      layers.push({ input: await opacityAdjusted(resized, item.opacity), left: box.left, top: box.top })
+      if (layer !== null) layers.push(layer)
     }
     const base = sharp({
       create: {
@@ -203,6 +353,31 @@ export class LayerPreviewService {
       }
     })
     return base.composite(layers).png().toBuffer()
+  }
+
+  private async prepareLayer(
+    state: Live2DLayerDocumentState,
+    geometry: PreviewGeometry,
+    item: Live2DLayerDocumentItem
+  ): Promise<CompositeLayer | null> {
+    const layerSized = item.pixelAssetId !== undefined || state.previewSpace === 'layer'
+    const sourceAssetId = item.pixelAssetId ?? item.previewAssetId
+    const source = this.deps.assets.openContent(sourceAssetId)
+    if (!layerSized) {
+      const resized = await sharp(source.bytes)
+        .resize(geometry.width, geometry.height, { fit: 'fill' })
+        .ensureAlpha()
+        .png()
+        .toBuffer()
+      return { input: await opacityAdjusted(resized, item.opacity), left: 0, top: 0 }
+    }
+    const box = scaledLayerSize(state, item.bbox)
+    const resized = await sharp(source.bytes)
+      .resize(box.width, box.height, { fit: 'fill' })
+      .ensureAlpha()
+      .png()
+      .toBuffer()
+    return { input: await opacityAdjusted(resized, item.opacity), left: box.left, top: box.top }
   }
 
   private async ingest(documentId: string, bytes: Buffer, geometry: PreviewGeometry): Promise<string> {

@@ -25,7 +25,7 @@ import {
 import { locateLayerOnArtwork } from './locate'
 import { evaluateLayerProposal } from './layer-proposal-validation'
 import type { LayerPreviewService } from './preview-service'
-import { LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, LIVE2D_LAYERS_OPTIMIZE_ID } from './agent-definitions'
+import { LIVE2D_LAYERS_OPTIMIZE_ID, isSupportedLive2DLayersDefinitionVersion } from './agent-definitions'
 
 export interface LayerAgentAdapterDeps {
   db: Database.Database
@@ -147,7 +147,7 @@ export class LayerAgentAdapter {
         agentRunId: run.id,
         documentId: document.id,
         definitionId: LIVE2D_LAYERS_OPTIMIZE_ID,
-        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+        definitionVersion: run.definitionVersion,
         baseRowVersion: document.rowVersion,
         baseContentHash: expected.baseContentHash,
         intent: expected.intent,
@@ -240,7 +240,7 @@ export class LayerAgentAdapter {
   private runContext(run: AgentRunRecord): LayerAgentRunContext | null {
     if (
       run.definitionId !== LIVE2D_LAYERS_OPTIMIZE_ID ||
-      run.definitionVersion !== LIVE2D_LAYERS_AGENT_DEFINITION_VERSION ||
+      !isSupportedLive2DLayersDefinitionVersion(run.definitionVersion) ||
       run.scope.kind !== LIVE2D_DOCUMENT_AGENT_SCOPE
     ) {
       return null

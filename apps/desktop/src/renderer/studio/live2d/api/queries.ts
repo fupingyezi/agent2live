@@ -1,9 +1,11 @@
 import { api as live2dApi, withSignal, type ItemsResponse } from '@studio/api'
 import type {
   Live2DAuditDto,
+  FacialPartsView,
   Live2DDocumentDto,
   Live2DEditOperationDto,
   Live2DEditRunDto,
+  Live2DFacialExpressionResultDto,
   Live2DLayerRunDto,
   Live2DProjectDto,
   Live2DProjectVersionDto,
@@ -110,6 +112,26 @@ export async function listLayerAgentRuns(
     withSignal(signal)
   )
   return response.items
+}
+
+/** 脸部表情逐项结果按动作顺序返回，供工作台展示状态、原因与候选关联。 */
+export async function listFacialExpressionResults(
+  documentId: string,
+  signal?: AbortSignal
+): Promise<Live2DFacialExpressionResultDto[]> {
+  const response = await live2dApi.request<ItemsResponse<Live2DFacialExpressionResultDto>>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/facial-expression-results`,
+    withSignal(signal)
+  )
+  return response.items
+}
+
+/** 脸部部件归组包含自动识别结果与已保存的确认状态。 */
+export function getFacialParts(documentId: string, signal?: AbortSignal): Promise<FacialPartsView> {
+  return live2dApi.request<FacialPartsView>(
+    `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/facial-parts`,
+    withSignal(signal)
+  )
 }
 
 /** 绑定助手候选与图层候选共用编辑运行形状，差异由提案 schema 表达。 */

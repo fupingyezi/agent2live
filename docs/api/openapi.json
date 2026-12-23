@@ -23261,6 +23261,45 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 32
+                  },
+                  "expressionRetry": {
+                    "type": "object",
+                    "properties": {
+                      "mainHash": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      "actions": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "actionKey": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 64
+                            },
+                            "label": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 80
+                            }
+                          },
+                          "required": [
+                            "actionKey",
+                            "label"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "minItems": 1,
+                        "maxItems": 32
+                      }
+                    },
+                    "required": [
+                      "mainHash",
+                      "actions"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -26351,6 +26390,48 @@
                     "minLength": 1,
                     "maxLength": 4000
                   },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "facial_expressions"
+                    ]
+                  },
+                  "actions": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "maxItems": 32
+                  },
+                  "onlyActions": {
+                    "type": "boolean"
+                  },
+                  "basePose": {
+                    "type": "object",
+                    "properties": {
+                      "eyes": {
+                        "type": "string",
+                        "enum": [
+                          "open",
+                          "closed",
+                          "unknown"
+                        ],
+                        "default": "unknown"
+                      },
+                      "mouth": {
+                        "type": "string",
+                        "enum": [
+                          "closed",
+                          "open",
+                          "unknown"
+                        ],
+                        "default": "unknown"
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "expectedDocumentRowVersion": {
                     "type": "integer",
                     "exclusiveMinimum": true,
@@ -26404,6 +26485,493 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Live2DLayerAgentRunStartResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/live2d-documents/{id}/facial-expression-results": {
+      "get": {
+        "operationId": "live2d.facial.results.list",
+        "tags": [
+          "Live2D"
+        ],
+        "summary": "列出脸部表情逐项结果",
+        "description": "返回脸部表情运行按动作记录的状态、阶段、原因、候选关联与依赖指纹；可按 agent 运行 id 过滤。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^l2ddoc_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "not": {}
+                },
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live2DFacialExpressionResultListResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Live2DFacialExpressionResultListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/live2d-documents/{id}/facial-parts": {
+      "get": {
+        "operationId": "live2d.facial.parts.get",
+        "tags": [
+          "Live2D"
+        ],
+        "summary": "读取脸部部件归组",
+        "description": "返回当前图层文档的部件归组、保护层、未决层与阻塞项；已保存的确认只在基础层结构未变时生效。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^l2ddoc_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Live2DFacialPartsViewResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Live2DFacialPartsViewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Problem details",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "live2d.facial.parts.save",
+        "tags": [
+          "Live2D"
+        ],
+        "summary": "保存脸部部件归组确认",
+        "description": "保存用户确认或修正的部件归组；未知或重复图层会被拒绝，基础层结构变化后旧确认自动失效。",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^l2ddoc_[0-9A-HJKMNP-TV-Z]{26}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "enum": [
+                            "eyes.left",
+                            "eyes.right",
+                            "eyes.shared",
+                            "mouth"
+                          ]
+                        },
+                        "replaceIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "maxItems": 256
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "replaceIds"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 4
+                  },
+                  "protectedIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "maxItems": 256
+                  },
+                  "unresolvedIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "maxItems": 256
+                  },
+                  "expectedFingerprint": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  }
+                },
+                "required": [
+                  "groups"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Live2DFacialPartsViewResponse response",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Live2DFacialPartsViewResponse"
                 }
               }
             }
@@ -36369,6 +36937,473 @@
               "finishedAt": "2026-12-03T09:36:00.000Z"
             }
           ]
+        }
+      },
+      "Live2DFacialExpressionResultListResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "agentRunId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "documentId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "actionKey": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "label": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "scope": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "eyes",
+                    "eye_left",
+                    "eye_right",
+                    "mouth",
+                    "unspecified"
+                  ],
+                  "description": "取值：`none` 默认基准，无部件改动；`eyes` 双眼；`eye_left` 左眼；`eye_right` 右眼；`mouth` 嘴部；`unspecified` 范围未指定。"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "order": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "planVersion": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "default",
+                    "target",
+                    "explicit",
+                    "base_pose",
+                    "reference",
+                    "confirmed_state"
+                  ],
+                  "description": "取值：`default` 默认动作；`target` 项目目标；`explicit` 显式要求；`base_pose` 底图姿态补齐；`reference` 可用参考；`confirmed_state` 已有状态核验。"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "running",
+                    "present",
+                    "reused",
+                    "needs_confirmation",
+                    "needs_repair",
+                    "unauthorized",
+                    "failed",
+                    "skipped"
+                  ],
+                  "description": "取值：`pending` 待处理；`running` 处理中；`present` 底图已具备；`reused` 已复用合格素材；`needs_confirmation` 待确认；`needs_repair` 需修复；`unauthorized` 未授权生成；`failed` 失败；`skipped` 已跳过。"
+                },
+                "stage": {
+                  "type": "string",
+                  "enum": [
+                    "planning",
+                    "material",
+                    "generation",
+                    "validation",
+                    "preview",
+                    "write",
+                    "completed"
+                  ],
+                  "description": "取值：`planning` 计划阶段；`material` 素材准备；`generation` 生成阶段；`validation` 校验阶段；`preview` 预览阶段；`write` 写入阶段；`completed` 已完成。"
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "nullable": true
+                },
+                "retryable": {
+                  "type": "boolean"
+                },
+                "candidateId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "nullable": true
+                },
+                "materialSource": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "reference",
+                    "generated",
+                    "reused",
+                    "base"
+                  ],
+                  "description": "取值：`none` 无素材；`reference` 引用已有资产；`generated` 本次生成；`reused` 复用透明部件；`base` 基础图层。"
+                },
+                "evidence": {
+                  "type": "object",
+                  "additionalProperties": {}
+                },
+                "dependencyFingerprint": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "agentRunId",
+                "documentId",
+                "actionKey",
+                "label",
+                "scope",
+                "required",
+                "order",
+                "planVersion",
+                "source",
+                "status",
+                "stage",
+                "reason",
+                "retryable",
+                "candidateId",
+                "materialSource",
+                "evidence",
+                "dependencyFingerprint",
+                "createdAt",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            },
+            "description": "脸部表情逐项结果"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false,
+        "title": "Live2D 脸部表情结果列表响应",
+        "description": "按文档与可选运行筛选的脸部表情逐项结果",
+        "example": {
+          "items": [
+            {
+              "id": "l2dfr_01M8Y3K2E0JRZVGG3VK1XN77R",
+              "agentRunId": "arun_01M8Y3K2E0JRZVGG3VK1XN77RF",
+              "documentId": "l2ddoc_01M8Y3K2E0JRZVGG3VK1XN77RG",
+              "actionKey": "eyes.closed",
+              "label": "闭眼",
+              "scope": "eyes",
+              "required": true,
+              "order": 1,
+              "planVersion": "facial-expression-plan/1:0a1b2c3d",
+              "source": "default",
+              "status": "needs_confirmation",
+              "stage": "completed",
+              "reason": null,
+              "retryable": false,
+              "candidateId": "l2drun_01M8Y3K2E0JRZVGG3VK1XN77RH",
+              "materialSource": "generated",
+              "evidence": {},
+              "dependencyFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "createdAt": 1700000000000,
+              "updatedAt": 1700000000000
+            }
+          ]
+        }
+      },
+      "Live2DFacialPartsViewResponse": {
+        "type": "object",
+        "properties": {
+          "parts": {
+            "type": "object",
+            "properties": {
+              "schemaVersion": {
+                "type": "string",
+                "enum": [
+                  "live2d-facial-parts/1"
+                ],
+                "description": "取值：`live2d-facial-parts/1` 脸部部件归组结构版本。"
+              },
+              "baseFingerprint": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "enum": [
+                        "eyes.left",
+                        "eyes.right",
+                        "eyes.shared",
+                        "mouth"
+                      ],
+                      "description": "取值：`eyes.left` 左眼；`eyes.right` 右眼；`eyes.shared` 双眼共用；`mouth` 嘴部。"
+                    },
+                    "replaceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "maxItems": 256
+                    },
+                    "protectedIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "maxItems": 256
+                    },
+                    "unresolvedIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "maxItems": 256
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "maxItems": 64
+                    },
+                    "confirmedSource": {
+                      "type": "string",
+                      "enum": [
+                        "auto",
+                        "user"
+                      ],
+                      "description": "取值：`auto` 自动识别；`user` 用户确认。"
+                    },
+                    "fingerprint": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "bbox": {
+                      "type": "array",
+                      "minItems": 4,
+                      "maxItems": 4,
+                      "items": {
+                        "type": "integer"
+                      },
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "replaceIds",
+                    "protectedIds",
+                    "unresolvedIds",
+                    "evidence",
+                    "confirmedSource",
+                    "fingerprint",
+                    "bbox"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 4,
+                "maxItems": 4
+              },
+              "protectedIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "maxItems": 256
+              },
+              "unresolvedIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "maxItems": 256
+              },
+              "blockers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "EYES_MISSING",
+                        "MOUTH_MISSING",
+                        "FACE_BAKED",
+                        "LAYER_CONFLICT",
+                        "COVERAGE_HOLE",
+                        "UNRESOLVED_OVERLAP",
+                        "SHARED_EYE_LAYER",
+                        "CONFIRMATION_INVALID"
+                      ],
+                      "description": "取值：`EYES_MISSING` 缺少独立眼部图层；`MOUTH_MISSING` 缺少独立嘴部图层；`FACE_BAKED` 五官与底图合层；`LAYER_CONFLICT` 部件与保护层冲突；`COVERAGE_HOLE` 隐藏后出现透明穿孔；`UNRESOLVED_OVERLAP` 未归属图层与目标区域重叠；`SHARED_EYE_LAYER` 左右眼共用图层；`CONFIRMATION_INVALID` 分组确认无效。"
+                    },
+                    "layerIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      "maxItems": 256
+                    },
+                    "groupIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "eyes.left",
+                          "eyes.right",
+                          "eyes.shared",
+                          "mouth"
+                        ],
+                        "description": "取值：`eyes.left` 左眼；`eyes.right` 右眼；`eyes.shared` 双眼共用；`mouth` 嘴部。"
+                      },
+                      "maxItems": 4
+                    },
+                    "message": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 300
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "layerIds",
+                    "groupIds",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 64
+              }
+            },
+            "required": [
+              "schemaVersion",
+              "baseFingerprint",
+              "groups",
+              "protectedIds",
+              "unresolvedIds",
+              "blockers"
+            ],
+            "additionalProperties": false,
+            "description": "部件归组与阻塞项"
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "是否已保存分组确认"
+          },
+          "rowVersion": {
+            "type": "integer",
+            "exclusiveMinimum": true,
+            "minimum": 0,
+            "nullable": true,
+            "description": "分组确认行版本"
+          }
+        },
+        "required": [
+          "parts",
+          "saved",
+          "rowVersion"
+        ],
+        "additionalProperties": false,
+        "title": "Live2D 脸部部件归组响应",
+        "description": "当前图层文档的部件归组、阻塞项与确认状态",
+        "example": {
+          "parts": {
+            "schemaVersion": "live2d-facial-parts/1",
+            "baseFingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "groups": [
+              {
+                "id": "eyes.left",
+                "replaceIds": [],
+                "protectedIds": [],
+                "unresolvedIds": [],
+                "evidence": [],
+                "confirmedSource": "auto",
+                "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "bbox": null
+              },
+              {
+                "id": "eyes.right",
+                "replaceIds": [],
+                "protectedIds": [],
+                "unresolvedIds": [],
+                "evidence": [],
+                "confirmedSource": "auto",
+                "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "bbox": null
+              },
+              {
+                "id": "eyes.shared",
+                "replaceIds": [],
+                "protectedIds": [],
+                "unresolvedIds": [],
+                "evidence": [],
+                "confirmedSource": "auto",
+                "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "bbox": null
+              },
+              {
+                "id": "mouth",
+                "replaceIds": [],
+                "protectedIds": [],
+                "unresolvedIds": [],
+                "evidence": [],
+                "confirmedSource": "auto",
+                "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "bbox": null
+              }
+            ],
+            "protectedIds": [],
+            "unresolvedIds": [],
+            "blockers": []
+          },
+          "saved": false,
+          "rowVersion": null
         }
       },
       "Live2DBoardPromptStartResult": {

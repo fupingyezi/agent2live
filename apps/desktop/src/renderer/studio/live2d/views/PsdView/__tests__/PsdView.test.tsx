@@ -6,16 +6,29 @@ import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
-import type { AgentSessionMessage, LayerOperation, Live2DLayerDocumentItem } from '@agent2live/contracts'
+import {
+  FACIAL_PART_GROUP_IDS,
+  type AgentSessionMessage,
+  type LayerOperation,
+  type Live2DLayerDocumentItem
+} from '@agent2live/contracts'
 import { NotificationProvider } from '@agent2live/ui-kit'
-import type { Live2DDocumentDto, Live2DEditOperationDto, Live2DEditRunDto } from '../../../api/types'
+import type {
+  FacialPartsView,
+  Live2DDocumentDto,
+  Live2DEditOperationDto,
+  Live2DEditRunDto,
+  Live2DFacialExpressionResultDto
+} from '../../../api/types'
 
 const queryApi = vi.hoisted(() => ({
   listLive2DDocuments: vi.fn(),
   getLive2DDocument: vi.fn(),
   getLive2DVersion: vi.fn(),
   listLive2DOperations: vi.fn(),
-  listLayerAgentRuns: vi.fn()
+  listLayerAgentRuns: vi.fn(),
+  listFacialExpressionResults: vi.fn(),
+  getFacialParts: vi.fn()
 }))
 
 vi.mock('../../../api/queries', () => queryApi)
@@ -28,7 +41,8 @@ const mutationApi = vi.hoisted(() => ({
   rejectEditRun: vi.fn(),
   setLive2DStage: vi.fn(),
   startLayerAgentRun: vi.fn(),
-  startLayerStateRun: vi.fn()
+  startLayerStateRun: vi.fn(),
+  saveFacialParts: vi.fn()
 }))
 
 vi.mock('../../../api/mutations', () => mutationApi)
@@ -362,6 +376,58 @@ function stateCandidate(overrides: Partial<Live2DEditRunDto> = {}): Live2DEditRu
   })
 }
 
+function facialResult(
+  overrides: Partial<Live2DFacialExpressionResultDto> = {}
+): Live2DFacialExpressionResultDto {
+  return {
+    id: 'fr-1',
+    agentRunId: 'agent-run-1',
+    documentId: 'doc-layers',
+    actionKey: 'eyes.closed',
+    label: '闭眼',
+    scope: 'eyes',
+    required: true,
+    order: 1,
+    planVersion: 'facial-expression-plan/1:deadbeef',
+    source: 'default',
+    status: 'needs_confirmation',
+    stage: 'completed',
+    reason: null,
+    retryable: false,
+    candidateId: 'cand-state',
+    materialSource: 'generated',
+    evidence: {},
+    dependencyFingerprint: 'd'.repeat(64),
+    createdAt: '2026-11-29T02:00:00.000Z',
+    updatedAt: '2026-11-29T02:00:00.000Z',
+    ...overrides
+  }
+}
+
+function facialPartsView(): FacialPartsView {
+  return {
+    parts: {
+      schemaVersion: 'live2d-facial-parts/1',
+      baseFingerprint: 'f'.repeat(64),
+      groups: FACIAL_PART_GROUP_IDS.map((id) => ({
+        id,
+        replaceIds: id === 'eyes.left' ? ['eyes'] : id === 'mouth' ? ['mouth'] : [],
+        protectedIds: [],
+        unresolvedIds: [],
+        evidence: [],
+        confirmedSource: 'auto' as const,
+        fingerprint: 'e'.repeat(64),
+        bbox: null
+      })),
+      protectedIds: [],
+      unresolvedIds: [],
+      blockers: []
+    },
+    saved: false,
+    rowVersion: null
+  }
+}
+
 function defaultItems(): Live2DLayerDocumentItem[] {
   return [
     layerItem({ id: 'body', role: 'body', name: '身体', bbox: [0, 0, 32, 32] }),
@@ -400,6 +466,8 @@ beforeEach(() => {
   })
   queryApi.listLive2DOperations.mockReset().mockImplementation(async () => operationList)
   queryApi.listLayerAgentRuns.mockReset().mockImplementation(async () => layerCandidates)
+  queryApi.listFacialExpressionResults.mockReset().mockResolvedValue([])
+  queryApi.getFacialParts.mockReset().mockResolvedValue(facialPartsView())
   studioApi.uploadAsset.mockReset().mockResolvedValue({ id: 'mask-asset' })
   studioApi.getAssetContent.mockReset().mockRejectedValue(new Error('no canvas assets in this test'))
 
@@ -450,6 +518,7 @@ beforeEach(() => {
   mutationApi.startLayerStateRun
     .mockReset()
     .mockResolvedValue({ agentRunId: 'run-state-1', sessionId: 'ases-state-1' })
+  mutationApi.saveFacialParts.mockReset().mockResolvedValue(facialPartsView())
 })
 
 afterEach(() => {
@@ -1489,6 +1558,7 @@ describe('PsdView layer states', () => {
     await waitFor(() => {
       expect(mutationApi.startLayerStateRun).toHaveBeenCalledWith('doc-layers', {
         intent: '生成脸部表情',
+        mode: 'facial_expressions',
         expectedDocumentRowVersion: 4
       })
     })
@@ -1906,5 +1976,145 @@ describe('PsdView layer state overlay', () => {
     expect(switcher.parentElement).toBe(frame)
     expect(within(frame).getByTestId('psd-canvas')).toBeInTheDocument()
     expect(within(switcher).getByRole('button', { name: '中性' })).toBeInTheDocument()
+  })
+})
+
+describe('PsdView facial expression workbench', () => {
+  it('shows per-item results with layers, face zoom, next step and action controls', async () => {
+    const user = userEvent.setup()
+    layerCandidates = [
+      stateCandidate({
+        id: 'cand-state',
+        resultId: 'eyes.closed',
+        evidence: {
+          label: '闭眼',
+          summary: '生成闭眼层',
+          facialFrames: {
+            defaultAssetId: 'asset-before',
+            hiddenAssetId: 'asset-hidden',
+            finalAssetId: 'asset-after',
+            width: 32,
+            height: 32
+          }
+        }
+      })
+    ]
+    queryApi.listFacialExpressionResults.mockResolvedValue([
+      facialResult({ id: 'fr-eyes', actionKey: 'eyes.closed', label: '闭眼', order: 1 }),
+      facialResult({
+        id: 'fr-mouth',
+        actionKey: 'mouth.open',
+        label: '张嘴',
+        order: 2,
+        status: 'failed',
+        stage: 'generation',
+        reason: '缺少嘴部参考',
+        retryable: true,
+        candidateId: null,
+        materialSource: 'none'
+      }),
+      facialResult({
+        id: 'fr-smile',
+        actionKey: 'mouth.smile',
+        label: '微笑',
+        order: 3,
+        status: 'skipped',
+        reason: '已按项目设置跳过',
+        retryable: false,
+        candidateId: null,
+        materialSource: 'none'
+      })
+    ])
+    renderPage()
+    await waitForPage()
+    const panel = await screen.findByTestId('facial-expression-panel')
+    expect(panel).toBeInTheDocument()
+    const closed = within(screen.getByTestId('facial-result-eyes.closed'))
+    expect(closed.getByTestId('facial-status-eyes.closed')).toHaveTextContent('待确认')
+    expect(closed.getByTestId('facial-material-eyes.closed')).toHaveTextContent('素材：本次生成')
+    expect(closed.getByTestId('facial-layers-eyes.closed')).toHaveTextContent('隐藏：眼睛')
+    expect(closed.getByTestId('facial-layers-eyes.closed')).toHaveTextContent('显示：闭眼')
+    expect(
+      within(closed.getByTestId('facial-zoom-eyes.closed')).getAllByTestId('facial-zoom-frame')
+    ).toHaveLength(2)
+    expect(closed.getByText('预览后接受或拒绝。')).toBeInTheDocument()
+    const failed = within(screen.getByTestId('facial-result-mouth.open'))
+    expect(failed.getByTestId('facial-status-mouth.open')).toHaveTextContent('失败')
+    expect(failed.getByText('缺少嘴部参考')).toBeInTheDocument()
+    expect(failed.getByTestId('facial-retry-mouth.open')).toBeInTheDocument()
+    const skipped = within(screen.getByTestId('facial-result-mouth.smile'))
+    expect(skipped.getByTestId('facial-status-mouth.smile')).toHaveTextContent('已跳过')
+    expect(skipped.queryByTestId('facial-retry-mouth.smile')).not.toBeInTheDocument()
+
+    await user.click(closed.getByTestId('facial-preview-eyes.closed'))
+    expect(await screen.findByTestId('layer-candidate-preview')).toBeInTheDocument()
+    const closeButtons = screen.getAllByRole('button', { name: '关闭' })
+    fireEvent.click(closeButtons[closeButtons.length - 1]!)
+
+    await user.click(closed.getByTestId('facial-accept-eyes.closed'))
+    await waitFor(() => {
+      expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc-layers', 'cand-state', 4)
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('facial-retry-mouth.open')).toBeEnabled()
+    })
+    fireEvent.click(screen.getByTestId('facial-retry-mouth.open'))
+    await waitFor(() => {
+      expect(mutationApi.startLayerStateRun).toHaveBeenCalledWith(
+        'doc-layers',
+        expect.objectContaining({
+          intent: '重试张嘴',
+          mode: 'facial_expressions',
+          actions: ['mouth.open'],
+          onlyActions: true,
+          expectedDocumentRowVersion: 5
+        })
+      )
+    })
+  })
+
+  it('edits part groups, previews hidden members and restores overrides after acceptance', async () => {
+    const user = userEvent.setup()
+    layerCandidates = [stateCandidate({ id: 'cand-state', resultId: 'eyes.closed' })]
+    queryApi.listFacialExpressionResults.mockResolvedValue([
+      facialResult({ id: 'fr-eyes', actionKey: 'eyes.closed', label: '闭眼' })
+    ])
+    renderPage()
+    await waitForPage()
+    await screen.findByTestId('facial-expression-panel')
+    const editor = within(await screen.findByTestId('facial-parts-editor'))
+    expect(editor.getByText('脸部部件分组')).toBeInTheDocument()
+
+    await user.click(editor.getByTestId('facial-part-preview-eyes.left'))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '显示图层 眼睛' })).toHaveAttribute('data-visible', 'false')
+    })
+    await user.click(editor.getByTestId('facial-part-preview-eyes.left'))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '隐藏图层 眼睛' })).toHaveAttribute('data-visible', 'true')
+    })
+
+    await user.click(editor.getByTestId('facial-part-preview-eyes.left'))
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '显示图层 眼睛' })).toBeInTheDocument()
+    })
+    await user.click(screen.getByTestId('facial-accept-eyes.closed'))
+    await waitFor(() => {
+      expect(mutationApi.acceptEditRun).toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: '隐藏图层 眼睛' })).toHaveAttribute('data-visible', 'true')
+    })
+
+    await user.click(editor.getByRole('button', { name: '移除 眼睛' }))
+    await user.click(editor.getByTestId('facial-parts-save'))
+    await waitFor(() => {
+      expect(mutationApi.saveFacialParts).toHaveBeenCalledWith('doc-layers', {
+        groups: FACIAL_PART_GROUP_IDS.map((id) => ({
+          id,
+          replaceIds: id === 'mouth' ? ['mouth'] : []
+        })),
+        expectedFingerprint: 'f'.repeat(64)
+      })
+    })
   })
 })

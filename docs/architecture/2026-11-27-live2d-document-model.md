@@ -75,6 +75,10 @@ Agent 运行循环。
 - 当前角色板参考图 `boardReferenceAssets`：已接受主视图之外的只读参考资产列表，每项包含
   `assetId`、`role`（`expression/palette/detail/occlusion/view`）、`label` 与可选 `expressionKey`。
   主视图仍由 `boardArtAssetId` 承载，参考图只供状态/补层 Agent 只读查看与裁剪，不进入自动分层输入。
+  表情参考可带可选 `expressionMeta`（版本 `board-expression-reference/1`）：动作键、主图资产与内容
+  哈希、原画布尺寸、裁切与变换、蒙版资产、透明部件资产和质检结论；旧参考缺元数据时只作视觉参考。
+- 主图内容哈希 `boardArtContentHash` 与可选 `boardExpressionFailures`：单张表情参考生成失败时保留
+  主图与成功项，逐项记录动作键、中文名与原因；单项重试绑定当前主图哈希并只合并指定动作。
 - 适用性检测、用户风险决策和本页验收。
 - AI 候选及操作历史引用。
 
@@ -97,6 +101,11 @@ Agent 运行循环。
   `missing_layer` 表示补齐的缺失或被遮挡基础层（正常可见，按锚点插回图层栈）。状态切换只解析有效
   可见性用于预览，不修改条目 `visible`。所有图层（基础层、补层、表情层）都保留在文档、PSD 合成与
   构建快照中。
+- 脸部表情工作台不修改上述文档结构：逐项结果保存在 `live2d_facial_expression_results`（按
+  `(agent_run_id, action_key)` 唯一，记录计划版本、来源、状态、阶段、原因、可重试性、候选关联、
+  素材来源、证据与依赖指纹），用户确认的部件分组保存在 `live2d_facial_part_groups`（按文档唯一，
+  保存基础图层指纹与行版本，基础层结构变化后旧确认失效）。表情候选继续以 `add_layer` 与
+  `add_layer_state` 表达，派生隐藏集合、插入锚点、标准图层名和分组版本由宿主计算并写入候选上下文。
 
 ### 3.3 `Live2DRigDocument`
 
@@ -183,6 +192,9 @@ PSD 导入是确定性的本地转换：导入运行在工具执行时直接写�
 - 整份文档候选的 `base_row_version` 与 `base_content_hash` 仍匹配当前文档；增量操作候选在当前文档上
   可应用。
 - 用户已明确选择该候选。
+- 脸部表情候选额外核对依赖指纹：画布、非状态层的顺序与像素/预览内容标识、包围盒、可见性、透明度、
+  混合、锁定及分组版本；忽略无关新增状态专用层，同时检查动作键冲突、锚点与素材有效性。依赖变化时
+  候选在列表与接受时都判为过期。
 
 AI 不会直接修改 `live2d_documents`。接受后由宿主生成一个 `source='ai'` 编辑操作，立即支持
 undo/redo；操作反向引用 `edit_run_id`，运行记录不反向指向操作，避免循环外键。

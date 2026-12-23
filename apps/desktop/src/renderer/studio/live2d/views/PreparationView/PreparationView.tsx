@@ -8,6 +8,7 @@ import {
   Button,
   ChatMessage,
   Icon,
+  InlineNotice,
   Menu,
   TabList,
   Thumbnail,
@@ -16,8 +17,11 @@ import {
 import {
   LIVE2D_BOARD_GENERATION_SCHEMA,
   LIVE2D_BOARD_PROMPT_SCHEMA,
+  buildBoardReferencePlan,
   isTerminalRunStatus,
+  plannedBoardImageCount,
   type AgentRunStatus,
+  type BoardExpressionRetryAction,
   type BoardReferenceAsset
 } from '@agent2live/contracts'
 import {
@@ -315,6 +319,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const [promptDraft, setPromptDraft] = React.useState('')
   const [compareOpen, setCompareOpen] = React.useState(false)
   const [boardModalOpen, setBoardModalOpen] = React.useState(false)
+  const [retryActions, setRetryActions] = React.useState<BoardExpressionRetryAction[] | null>(null)
   const uploadRef = React.useRef<HTMLInputElement>(null)
   const composerRef = React.useRef<HTMLTextAreaElement>(null)
   const editorRef = React.useRef<HTMLTextAreaElement>(null)
@@ -391,6 +396,9 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
       : readLive2DPreparationV2(boardCandidate.candidateState)
   const boardReferenceAssets =
     assetMode === 'board' ? (boardCandidateView?.boardReferenceAssets ?? view.boardReferenceAssets) : []
+  const boardReferencePlan = buildBoardReferencePlan(view.boardPrompt ?? '', view.target)
+  const plannedBoardImages = plannedBoardImageCount(boardReferencePlan)
+  const boardExpressionFailures = boardCandidateView?.boardExpressionFailures ?? view.boardExpressionFailures
   const selectedReference =
     boardReferenceAssets.find((reference) => reference.assetId === selectedReferenceAssetId) ?? null
   const shownAssetId = assetMode === 'board' ? (selectedReference?.assetId ?? boardAssetId) : sourceAssetId
@@ -504,8 +512,9 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     })
   }
 
-  const openBoardGeneration = (): void => {
+  const openBoardGeneration = (actions?: BoardExpressionRetryAction[]): void => {
     if (view.boardPromptHash === null) return
+    setRetryActions(actions ?? null)
     setBoardModalOpen(true)
   }
 
@@ -1234,6 +1243,33 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 </Button>
               ) : null}
             </footer>
+            {assetMode === 'board' && boardExpressionFailures.length > 0 ? (
+              <div className={styles.boardFailureNotice} data-testid="board-expression-failures">
+                <InlineNotice tone="warning">
+                  主图可用，表情未齐：
+                  {boardExpressionFailures
+                    .map((failure) => `${failure.label}（${failure.reason}）`)
+                    .join('；')}
+                </InlineNotice>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={
+                    busyNow || promptStale || boardCandidate !== null || view.boardArtContentHash === null
+                  }
+                  onClick={() =>
+                    openBoardGeneration(
+                      boardExpressionFailures.map((failure) => ({
+                        actionKey: failure.actionKey,
+                        label: failure.label
+                      }))
+                    )
+                  }
+                >
+                  重试未完成表情
+                </Button>
+              </div>
+            ) : null}
           </section>
           <input
             ref={uploadRef}
@@ -1304,10 +1340,19 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         open={boardModalOpen}
         documentId={documentId}
         boardPromptHash={view.boardPromptHash}
+        plannedImages={plannedBoardImages}
+        expressionRetry={
+          retryActions === null || view.boardArtContentHash === null
+            ? null
+            : { mainHash: view.boardArtContentHash, actions: retryActions }
+        }
         providers={providersQuery.data ?? []}
         providersLoading={providersQuery.isPending}
         providersError={providersQuery.isError ? failureText(providersQuery.error) : null}
-        onClose={() => setBoardModalOpen(false)}
+        onClose={() => {
+          setBoardModalOpen(false)
+          setRetryActions(null)
+        }}
         onStarted={(agentRunId) => {
           setBoardProgress(null)
           setActiveRuns((current) => [...current, { id: agentRunId, label: '角色板生成' }])

@@ -397,6 +397,7 @@ describe('Live2D preparation page', () => {
     await waitFor(() => expect(generate).toBeEnabled())
     await user.click(generate)
 
+    expect(await screen.findByText(/本次计划生成 7 张图片/)).toBeInTheDocument()
     const submit = await screen.findByRole('button', { name: '开始生成' })
     await waitFor(() => expect(submit).toBeEnabled())
     await user.click(submit)
@@ -514,6 +515,54 @@ describe('Live2D preparation page', () => {
         { prompt: '手工修改后的完整提示词' },
         1
       )
+    })
+  })
+
+  it('shows partial expression failures and retries them bound to the current main hash', async () => {
+    state = {
+      boardPrompt: '完整角色板提示词',
+      boardPromptHash: 'a'.repeat(64),
+      boardArtAssetId: 'asset_board',
+      boardArtContentHash: 'b'.repeat(64),
+      boardPromptHashAtGeneration: 'a'.repeat(64),
+      boardGenerationCount: 1,
+      boardExpressionFailures: [{ actionKey: 'eyes.closed', label: '闭眼', reason: '内容被提供方拒绝' }],
+      target: {
+        schemaVersion: 'live2d-target-requirements/1',
+        bodyRange: 'bust',
+        requireHands: false,
+        requireFeet: false,
+        expressions: [],
+        mouthShapes: 'basic',
+        motionRange: 'medium',
+        background: 'transparent'
+      },
+      ready: true
+    }
+    const user = userEvent.setup()
+    renderPage()
+
+    const failures = await screen.findByTestId('board-expression-failures')
+    expect(failures).toHaveTextContent('主图可用，表情未齐')
+    expect(failures).toHaveTextContent('闭眼（内容被提供方拒绝）')
+    const retry = within(failures).getByRole('button', { name: '重试未完成表情' })
+    await waitFor(() => expect(retry).toBeEnabled())
+    await user.click(retry)
+
+    expect(await screen.findByText(/本次仅重新生成 1 个未完成表情/)).toBeInTheDocument()
+    const submit = await screen.findByRole('button', { name: '开始重试' })
+    await waitFor(() => expect(submit).toBeEnabled())
+    await user.click(submit)
+    await waitFor(() => {
+      expect(mutationApi.startLive2DBoardGeneration).toHaveBeenCalledWith('doc_prep', {
+        boardPromptHash: 'a'.repeat(64),
+        model: { connectionId: 'conn_image', modelId: 'mock-image' },
+        size: '1024x1792',
+        expressionRetry: {
+          mainHash: 'b'.repeat(64),
+          actions: [{ actionKey: 'eyes.closed', label: '闭眼' }]
+        }
+      })
     })
   })
 })

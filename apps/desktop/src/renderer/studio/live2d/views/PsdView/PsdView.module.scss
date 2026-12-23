@@ -928,3 +928,66 @@
   padding: 0;
   background: transparent;
 }
+
+.facialPanels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+}
+
+.facialPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-2);
+  padding: var(--a2l-space-2);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-md);
+  background: var(--a2l-color-surface);
+}
+
+.facialMaterial {
+  color: var(--a2l-color-text-muted);
+  font-size: var(--a2l-font-size-xs);
+}
+
+.facialLayerLists {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+}
+
+.facialZoomGrid {
+  display: flex;
+  gap: var(--a2l-space-2);
+}
+
+.facialPartGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--a2l-space-1);
+}
+
+.facialPartHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--a2l-space-2);
+}
+
+.facialPartLabel {
+  font-weight: var(--a2l-font-weight-medium);
+}
+
+.facialPartMembers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--a2l-space-1);
+}
+
+.facialPartMember {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--a2l-space-1);
+  padding: 0 var(--a2l-space-1);
+  border: var(--a2l-border-width) solid var(--a2l-color-border);
+  border-radius: var(--a2l-radius-sm);
+}

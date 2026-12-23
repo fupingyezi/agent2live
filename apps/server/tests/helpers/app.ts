@@ -45,6 +45,7 @@ export async function createTestApp(
     skillStore?: SkillStore
     binder?: BinderAdapter
     rigPreview?: RigPreviewAdapter
+    facialFeatures?: { board?: boolean; workbench?: boolean }
   } = {}
 ): Promise<
   TestDatabase & {
@@ -75,7 +76,8 @@ export async function createTestApp(
       ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
       ...(options.skillStore === undefined ? {} : { skillStore: options.skillStore }),
       ...(options.binder === undefined ? {} : { binder: options.binder }),
-      ...(options.rigPreview === undefined ? {} : { rigPreview: options.rigPreview })
+      ...(options.rigPreview === undefined ? {} : { rigPreview: options.rigPreview }),
+      ...(options.facialFeatures === undefined ? {} : { facialFeatures: options.facialFeatures })
     }),
     ...options.services
   }

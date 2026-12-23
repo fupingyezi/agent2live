@@ -41,6 +41,7 @@ describe('ApiClient', () => {
     expect(url).not.toContain('local-token')
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer local-token')
     expect(new Headers(init.headers).get('accept')).toBe('application/json')
+    expect(new Headers(init.headers).get('x-agent2live-client-version')).toBe('2')
     expect(init.method).toBe('GET')
     expect(init.cache).toBe('no-store')
     expect(init.redirect).toBe('error')

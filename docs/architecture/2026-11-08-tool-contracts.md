@@ -24,7 +24,7 @@
   `layer.split_by_occlusion`、`layer.split_by_path`、`asset.generate`、
   `layers.import_psd`、`layers.decompose`、`sandbox.execute_script`、
   `sandbox.append_script`、`rig.read_state`、`rig.preview_proposals`、`image.inspect`、
-  `image.observe`、`image.generate`、`live2d.board.generate`。
+  `image.observe`、`image.generate`、`live2d.board.generate`、`facial.prepare`。
 - 权限：definition 的 `allowedTools` 决定可见工具；runtime 再按 `sideEffect`、`approval`、
   `scope` 与 `permission_policies` 的能力判定 allow/deny/require_approval。
 - 结果：单条工具输出上限约 199 KB；单条 assistant 消息的工具结果共享 200 KB 模型可见预算，
@@ -302,7 +302,7 @@ ModelBuild 冻结的 PSD 和图层状态，不重新读取当前文档或 active
 
 ### 6.1 `live2d.layers.optimize` 单 Agent 工具循环
 
-该工作流是 `kind: 'single'` 定义（版本 `7.0.0`），由唯一 `@agent2live/agent-runtime` Harness 的
+该工作流是 `kind: 'single'` 定义（当前版本 `7.4.0`），由唯一 `@agent2live/agent-runtime` Harness 的
 模型循环执行。模型在同一个 run 内读取冻结快照并调用宿主工具：`document.read`、
 `selection.inspect`、`layer.locate`、`layer.reference`、`layer.crop`、`layer.preview`、
 `layer.intersect_mask`、`layer.split_by_color`、`layer.split_by_occlusion`、
@@ -323,6 +323,20 @@ issues 回到同一上下文，模型自行修正后输出 `live2d-layer-agent-p
 `LAYER_SPLIT_UNSUPPORTED`、`NO_REGION`、`MASK_OUTSIDE`、`ASSET_INVALID`、
 `LAYER_OPERATION_INVALID`）作为工具错误反馈，模型可调整参数或选择可行方案。所有写入以声明式
 `LayerOperation` 表达，由宿主在收尾阶段生成候选，用户接受后才进入 undo/redo 历史。
+
+### 6.2 `live2d.layers.state` 与 `facial.prepare`
+
+`live2d.layers.state` 在原有状态/补层路径上支持可选 `mode: facial_expressions`、显式动作列表与基础
+姿态；服务端重算并冻结动作计划，模型只处理待办动作并返回等于动作键的 `add_layer_state` 结果。宿主按
+已核验部件分组计算完整隐藏集合、标准命名与绘制顺序，并按默认/隐藏原组/最终三帧校验；越界隐藏保护层
+或未通过校验的结果只记录原因，不生成候选。
+
+`facial.prepare`（输入 `documentId`、`actionKey`、`referenceAssetId`）只在脸部计划模式可用：宿主核对
+参考必须来自本次运行冻结列表、动作键匹配、画布尺寸与图层文档一致、主图资产与哈希仍对应当前角色板主图，
+再验证合格透明部件或从对齐参考提取线稿。派生 PNG 以 `live2d-layer-asset:<runId>` 来源登记，返回
+`live2d-facial-prepare/1`（质量、部件列表、变换、原因与缓存键）；质量不合格时返回 `reference_only`
+原因，不产出可直接贴层的矩形或肤色块。`asset.generate` 在计划模式下必须携带 `actionKey`，对已准备
+出部件的动作在审批前即被拒绝，要求复用已有部件。
 
 ## 7. Binding / Model 工具
 

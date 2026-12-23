@@ -3,6 +3,7 @@
  * 定义与它依赖的提示词、投影同文件，域级清单只做汇总。
  */
 import {
+  LAYER_FACIAL_PREPARE_TOOL_ID,
   LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
   LIVE2D_LAYER_DECOMPOSITION_SCHEMA,
   LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
@@ -13,6 +14,7 @@ import {
   live2dDecomposeProviderConfigSchema,
   live2dDecomposeRunProviderModeSchema,
   boardReferenceAssetsSchema,
+  facialExpressionPlanSchema,
   live2dLayerAgentProposalSchema,
   live2dLayerCutPathSchema,
   live2dLayerStateOutputSchema,
@@ -20,6 +22,7 @@ import {
   live2dLayerDecompositionSchema,
   live2dLayerDocumentStateSchema,
   type BoardReferenceAsset,
+  type FacialExpressionPlan,
   type LayerOperation,
   type Live2DDecomposeParameters,
   type Live2DDecomposeProviderConfig,
@@ -67,7 +70,17 @@ export const LIVE2D_LAYERS_IMPORT_PSD_ID = 'live2d.layers.import_psd'
 export const LIVE2D_LAYERS_DECOMPOSE_ID = 'live2d.layers.decompose'
 
 /** 图层功能区定义共用同一个版本号，升级时整区一起走。 */
-export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '7.2.0'
+export const LIVE2D_LAYERS_AGENT_DEFINITION_VERSION = '7.4.0'
+
+/** 升级前已创建运行仍按旧上下文收尾；旧运行没有脸部计划字段。 */
+export const LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS = ['7.2.0', '7.3.0'] as const
+
+export function isSupportedLive2DLayersDefinitionVersion(version: string): boolean {
+  return (
+    version === LIVE2D_LAYERS_AGENT_DEFINITION_VERSION ||
+    (LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS as readonly string[]).includes(version)
+  )
+}
 
 export const LIVE2D_LAYER_AGENT_SKILL_ID = 'psd-layer-canvas-assistant'
 
@@ -86,6 +99,7 @@ export const LAYER_STATE_TOOL_IDS = [
   BOARD_VIEW_TOOL_ID,
   LAYER_PREVIEW_TOOL_ID,
   LAYER_ASSET_GENERATE_TOOL_ID,
+  LAYER_FACIAL_PREPARE_TOOL_ID,
   LAYER_VALIDATE_TOOL_ID
 ] as const
 
@@ -130,6 +144,7 @@ interface LayerAgentSnapshotView {
   pendingOperations: LayerOperation[] | null
   pinnedConstraints: unknown
   boardReferenceAssets: BoardReferenceAsset[]
+  facialPlan: FacialExpressionPlan | null
   targetRequirements: TargetRequirements | null
   source: string | null
   task: string | null
@@ -170,6 +185,7 @@ function viewOf(snapshot: unknown): LayerAgentSnapshotView {
   const boardReferences =
     record === null ? null : boardReferenceAssetsSchema.safeParse(record.boardReferenceAssets)
   const target = record === null ? null : targetRequirementsSchema.safeParse(record.targetRequirements)
+  const facialPlan = record === null ? null : facialExpressionPlanSchema.safeParse(record.facialPlan)
   return {
     projectVersionId: record === null ? null : stringOf(record.projectVersionId),
     documentId: record === null ? null : stringOf(record.documentId),
@@ -185,6 +201,7 @@ function viewOf(snapshot: unknown): LayerAgentSnapshotView {
     pendingOperations: pending !== null && pending.success ? pending.data : null,
     pinnedConstraints: record === null ? null : (record.pinnedConstraints ?? null),
     boardReferenceAssets: boardReferences !== null && boardReferences.success ? boardReferences.data : [],
+    facialPlan: facialPlan !== null && facialPlan.success ? facialPlan.data : null,
     targetRequirements: target !== null && target.success ? target.data : null,
     source: record === null ? null : stringOf(record.source),
     task: record === null ? null : stringOf(record.task),
@@ -340,7 +357,13 @@ function boardSection(view: LayerAgentSnapshotView): ContextSection {
           `- assetId=${reference.assetId}`,
           `role=${reference.role}`,
           `label=${reference.label}`,
-          ...(reference.expressionKey === undefined ? [] : [`expressionKey=${reference.expressionKey}`])
+          ...(reference.expressionKey === undefined ? [] : [`expressionKey=${reference.expressionKey}`]),
+          ...(reference.expressionMeta === undefined
+            ? []
+            : [
+                `actionKey=${reference.expressionMeta.actionKey}`,
+                `quality=${reference.expressionMeta.quality.status}`
+              ])
         ].join(' ')
       )
     ].join('\n')
@@ -356,6 +379,29 @@ function targetSection(view: LayerAgentSnapshotView): ContextSection[] {
       text: JSON.stringify({ target: view.targetRequirements })
     }
   ]
+}
+
+/** 脸部计划只暴露待办判断所需字段：动作键、中文名、范围、必需性、进度与可用参考。 */
+function facialPlanSection(view: LayerAgentSnapshotView): ContextSection | null {
+  if (view.facialPlan === null) return null
+  const lines = [
+    `planVersion=${view.facialPlan.planVersion}`,
+    `basePose eyes=${view.facialPlan.basePose.eyes} mouth=${view.facialPlan.basePose.mouth}`,
+    ...view.facialPlan.items.map((item) =>
+      [
+        `action=${item.actionKey}`,
+        `label=${item.label}`,
+        `scope=${item.scope}`,
+        `required=${String(item.required)}`,
+        `source=${item.source}`,
+        `progress=${item.progress}`,
+        ...(item.skipReason === null ? [] : [`skipReason=${item.skipReason}`]),
+        ...(item.reason === null ? [] : [`reason=${item.reason}`]),
+        ...(item.referenceAssetIds.length === 0 ? [] : [`references=${item.referenceAssetIds.join(',')}`])
+      ].join(' ')
+    )
+  ]
+  return { id: 'facial_plan', kind: 'summary', text: lines.join('\n') }
 }
 
 function layerStateTaskSection(view: LayerAgentSnapshotView): ContextSection {
@@ -382,10 +428,12 @@ function layerStateProjection(id: string, version: string): ContextProjection {
     version,
     project({ snapshot }): ContextSection[] {
       const view = viewOf(snapshot)
+      const facialPlan = facialPlanSection(view)
       return [
         layerIndexSection(view),
         boardSection(view),
         ...targetSection(view),
+        ...(facialPlan === null ? [] : [facialPlan]),
         layerStateTaskSection(view)
       ]
     }
@@ -418,6 +466,16 @@ const LAYER_STATE_SYSTEM_PROMPT = [
   '- A state cannot overwrite existing base pixels. If a base layer must be hidden in a state, list it in hideLayerIds; if a state needs pixels not present in the document or references, generate them with asset.generate (ask) or report the result as failed.',
   '- Do not create a state that already exists with the same meaning; update intent can request a new expression or missing layer. States are independent: do not reuse one result id for multiple states.',
   '- When a subtask cannot be completed (missing reference, alignment failure, rejected generation, validation failure), emit that result with status="failed" and failureReason. Do not fabricate ready results. Other subtasks should still produce ready results when possible.',
+  '',
+  '## Facial expression plan',
+  '- When the snapshot has a facial_plan section, it is the authoritative action list for this run. Process only items whose progress is pending: return exactly one result per pending item with id equal to that actionKey, and do not return results for present, skipped, needs_confirmation or needs_repair items.',
+  '- In facial plan mode every result must use kind="add_layer_state"; never use kind="add_layer" or add base or missing layers in a facial run.',
+  '- hideLayerIds may list the base layers you believe should be hidden for that action; the host completes the full group from confirmed part groups and rejects hiding protected layers.',
+  '- When an item lists references, prefer those references for that item and list the used reference asset ids in evidence.referenceAssetIds.',
+  '- When an item reason is 基础姿态待确认, inspect the base layers before generating: if the base already shows that state, return status="failed" explaining that the base pose needs confirmation instead of creating a duplicate state.',
+  '- Before generating pixels for a facial plan item that has references, call facial.prepare with documentId, actionKey and its referenceAssetId. When it returns quality reusable or extractable with parts, use those asset ids directly in newLayers and do not call asset.generate for that action.',
+  '- When facial.prepare returns reference_only, read its reason: report the item failed with that user-facing reason, or request asset.generate with the same actionKey only when new pixels are truly required and approved. If approval is rejected, mark that item failed and stop retrying it in a loop.',
+  '- asset.generate requires actionKey in facial plan mode and is rejected once facial.prepare has produced parts for that action; never regenerate pixels for a prepared action.',
   '',
   '## Output contract',
   'Return ONLY one JSON object with this exact shape and no markdown:',

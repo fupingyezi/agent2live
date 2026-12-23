@@ -197,3 +197,62 @@ describe('LayerPreviewService layer states', () => {
     expect(document.items.find((entry) => entry.id === 'eyes_open')?.visible).toBe(true)
   })
 })
+
+describe('LayerPreviewService facial frames', () => {
+  it('reports protected-region changes when a state layer is stacked above an occluder', async () => {
+    const contents = new Map<string, Buffer>([
+      ['ast_face', await solidPng({ r: 240, g: 205, b: 180 })],
+      ['ast_eyes', await solidPng({ r: 40, g: 110, b: 200 })],
+      ['ast_glasses', await solidPng({ r: 36, g: 44, b: 60 })],
+      ['ast_new', await solidPng({ r: 200, g: 20, b: 20 })]
+    ])
+    const fake = fakeAssets(contents)
+    const service = new LayerPreviewService({ assets: fake.assets })
+    const state = stateOf([
+      layer('face', 'face', 'ast_face'),
+      layer('eyes', 'eyes', 'ast_eyes'),
+      layer('glasses', 'other', 'ast_glasses')
+    ])
+    const rendered = await service.renderFacial({
+      documentId: 'l2ddoc_face',
+      state,
+      operations: [
+        {
+          type: 'add_layer',
+          layer: {
+            id: 'closed_lines',
+            name: '闭眼·眼线',
+            role: 'eyes',
+            bbox: [0, 0, 4, 4],
+            visible: false,
+            opacity: 1,
+            blendMode: 'normal',
+            previewAssetId: 'ast_new',
+            pixelAssetId: 'ast_new',
+            locked: false,
+            source: { kind: 'layer_state' }
+          },
+          afterLayerId: 'glasses'
+        },
+        {
+          type: 'add_layer_state',
+          state: {
+            id: 'eyes.closed',
+            label: '闭眼',
+            showLayerIds: ['closed_lines'],
+            hideLayerIds: ['eyes']
+          }
+        }
+      ],
+      activeLayerStateId: 'eyes.closed',
+      hideLayerIds: ['eyes'],
+      groupBbox: [0, 0, 4, 4],
+      newLayerBboxes: [[0, 0, 4, 4]],
+      occluderLayerIds: ['glasses']
+    })
+    expect(rendered.metrics.protectedChanged).toBeGreaterThan(0)
+    expect(rendered.metrics.holes).toBe(0)
+    expect(rendered.defaultAssetId).not.toBe(rendered.finalAssetId)
+    expect(rendered.hiddenAssetId).not.toBe(rendered.finalAssetId)
+  })
+})

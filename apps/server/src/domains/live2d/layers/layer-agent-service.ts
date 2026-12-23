@@ -1,12 +1,16 @@
 import type Database from 'better-sqlite3'
 import {
+  FACIAL_EXPRESSION_PLAN_MAX_ITEMS,
   boardReferenceAssetsSchema,
+  buildFacialExpressionPlan,
+  facialExpressionPlanSchema,
   LIVE2D_LAYER_AGENT_PROPOSAL_SCHEMA,
   LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
   live2dLayerDocumentStateSchema,
   prepareCutPath,
   targetRequirementsSchema,
   type BoardReferenceAsset,
+  type FacialExpressionPlan,
   type Live2DEditRunDto,
   type Live2DLayerCutPath,
   type Live2DLayerDocumentState,
@@ -16,9 +20,10 @@ import {
 } from '@agent2live/contracts'
 import type { AgentHarness, AgentRunRecord } from '@agent2live/agent-runtime'
 import {
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+  LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS,
   LIVE2D_LAYERS_OPTIMIZE_ID,
-  LIVE2D_LAYERS_STATE_ID,
-  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION
+  LIVE2D_LAYERS_STATE_ID
 } from './agent-definitions'
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
@@ -31,6 +36,8 @@ import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'
 import type { LayerAgentAdapter } from './layer-agent-adapter'
 import type { LayerStateAdapter } from './layer-state-adapter'
+import type { FacialExpressionResultService } from './facial-expression-results'
+import { facialRunDependency } from './facial-dependencies'
 import { watchAgentRunUntilTerminal } from '../../../application/agent/watch'
 
 const RECONCILE_LIMIT = 100
@@ -127,6 +134,12 @@ export interface LayerAgentServiceDeps {
   agent: Pick<AgentHarness, 'createRun' | 'getRun' | 'createSession'>
   adapter: LayerAgentAdapter
   stateAdapter: LayerStateAdapter
+  facialResults: Pick<
+    FacialExpressionResultService,
+    'initializeRunResults' | 'markRunTerminal' | 'pendingRunsForTerminalReconcile'
+  >
+  /** 脸部表情工作台开关；关闭时一键入口按原通用状态补层逻辑运行。 */
+  facialWorkbenchEnabled?: boolean | undefined
 }
 
 interface LayerStatePreparationContext {
@@ -149,6 +162,29 @@ function layerStatePreparationContext(
     boardReferenceAssets: references.success ? references.data : [],
     target: target.success ? target.data : null
   }
+}
+
+/** 脸部模式在服务端重算计划并冻结，运行期间项目目标变化不会改写已开始的清单。 */
+function facialPlanForRun(
+  state: Live2DLayerDocumentState,
+  preparation: LayerStatePreparationContext,
+  input: StartLive2DLayerStateRunInput
+): FacialExpressionPlan {
+  const plan = buildFacialExpressionPlan({
+    entry: 'layers',
+    target: preparation.target,
+    explicitActions: input.actions ?? [],
+    ...(input.onlyActions === true ? { onlyExplicitActions: true } : {}),
+    ...(input.basePose === undefined ? {} : { basePose: input.basePose }),
+    confirmedStates: state.layerStates ?? [],
+    references: preparation.boardReferenceAssets
+  })
+  if (plan.items.length > FACIAL_EXPRESSION_PLAN_MAX_ITEMS) {
+    throw new AppError('REQUEST_INVALID', {
+      reason: `facial expression plan has ${String(plan.items.length)} actions; the limit is ${String(FACIAL_EXPRESSION_PLAN_MAX_ITEMS)}. Split the requested actions into batches.`
+    })
+  }
+  return plan
 }
 
 /**
@@ -293,7 +329,8 @@ export class LayerAgentService {
         actual: document.rowVersion
       })
     }
-    if (!live2dLayerDocumentStateSchema.safeParse(document.state).success) {
+    const parsedState = live2dLayerDocumentStateSchema.safeParse(document.state)
+    if (!parsedState.success) {
       throw new AppError('REQUEST_INVALID', { reason: 'layers document has no valid layer state' })
     }
     const selection =
@@ -303,6 +340,14 @@ export class LayerAgentService {
     if (selection === null) {
       throw new AppError('PROVIDER_NOT_CONFIGURED', {})
     }
+    const facialPlan =
+      input.mode === 'facial_expressions' && this.deps.facialWorkbenchEnabled === true
+        ? facialPlanForRun(
+            parsedState.data,
+            layerStatePreparationContext(this.deps.documents, version.id),
+            input
+          )
+        : null
     const run = await this.launchStateRun({
       document,
       versionId: version.id,
@@ -310,6 +355,7 @@ export class LayerAgentService {
       source: 'agent',
       selection,
       idempotencyKey: `live2d.layers.state:${idempotencyKey}`,
+      ...(facialPlan === null ? {} : { facialPlan }),
       sessionId: input.sessionId,
       ...(input.causedByRunId === undefined ? {} : { causedByRunId: input.causedByRunId })
     })
@@ -333,16 +379,21 @@ export class LayerAgentService {
 
   /** 启动扫描补齐崩溃窗口：已完成但没有候选的运行按同一收尾逻辑补记一次。 */
   async reconcile(): Promise<void> {
+    const supportedVersions = [
+      LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+      ...LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS
+    ]
+    const versionPlaceholders = supportedVersions.map(() => '?').join(', ')
     const optimizeRows = this.deps.db
       .prepare(
         `select id from agent_runs
-         where definition_id = ? and definition_version = ?
+         where definition_id = ? and definition_version in (${versionPlaceholders})
            and status = 'completed' and scope_kind = 'live2dDocument'
            and not exists (select 1 from live2d_edit_runs where agent_run_id = agent_runs.id)
          order by created_at asc
          limit ?`
       )
-      .all(LIVE2D_LAYERS_OPTIMIZE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, RECONCILE_LIMIT) as Array<{
+      .all(LIVE2D_LAYERS_OPTIMIZE_ID, ...supportedVersions, RECONCILE_LIMIT) as Array<{
       id: string
     }>
     for (const row of optimizeRows) {
@@ -361,22 +412,44 @@ export class LayerAgentService {
     const stateRows = this.deps.db
       .prepare(
         `select id from agent_runs
-         where definition_id = ? and definition_version = ?
+         where definition_id = ? and definition_version in (${versionPlaceholders})
            and status = 'completed' and scope_kind = 'live2dDocument'
          order by created_at desc
          limit ?`
       )
-      .all(LIVE2D_LAYERS_STATE_ID, LIVE2D_LAYERS_AGENT_DEFINITION_VERSION, RECONCILE_LIMIT) as Array<{
+      .all(LIVE2D_LAYERS_STATE_ID, ...supportedVersions, RECONCILE_LIMIT) as Array<{
       id: string
     }>
     for (const row of stateRows) {
       try {
         const run = await this.deps.agent.getRun(row.id)
         if (run === null) continue
+        this.ensureFacialRunResults(run)
         await this.deps.stateAdapter.finalizeCompletedRun(run)
       } catch (error) {
         console.error('live2d layer state agent reconcile failed', {
           runId: row.id,
+          code: failureCode(error)
+        })
+      }
+    }
+    for (const runId of this.deps.facialResults.pendingRunsForTerminalReconcile(RECONCILE_LIMIT)) {
+      try {
+        const run = await this.deps.agent.getRun(runId)
+        if (run === null) continue
+        if (run.status === 'completed') {
+          this.ensureFacialRunResults(run)
+          await this.deps.stateAdapter.finalizeCompletedRun(run)
+        } else {
+          this.deps.facialResults.markRunTerminal(run.id, {
+            stage: 'generation',
+            reason: run.status === 'cancelled' ? '运行已取消，该动作未完成' : '运行未完成该动作',
+            status: 'failed'
+          })
+        }
+      } catch (error) {
+        console.error('live2d facial results reconcile failed', {
+          runId,
           code: failureCode(error)
         })
       }
@@ -418,6 +491,7 @@ export class LayerAgentService {
     source: 'auto' | 'agent'
     selection: NonNullable<ReturnType<typeof resolveChatSelection>>
     idempotencyKey: string
+    facialPlan?: FacialExpressionPlan | null
     sessionId?: string | undefined
     causedByRunId?: string | undefined
   }) {
@@ -431,6 +505,9 @@ export class LayerAgentService {
       boardReferenceAssets: preparation.boardReferenceAssets,
       layerStateReferenceAssetIds: preparation.boardReferenceAssets.map((reference) => reference.assetId),
       ...(preparation.target === null ? {} : { target: preparation.target }),
+      ...(input.facialPlan === undefined || input.facialPlan === null
+        ? {}
+        : { facialPlan: input.facialPlan, facialPlanVersion: input.facialPlan.planVersion }),
       baseRowVersion: input.document.rowVersion,
       baseContentHash: input.document.contentHash
     }
@@ -467,6 +544,9 @@ export class LayerAgentService {
       }
       throw error
     }
+    if (input.facialPlan !== undefined && input.facialPlan !== null) {
+      this.initializeFacialRunResults(run.id, input.document.id, input.document.state, input.facialPlan)
+    }
     void this.finalizeStateRun(run.id).catch((error: unknown) => {
       console.error('live2d layer state agent finalize failed', {
         runId: run.id,
@@ -476,13 +556,55 @@ export class LayerAgentService {
     return run
   }
 
+  private initializeFacialRunResults(
+    agentRunId: string,
+    documentId: string,
+    documentState: Record<string, unknown>,
+    plan: FacialExpressionPlan
+  ): void {
+    const parsedState = live2dLayerDocumentStateSchema.safeParse(documentState)
+    if (!parsedState.success) return
+    const dependency = facialRunDependency(this.deps.db, documentId, parsedState.data)
+    this.deps.facialResults.initializeRunResults({
+      agentRunId,
+      documentId,
+      plan,
+      dependencyFingerprint: dependency.dependencyFingerprint
+    })
+  }
+
+  /** 已完成运行在收尾前补齐缺失的结果行，崩溃窗口内尚未初始化的计划按冻结上下文重放。 */
+  private ensureFacialRunResults(run: AgentRunRecord): void {
+    const context = isRecord(run.context) ? run.context : null
+    if (context === null || context.facialPlan === undefined || context.facialPlan === null) return
+    const plan = facialExpressionPlanSchema.safeParse(context.facialPlan)
+    const documentId = typeof context.documentId === 'string' ? context.documentId : null
+    if (!plan.success || documentId === null || documentId !== run.scope.id) return
+    try {
+      const document = this.deps.documents.get(documentId)
+      if (document.kind !== 'layers') return
+      this.initializeFacialRunResults(run.id, documentId, document.state, plan.data)
+    } catch {
+      // 文档缺失时交给适配器按原流程跳过。
+    }
+  }
+
   private async finalizeStateRun(runId: string): Promise<void> {
     const waited = await watchAgentRunUntilTerminal({
       runId,
       getRun: (id) => this.deps.agent.getRun(id)
     })
-    if (waited.kind !== 'terminal' || waited.run.status !== 'completed') return
-    await this.deps.stateAdapter.finalizeCompletedRun(waited.run)
+    if (waited.kind !== 'terminal') return
+    if (waited.run.status === 'completed') {
+      this.ensureFacialRunResults(waited.run)
+      await this.deps.stateAdapter.finalizeCompletedRun(waited.run)
+      return
+    }
+    this.deps.facialResults.markRunTerminal(waited.run.id, {
+      stage: 'generation',
+      reason: waited.run.status === 'cancelled' ? '运行已取消，该动作未完成' : '运行未完成该动作',
+      status: 'failed'
+    })
   }
 
   private async finalizeRun(runId: string): Promise<void> {

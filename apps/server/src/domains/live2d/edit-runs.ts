@@ -24,6 +24,12 @@ import type { RequestIds } from '../../platform/services/request-ids'
 import type { Live2DDocumentService } from './documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from './scope'
 import { parseDocumentState } from './projects'
+import {
+  assetShaLookup,
+  facialDependencyFingerprint,
+  facialGroupVersion,
+  readSavedFacialGroups
+} from './layers/facial-dependencies'
 
 const HASH_PATTERN = /^[0-9a-f]{64}$/
 
@@ -179,6 +185,73 @@ function parseCandidateOperations(json: string): LayerOperation[] {
 interface EditRunDocumentContext {
   contentHash: string
   state: Live2DLayerDocumentState | null
+  db: Database.Database
+}
+
+interface FacialCandidateContext {
+  actionKey: string
+  dependencyFingerprint: string
+}
+
+function facialCandidateContextOf(row: EditRunRow): FacialCandidateContext | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(row.context_json)
+  } catch {
+    return null
+  }
+  if (!isPlainObject(parsed)) return null
+  const facial = parsed['facial']
+  if (!isPlainObject(facial)) return null
+  const actionKey = facial['actionKey']
+  const dependencyFingerprint = facial['dependencyFingerprint']
+  if (typeof actionKey !== 'string' || actionKey.length === 0) return null
+  if (typeof dependencyFingerprint !== 'string' || !HASH_PATTERN.test(dependencyFingerprint)) {
+    return null
+  }
+  return { actionKey, dependencyFingerprint }
+}
+
+/** 表情候选在结构校验之外还要核对基础层内容、分组版本、动作键冲突与素材存在性。 */
+function facialCandidateDependency(
+  row: EditRunRow,
+  state: Live2DLayerDocumentState,
+  db: Database.Database
+): 'current' | 'stale' {
+  const facial = facialCandidateContextOf(row)
+  if (facial === null) return 'current'
+  const saved = readSavedFacialGroups(db, row.document_id)
+  const groupVersion = facialGroupVersion(state, saved)
+  const current = facialDependencyFingerprint({
+    state,
+    assetSha256: assetShaLookup(db),
+    groupVersion
+  })
+  if (current !== facial.dependencyFingerprint) return 'stale'
+  if ((state.layerStates ?? []).some((layerState) => layerState.id === facial.actionKey)) {
+    return 'stale'
+  }
+  if (row.candidate_operations_json !== null) {
+    let operations: LayerOperation[]
+    try {
+      operations = parseCandidateOperations(row.candidate_operations_json)
+    } catch {
+      return 'stale'
+    }
+    const assetStatement = db.prepare('select 1 as found from assets where id = ?')
+    for (const operation of operations) {
+      if (operation.type === 'add_layer') {
+        for (const assetId of [operation.layer.pixelAssetId, operation.layer.previewAssetId]) {
+          if (assetId !== undefined && assetStatement.get(assetId) === undefined) return 'stale'
+        }
+      } else if (operation.type === 'replace_layer_pixels') {
+        for (const assetId of [operation.assetId, operation.previewAssetId]) {
+          if (assetId !== undefined && assetStatement.get(assetId) === undefined) return 'stale'
+        }
+      }
+    }
+  }
+  return 'current'
 }
 
 function editRunStatus(row: EditRunRow, current?: EditRunDocumentContext): Live2DEditRunDto['status'] {
@@ -188,7 +261,8 @@ function editRunStatus(row: EditRunRow, current?: EditRunDocumentContext): Live2
     try {
       const operations = parseCandidateOperations(row.candidate_operations_json)
       const validation = validateLayerOperations(current.state, operations, { actor: 'ai' })
-      return validation.valid ? 'preview_ready' : 'stale'
+      if (!validation.valid) return 'stale'
+      return facialCandidateDependency(row, current.state, current.db) === 'stale' ? 'stale' : 'preview_ready'
     } catch {
       return 'stale'
     }
@@ -673,7 +747,8 @@ export class Live2DEditRunService {
     const parsedState = live2dLayerDocumentStateSchema.safeParse(document.state)
     const context: EditRunDocumentContext = {
       contentHash: document.contentHash,
-      state: parsedState.success ? parsedState.data : null
+      state: parsedState.success ? parsedState.data : null,
+      db: this.deps.db
     }
     return rows.map((row) => toEditRunDto(row, context))
   }
@@ -707,6 +782,13 @@ export class Live2DEditRunService {
         throw new AppError('LIVE2D_EDIT_RUN_NOT_READY', {
           runId: run.id,
           reason: 'layers document state is invalid'
+        })
+      }
+      if (facialCandidateDependency(run, parsedDocument.data, this.deps.db) === 'stale') {
+        throw new AppError('LIVE2D_EDIT_RUN_STALE', {
+          runId: run.id,
+          baseContentHash: run.base_content_hash,
+          currentContentHash: document.contentHash
         })
       }
       const operations = parseCandidateOperations(run.candidate_operations_json).map((operation) => {
