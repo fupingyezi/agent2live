@@ -1,10 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
-import { newId } from '@agent2live/contracts'
+import { hashCanonical, newId } from '@agent2live/contracts'
 import type { AgentHarness } from '@agent2live/agent-runtime'
 import { PET_DIRECT_CHAT_ID, PET_MEMORY_EXTRACT_ID } from '../agent-definitions'
 import { PET_MEMORY_EXTRACT_JOB_TYPE, PetMemoryExtractService } from '../memory-extract'
 import type { PetMemoryService } from '../memory'
 import type { EventStore } from '../../../platform/events/store'
+
+function directChatOutput(text: string): unknown {
+  return {
+    kind: 'proposal',
+    proposalSchema: 'pet-direct-chat/1',
+    proposalHash: hashCanonical({ kind: 'message', text }),
+    payload: { kind: 'message', text }
+  }
+}
 
 function fixture(sourceSessionId = newId('agentSession')) {
   const petId = newId('pet')
@@ -30,7 +39,7 @@ function fixture(sourceSessionId = newId('agentSession')) {
       retrievedMemories: [],
       message: '我喜欢简洁'
     },
-    output: { kind: 'message', text: '记住了。' } as unknown
+    output: directChatOutput('记住了。')
   }
   const session = {
     id: sourceSessionId,

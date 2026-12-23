@@ -46,18 +46,20 @@ export function looksStructuredAgentText(text: string): boolean {
   )
 }
 
-/** 从模型原始文本中读取消息契约正文；只有 { kind: 'message', text } 才算合法消息。 */
-export function readAgentMessageText(text: string): string | null {
-  const parsed = structuredAgentValueOf(text)
-  if (parsed === null) return null
-  const validated = agentMessageOutputSchema.safeParse(parsed)
+/** 消息载荷只有 { kind: 'message', text } 一种合法结构。 */
+function readMessagePayload(payload: unknown): string | null {
+  const validated = agentMessageOutputSchema.safeParse(payload)
   return validated.success ? validated.data.text : null
 }
 
-/** 从运行输出信封读取消息正文；兼容 proposal 包装与直接 message 载荷。 */
+/** 从模型原始文本中读取消息契约正文；只有 { kind: 'message', text } 才算合法消息。 */
+export function readAgentMessageText(text: string): string | null {
+  const parsed = structuredAgentValueOf(text)
+  return parsed === null ? null : readMessagePayload(parsed)
+}
+
+/** 运行输出在边界解包一次 proposal 信封，正文只从 payload 的消息载荷读取。 */
 export function readAgentMessageOutput(value: unknown): string | null {
-  if (!isRecord(value)) return null
-  const payload = value['kind'] === 'proposal' ? value['payload'] : value
-  const validated = agentMessageOutputSchema.safeParse(payload)
-  return validated.success ? validated.data.text : null
+  if (!isRecord(value) || value['kind'] !== 'proposal') return null
+  return readMessagePayload(value['payload'])
 }

@@ -10,6 +10,7 @@ import type {
 } from '../../contracts'
 import { createChunkEmitter } from '../../events/emitter'
 import type { IdGenerator } from '../../contracts'
+import { readStageJournal } from '../context'
 import { runPipeline } from '../runner'
 import { createRolloutBudget } from '../../budget/rollout-budget'
 import { projectSessionMessages } from '../../harness/session-messages'
@@ -569,5 +570,69 @@ describe('runPipeline output validation', () => {
 
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_PIPELINE_OUTPUT_INVALID' })
     expect(events.some((event) => event.kind === 'error')).toBe(true)
+  })
+})
+
+describe('readStageJournal children summaries', () => {
+  function stageEvents(summary?: unknown): PersistedAgentEvent[] {
+    const completed: Record<string, unknown> = {
+      kind: 'pipeline.stage.completed',
+      stageId: 'analyze',
+      status: 'failed',
+      children: [
+        {
+          slotId: 'analyze.ok',
+          childRunId: 'run_ok',
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          status: 'completed',
+          resultHash: null,
+          errorCode: null
+        },
+        {
+          slotId: 'analyze.bad',
+          childRunId: 'run_bad',
+          definitionId: 'test.child',
+          definitionVersion: '1.0.0',
+          status: 'failed',
+          resultHash: null,
+          errorCode: 'CHILD_FAILED'
+        }
+      ]
+    }
+    if (summary !== undefined) completed.childrenSummary = summary
+    return [
+      {
+        seq: 1,
+        kind: 'pipeline.stage.started',
+        payload: { kind: 'pipeline.stage.started', stageId: 'analyze' }
+      } as PersistedAgentEvent,
+      { seq: 2, kind: 'pipeline.stage.completed', payload: completed } as PersistedAgentEvent
+    ]
+  }
+
+  it('derives the same child status and counts for legacy and current events', () => {
+    const legacy = readStageJournal(stageEvents())
+    const current = readStageJournal(
+      stageEvents({ completed: 1, failed: 1, cancelled: 0, unknownOutcome: 0 })
+    )
+    const expected = { completed: 1, failed: 1, cancelled: 0, unknownOutcome: 0 }
+    expect(legacy.get('analyze')?.completed?.childrenSummary).toEqual(expected)
+    expect(current.get('analyze')?.completed?.childrenSummary).toEqual(expected)
+    expect(current.get('analyze')?.completed?.status).toBe(legacy.get('analyze')?.completed?.status)
+    expect(current.get('analyze')?.completed?.children).toEqual(legacy.get('analyze')?.completed?.children)
+  })
+
+  it('rejects a persisted childrenSummary that disagrees with its children', () => {
+    let caught: unknown
+    try {
+      readStageJournal(stageEvents({ completed: 2, failed: 0, cancelled: 0, unknownOutcome: 0 }))
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toMatchObject({
+      code: 'AGENT_PIPELINE_REPLAY_MISMATCH',
+      details: { reason: 'STAGE_EVENT_INVALID', stageId: 'analyze' }
+    })
   })
 })

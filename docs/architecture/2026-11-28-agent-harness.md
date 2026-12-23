@@ -144,7 +144,9 @@ unknown_outcome
 
 每个步骤边界写入一条 durable `checkpoint` 事件，内容至少包括：最近的 durable seq 与事件链
 hash、投影 ID 与版本、base 状态 hash 集合、当前步骤序号、已累计预算与快照引用 hash。
-checkpoint 与其它事件同表追加，不单独维护存储；它是恢复的唯一入口，恢复不按消息内容猜断点。
+写入端始终显式记录预算计数与快照引用 hash；读取旧检查点时缺少预算与快照字段按空预算与内联
+快照归一，仍参与水位与快照校验。checkpoint 与其它事件同表追加，不单独维护存储；它是恢复的
+唯一入口，恢复不按消息内容猜断点。
 
 终态不可自动重试。需要重试时由业务创建新 run，并显式记录因果关系。run 内对 Provider 的单次
 调用按模块默认策略自动重试（429/5xx/超时），重试只发生在步骤内部、不改变终态语义：请求字节
@@ -173,6 +175,12 @@ resume(runId) 恢复前必须重验最近 checkpoint 记录的 base 状态 hash 
 - 不自动 rebase，不重放旧工具结果：工具结果与 base 状态强耦合，跨 base 重放会制造不一致
   候选。是否基于新 base 重新发起 run 由业务决定，并按上述因果关系规则记录。
 - resume 后的 run 对用户锁定块仍然只能建议，不能覆盖。
+
+注册表只提供当前定义；恢复按 run 记录的 `definitionId@definitionVersion` 绑定定义，版本缺失时
+直接以 `AGENT_DEFINITION_NOT_FOUND` 失败收敛，不借用其它版本继续推进。恢复重放中断的只读工具
+时，按调用审计行记录的 `toolVersion` 绑定对应工具定义并校持久化 `inputHash`；版本未注册或哈希
+不符时拒绝重放。恢复重放补齐工具结果的同时收尾已持久化的标准 `operation`（发 `operation.finished`），
+重放已有工具结果不会重复执行工具或重复计入预算。
 
 ### 5.2 LoopEngine
 
@@ -631,7 +639,7 @@ type AgentChunk =
         resultHash: string | null
         errorCode: string | null
       }>
-      childrenSummary?: {
+      childrenSummary: {
         completed: number
         failed: number
         cancelled: number
@@ -701,9 +709,13 @@ type AgentChunk =
 durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只服务实时 UI 与流式渲染。
 
 `api.retry` 记录同一步骤内的 Provider 重试等待与尝试次数；`pipeline.stage.*` 记录 pipeline 阶段
-边界与子 run 摘要，恢复时按 `stageId` 去重并复用幂等子 run；`session.compacted` 记录会话检查点
-提交；`context.assistant_compacted` 记录 assistant 历史折叠。后两者按 assistant 事件 seq 定位
-被折叠消息，按来源 hash 与 `throughRunId` 校验会话检查点。
+边界与子 run 摘要，`pipeline.stage.completed` 写入时固化 `childrenSummary` 并与 `children` 一致，
+旧事件缺少该字段时读取端按 `children` 推导；恢复时按 `stageId` 去重并复用幂等子 run。
+`session.compacted` 记录会话检查点提交；`context.assistant_compacted` 记录 assistant 历史折叠。
+后两者按 assistant 事件 seq 定位被折叠消息，按来源 hash 与 `throughRunId` 校验会话检查点。
+
+`operation.started/updated/finished` 中的 `operation` 由运行时按工具展示语义生成完整标题与内容块，
+读取端原样展示标准 operation；没有 operation 事件的历史运行流才按旧 tool 生命周期事件回退投影。
 
 `user.message` 与 `assistant.message` 是模型可见历史的事实来源：前者记录被接纳的输入、转向与
 补充上下文（含渲染后的文本、图片资产引用与投影 hash），后者记录每次模型响应的文本、工具调用、
@@ -717,6 +729,9 @@ durable chunk 是审计链与恢复依据，不可丢弃；ephemeral chunk 只�
 一份，旧装配消息退出模型可见历史；其中的用户转向和补充事实通过 `retainedText` 保留。跨 run 的
 Session 历史在进入新 run 时固化一次原文，之后仍按上述规则去重。旧事件没有该标记时继续按历史
 语义重放。
+
+系统提示词恢复校验按版本与 hash 分开：显式版本变更（记录版本与当前定义版本均存在且不同）视为
+兼容改动继续恢复；同版本或未声明版本时按 `systemHash` 比对，hash 不符按事件损坏拒绝。
 
 会话消息投影按根 run 折叠为对话回合：用户输入由宿主从冻结上下文解析（缺省回落到首个输入事件的
 上下文原文），运行中消费的转向与补充上下文取事件上的 `steers` / `injected` 原文，助手回复只取

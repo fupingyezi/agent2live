@@ -135,7 +135,7 @@ describe('projectRunNodes', () => {
       kind: 'stage',
       phase: 'settled',
       title: '阶段 · analyze',
-      detail: '1 个子任务'
+      detail: '1 个子任务（1 完成）'
     })
   })
 
@@ -256,5 +256,43 @@ describe('projectRunNodes content bounds', () => {
     ])
 
     expect(nodes[0]?.body).toBe(long)
+  })
+})
+
+describe('projectRunNodes legacy stage summaries', () => {
+  it('projects legacy stage events without childrenSummary like current events', () => {
+    const children = [
+      {
+        slotId: 'slot.a',
+        childRunId: 'run_a',
+        definitionId: 'test.child',
+        definitionVersion: '1.0.0',
+        status: 'completed',
+        resultHash: null,
+        errorCode: null
+      }
+    ]
+    const legacy = projectRunNodes([
+      durable(
+        'pipeline.stage.completed',
+        { kind: 'pipeline.stage.completed', stageId: 'analyze', status: 'completed', children },
+        20
+      )
+    ])
+    const current = projectRunNodes([
+      durable(
+        'pipeline.stage.completed',
+        {
+          kind: 'pipeline.stage.completed',
+          stageId: 'analyze',
+          status: 'completed',
+          children,
+          childrenSummary: { completed: 1, failed: 0, cancelled: 0, unknownOutcome: 0 }
+        },
+        20
+      )
+    ])
+    expect(legacy[0]?.detail).toBe('1 个子任务（1 完成）')
+    expect(current[0]?.detail).toBe(legacy[0]?.detail)
   })
 })

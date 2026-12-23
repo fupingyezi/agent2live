@@ -8,9 +8,11 @@ import type Database from 'better-sqlite3'
 import { hashCanonical, isTerminalRunStatus, newId, type AgentRunStatus } from '@agent2live/contracts'
 import {
   LEASE_TTL_MS,
+  chainEventHash,
   createAgentHarness,
   createChunkEmitter,
   defineTool,
+  serializableMessages,
   toolSideEffects,
   verifyEventChain,
   verifyReplay,
@@ -18,8 +20,12 @@ import {
   type AgentDefinition,
   type AgentHarness,
   type AgentProviderGateway,
+  type AgentStreamItem,
   type ChildAgentDefinition,
+  type EnvelopeDraft,
+  type PersistedAgentEvent,
   type PipelineAgentDefinition,
+  type SingleAgentDefinition,
   type ProviderChatInput,
   type ToolHandle,
   type ToolSideEffect
@@ -1187,5 +1193,497 @@ describe('interrupted run sweep on restart', () => {
     const settled = await runtime.store.getRun('arun_corrupt')
     expect(settled?.status).toBe('unknown_outcome')
     expect(settled?.errorCode).toBe('AGENT_RUN_INTERRUPTED')
+  })
+})
+
+/** 单次模型调用直接返回结构化最终输出；用于观察恢复后请求的系统提示词与重放消息。 */
+function finalGateway(calls: ProviderChatInput[]): AgentProviderGateway {
+  return {
+    async chat(input) {
+      calls.push(input)
+      return { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
+    }
+  }
+}
+
+const replayDefinition: SingleAgentDefinition = {
+  id: 'test.restart.replay',
+  version: '1.0.0',
+  kind: 'single',
+  systemPrompt: 'resume the run',
+  allowedTools: ['test.restart.read'],
+  outputSchema: z.object({ ok: z.boolean() }).strict(),
+  proposalSchema: 'test-restart-replay/1',
+  ambiguityHandling: 'fail_with_questions',
+  projection: null,
+  limits: {}
+}
+
+const aggregateChild: ChildAgentDefinition = {
+  id: 'test.restart.aggregate_child',
+  version: '1.0.0',
+  kind: 'child',
+  systemPrompt: 'return a fixed child result',
+  allowedTools: [],
+  outputSchema: z.object({ ok: z.boolean() }).strict(),
+  proposalSchema: 'test-restart-aggregate-child/1',
+  ambiguityHandling: 'fail_with_questions',
+  projection: null,
+  limits: {}
+}
+
+const aggregatePipeline: PipelineAgentDefinition = {
+  id: 'test.restart.aggregate',
+  version: '1.0.0',
+  kind: 'pipeline',
+  outputSchema: z.object({ ok: z.boolean() }).strict(),
+  proposalSchema: 'test-restart-aggregate/1',
+  limits: {},
+  allowedChildren: [{ definitionId: aggregateChild.id, definitionVersion: aggregateChild.version }],
+  pipeline: async (ctx) => {
+    await ctx.stage('run', () =>
+      ctx.runAgent('slot.child', {
+        definitionId: aggregateChild.id,
+        definitionVersion: aggregateChild.version,
+        task: 'child',
+        context: {}
+      })
+    )
+    return { ok: true }
+  }
+}
+
+/** 构造一轮已持久化工具结果、用量与检查点的半截运行，供重启重放校验。 */
+async function seedReplayHistory(
+  runtime: Runtime,
+  runId: string,
+  definition: SingleAgentDefinition
+): Promise<void> {
+  const contextHash = 'c'.repeat(64)
+  const toolSchemaHash = hashCanonical([])
+  const request = {
+    connectionId: 'conn_1',
+    modelId: 'm',
+    maxTokens: 100,
+    responseFormat: 'json' as const,
+    systemHash: hashCanonical(definition.systemPrompt),
+    contextHash
+  }
+  const requestHash = hashCanonical({
+    ...request,
+    messages: serializableMessages([{ role: 'user', text: 'hi' }]),
+    toolSchemaHash
+  })
+  const head = await appendChained(runtime, runId, [
+    {
+      kind: 'user.message',
+      payload: {
+        kind: 'user.message',
+        message: { text: 'hi', images: [] },
+        source: 'input',
+        contextHash
+      }
+    },
+    {
+      kind: 'assistant.message',
+      payload: {
+        kind: 'assistant.message',
+        text: 'call',
+        toolCalls: [{ id: 'call_read', name: 'test.restart.read', argumentsJson: '{"n":1}' }],
+        requestHash,
+        toolSchemaHash,
+        request,
+        stepIndex: 1
+      }
+    },
+    {
+      kind: 'tool.result',
+      payload: { kind: 'tool.result', callId: 'call_read', result: { ok: true, output: { value: 1 } } }
+    },
+    { kind: 'usage', payload: { kind: 'usage', usage: { inputTokens: 4, outputTokens: 2 } } }
+  ])
+  await appendChained(
+    runtime,
+    runId,
+    [
+      {
+        kind: 'checkpoint',
+        payload: {
+          kind: 'checkpoint',
+          checkpointId: 'cp_1',
+          stepIndex: 1,
+          lastSeq: 4,
+          lastHash: head[3]?.eventHash ?? null,
+          projection: null,
+          baseHashes: {},
+          budget: { steps: 1, toolCalls: 1, inputTokens: 4, outputTokens: 2 },
+          snapshotRefHash: null
+        }
+      }
+    ],
+    5,
+    head[3]?.eventHash ?? null
+  )
+}
+
+/** 构造已完成子 run 与父 pipeline 阶段起点的重启现场；子结果只能按记录复用。 */
+async function seedAggregateChild(
+  runtime: Runtime,
+  parentId: string,
+  childId: string,
+  parentSessionId: string,
+  pipeline: PipelineAgentDefinition,
+  child: ChildAgentDefinition
+): Promise<void> {
+  const scope = { kind: 'testProject', id: 'project-1' }
+  const provider = { connectionId: 'conn_1', modelId: 'm' }
+  await seedQueuedRun(runtime, {
+    runId: parentId,
+    definitionId: pipeline.id,
+    definitionVersion: '1.0.0',
+    idempotencyKey: 'k-aggregate-parent',
+    sessionId: parentSessionId,
+    workflowName: pipeline.id,
+    provider
+  })
+  const childContext = { task: 'child', label: 'child' }
+  await runtime.store.createRun({
+    id: childId,
+    sessionId: newId('agentSession'),
+    parentRunId: parentId,
+    parentSessionId,
+    depth: 1,
+    workflowName: pipeline.id,
+    definitionId: child.id,
+    definitionVersion: child.version,
+    scope,
+    inputHash: hashCanonical({
+      definitionId: child.id,
+      definitionVersion: child.version,
+      scope,
+      context: childContext
+    }),
+    context: childContext,
+    baseHashes: {},
+    provider,
+    idempotencyKey: `child:${parentId}:slot.child`,
+    createdAt: runtime.clock.now()
+  })
+  await runtime.store.updateRun(childId, { status: 'running' })
+  await runtime.store.updateRun(childId, {
+    status: 'completed',
+    output: {
+      kind: 'child_result',
+      resultSchema: child.proposalSchema,
+      resultHash: hashCanonical({ ok: true }),
+      payload: { ok: true }
+    },
+    finishedAt: runtime.clock.now()
+  })
+  await appendChained(runtime, parentId, [
+    { kind: 'pipeline.stage.started', payload: { kind: 'pipeline.stage.started', stageId: 'run' } }
+  ])
+  await runtime.store.updateRun(parentId, { status: 'running' })
+}
+
+function versionedDefinition(version: string, systemPrompt: string): AgentDefinition {
+  return {
+    id: 'test.restart.versioned',
+    version,
+    kind: 'single',
+    systemPrompt,
+    allowedTools: [],
+    outputSchema: z.object({ ok: z.boolean() }).strict(),
+    proposalSchema: 'test-restart-versioned/1',
+    ambiguityHandling: 'fail_with_questions',
+    projection: null,
+    limits: {}
+  }
+}
+
+async function seedQueuedRun(
+  runtime: Runtime,
+  input: {
+    runId: string
+    definitionId: string
+    definitionVersion: string
+    idempotencyKey: string
+    sessionId?: string
+    workflowName?: string
+    provider?: { connectionId: string; modelId: string } | null
+  }
+): Promise<void> {
+  await runtime.store.createRun({
+    id: input.runId,
+    sessionId: input.sessionId ?? newId('agentSession'),
+    parentRunId: null,
+    parentSessionId: null,
+    depth: 0,
+    ...(input.workflowName === undefined ? {} : { workflowName: input.workflowName }),
+    definitionId: input.definitionId,
+    definitionVersion: input.definitionVersion,
+    scope: { kind: 'testProject', id: 'project-1' },
+    inputHash: hashCanonical({ runId: input.runId }),
+    context: {},
+    baseHashes: {},
+    provider: input.provider === undefined ? { connectionId: 'conn_1', modelId: 'm' } : input.provider,
+    idempotencyKey: input.idempotencyKey,
+    createdAt: runtime.clock.now()
+  })
+}
+
+/** 按真实链式规则写入一段事件流；用于在真实 SQLite 上构造重启前的半截运行。 */
+async function appendChained(
+  runtime: Runtime,
+  runId: string,
+  bodies: ReadonlyArray<{ kind: AgentChunkBody['kind']; payload: unknown }>,
+  startSeq = 1,
+  previousHash: string | null = null
+): Promise<PersistedAgentEvent[]> {
+  const appended: PersistedAgentEvent[] = []
+  let hash = previousHash
+  for (const [index, body] of bodies.entries()) {
+    const draft: EnvelopeDraft = {
+      schemaVersion: 'agent-chunk/2',
+      surfaceOp: 'none',
+      eventId: newId('agentEvent'),
+      runId,
+      parentRunId: null,
+      seq: startSeq + index,
+      emittedAt: runtime.clock.now(),
+      kind: body.kind,
+      payload: body.payload
+    }
+    const eventHash = chainEventHash(hash, draft)
+    const event = { ...draft, eventHash }
+    await runtime.store.appendDurable(event)
+    appended.push(event)
+    hash = eventHash
+  }
+  return appended
+}
+
+describe('definition version binding on restart', () => {
+  it('binds the definition version recorded on the run after restart', async () => {
+    const runtime = setup()
+    const runId = 'arun_version_bound'
+    await seedQueuedRun(runtime, {
+      runId,
+      definitionId: 'test.restart.versioned',
+      definitionVersion: '1.0.0',
+      idempotencyKey: 'k-version-bound'
+    })
+    const calls: ProviderChatInput[] = []
+    const harness = runtime.startHarness({
+      definitions: [
+        versionedDefinition('1.0.0', 'version one prompt'),
+        versionedDefinition('2.0.0', 'version two prompt')
+      ],
+      providerGateways: finalGateway(calls),
+      ownerId: 'version-after-restart'
+    })
+
+    await harness.resume(runId)
+    const settled = await harness.awaitTerminal(runId)
+
+    expect(settled.status).toBe('completed')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.messages.find((message) => message.role === 'system')?.text).toBe('version one prompt')
+  })
+
+  it('fails closed when the recorded definition version is no longer registered', async () => {
+    const runtime = setup()
+    const runId = 'arun_version_missing'
+    await seedQueuedRun(runtime, {
+      runId,
+      definitionId: 'test.restart.versioned',
+      definitionVersion: '1.0.0',
+      idempotencyKey: 'k-version-missing'
+    })
+    const calls: ProviderChatInput[] = []
+    const harness = runtime.startHarness({
+      definitions: [versionedDefinition('2.0.0', 'version two prompt')],
+      providerGateways: finalGateway(calls),
+      ownerId: 'version-missing'
+    })
+
+    const resumed = await harness.resume(runId)
+    expect(resumed.status).toBe('failed')
+    expect(resumed.errorCode).toBe('AGENT_DEFINITION_NOT_FOUND')
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('replay continuity on restart', () => {
+  it('resumes from persisted tool results without re-executing tools or re-charging usage', async () => {
+    const runtime = setup()
+    const runId = 'arun_resume_replay_charge'
+    await seedQueuedRun(runtime, {
+      runId,
+      definitionId: replayDefinition.id,
+      definitionVersion: '1.0.0',
+      idempotencyKey: 'k-replay-charge'
+    })
+    await runtime.store.updateRun(runId, { status: 'running' })
+    await seedReplayHistory(runtime, runId, replayDefinition)
+    let executed = 0
+    const calls: ProviderChatInput[] = []
+    const readTool = defineTool(
+      {
+        id: 'test.restart.read',
+        version: '1.0.0',
+        description: 'read tool',
+        inputSchema: z.object({ n: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1_000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe'
+      },
+      async () => {
+        executed += 1
+        return { value: 1 }
+      }
+    )
+    const harness = runtime.startHarness({
+      definitions: [replayDefinition],
+      tools: [readTool],
+      providerGateways: finalGateway(calls),
+      ownerId: 'replay-after-restart'
+    })
+
+    await harness.resume(runId)
+    const settled = await harness.awaitTerminal(runId)
+
+    expect(settled.status).toBe('completed')
+    expect(settled.output).toMatchObject({ kind: 'proposal', payload: { ok: true } })
+    expect(executed).toBe(0)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.messages.find((message) => message.role === 'tool')?.text).toBe(
+      '{"ok":true,"output":{"value":1}}'
+    )
+    const events = await runtime.store.readEvents(runId, 0)
+    expect(verifyEventChain(events)).toEqual({ ok: true })
+    expect(events.filter((event) => event.kind === 'tool.result')).toHaveLength(1)
+    const checkpoint = payloadOf(events.filter((event) => event.kind === 'checkpoint').at(-1)!)
+    expect(checkpoint.budget).toEqual({ steps: 2, toolCalls: 1, inputTokens: 4, outputTokens: 2 })
+  })
+})
+
+describe('restart stream replay', () => {
+  it('replays durable events from a restarted harness without gaps or duplicates', async () => {
+    const runtime = setup()
+    const calls: ProviderChatInput[] = []
+    const first = runtime.startHarness({
+      definitions: [steerDefinition],
+      providerGateways: finalGateway(calls),
+      ownerId: 'sse-before'
+    })
+    const run = await first.createRun(
+      runInput(steerDefinition.id, 'k-sse-restart', { connectionId: 'conn_1', modelId: 'm' })
+    )
+    expect((await first.awaitTerminal(run.id)).status).toBe('completed')
+    await first.close()
+    const total = (await runtime.store.readEvents(run.id, 0)).length
+
+    const second = runtime.startHarness({
+      definitions: [steerDefinition],
+      providerGateways: finalGateway(calls),
+      ownerId: 'sse-after'
+    })
+    const items: AgentStreamItem[] = []
+    for await (const item of second.subscribe(run.id, 0)) items.push(item)
+    const durable = items.filter((item) => item.kind === 'durable')
+    expect(durable.map((item) => item.event.seq)).toEqual(
+      Array.from({ length: total }, (_, index) => index + 1)
+    )
+    expect(items.at(-1)).toEqual({ kind: 'status', status: 'completed' })
+
+    const replayed: AgentStreamItem[] = []
+    for await (const item of second.subscribe(run.id, 2)) replayed.push(item)
+    const replayedSeqs = replayed.flatMap((item) => (item.kind === 'durable' ? [item.event.seq] : []))
+    expect(replayedSeqs).toEqual(Array.from({ length: total - 2 }, (_, index) => index + 3))
+    expect(replayed.at(-1)).toEqual({ kind: 'status', status: 'completed' })
+  })
+})
+
+describe('pipeline child aggregation on restart', () => {
+  it('reuses the completed child and records one children summary after restart', async () => {
+    const runtime = setup()
+    const parentId = 'arun_aggregate_parent'
+    const childId = 'arun_aggregate_child'
+    const parentSessionId = newId('agentSession')
+    await seedAggregateChild(runtime, parentId, childId, parentSessionId, aggregatePipeline, aggregateChild)
+
+    const harness = runtime.startHarness({
+      definitions: [aggregatePipeline, aggregateChild],
+      providerGateways: {
+        async chat() {
+          throw new Error('provider must not be called by a terminal child')
+        }
+      },
+      ownerId: 'aggregate-after-restart'
+    })
+
+    await harness.resume(parentId)
+    const settled = await harness.awaitTerminal(parentId)
+
+    expect(settled.status).toBe('completed')
+    expect(settled.output).toMatchObject({ kind: 'proposal', payload: { ok: true } })
+    const events = await runtime.store.readEvents(parentId, 0)
+    expect(verifyEventChain(events)).toEqual({ ok: true })
+    expect(verifyReplay(events)).toEqual({ ok: true })
+    const completed = events.filter((event) => event.kind === 'pipeline.stage.completed')
+    expect(completed).toHaveLength(1)
+    expect(completed[0]?.payload).toMatchObject({
+      stageId: 'run',
+      status: 'completed',
+      children: [{ slotId: 'slot.child', childRunId: childId, status: 'completed' }],
+      childrenSummary: { completed: 1, failed: 0, cancelled: 0, unknownOutcome: 0 }
+    })
+    expect(await runtime.store.listChildRuns(parentId)).toHaveLength(1)
+  })
+})
+
+describe('pending approval association on restart', () => {
+  it('keeps the pending approval bound to its run after crash convergence', async () => {
+    const runtime = setup()
+    const handle = approvalTool('test.restart.approval.association')
+    const definitions = [workflowDefinition('test.restart.approval.association.run', handle.id)]
+    const harness = runtime.startHarness({
+      definitions,
+      tools: [handle],
+      ownerId: 'approval-crash'
+    })
+    const run = await harness.createRun(
+      runInput('test.restart.approval.association.run', 'k-crash-approval-association', null)
+    )
+    await waitForStatus(harness, run.id, 'waiting_approval')
+    const pending = await runtime.store.findPendingApproval(run.id)
+    if (pending === null) throw new Error('pending approval was not persisted')
+
+    runtime.clock.advance(LEASE_TTL_MS + 1)
+    const results = await sweepInterruptedRuns({
+      store: runtime.store,
+      sideEffectOf: toolSideEffects([handle]),
+      clock: runtime.clock,
+      ids: { next: (kind) => newId(kind) },
+      ownerId: 'approval-crash',
+      startupLeaseInterpretation: 'treatAsStale'
+    })
+    expect(results).toContainEqual({ runId: run.id, decision: 'unknown_outcome' })
+    expect(await runtime.store.findPendingApproval(run.id)).toMatchObject({
+      id: pending.id,
+      runId: run.id,
+      toolId: handle.id,
+      toolCallId: pending.toolCallId,
+      toolCallRecordId: pending.toolCallRecordId,
+      inputHash: pending.inputHash,
+      status: 'pending'
+    })
+    await expect(harness.decideApproval(pending.id, 'approved')).rejects.toMatchObject({
+      code: 'AGENT_RUN_NOT_ACTIVE'
+    })
   })
 })

@@ -41,8 +41,7 @@ describe('readAgentMessageText', () => {
 })
 
 describe('readAgentMessageOutput', () => {
-  it('accepts direct message output and proposal envelopes', () => {
-    expect(readAgentMessageOutput({ kind: 'message', text: '记住了。' })).toBe('记住了。')
+  it('reads the message body from a proposal envelope', () => {
     expect(
       readAgentMessageOutput({
         kind: 'proposal',
@@ -53,7 +52,11 @@ describe('readAgentMessageOutput', () => {
     ).toBe('好的。')
   })
 
-  it('returns null for other proposal payloads', () => {
+  it('rejects a bare message envelope at the run-output level', () => {
+    expect(readAgentMessageOutput({ kind: 'message', text: '记住了。' })).toBeNull()
+  })
+
+  it('returns null for other proposal payloads and malformed envelopes', () => {
     expect(
       readAgentMessageOutput({
         kind: 'proposal',
@@ -61,6 +64,10 @@ describe('readAgentMessageOutput', () => {
         proposalHash: 'a'.repeat(64),
         payload: { intent: '拆分' }
       })
+    ).toBeNull()
+    expect(readAgentMessageOutput({ kind: 'proposal', payload: { kind: 'message', text: 1 } })).toBeNull()
+    expect(
+      readAgentMessageOutput({ kind: 'child_result', payload: { kind: 'message', text: '好的。' } })
     ).toBeNull()
     expect(readAgentMessageOutput(null)).toBeNull()
   })

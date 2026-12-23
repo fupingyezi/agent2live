@@ -106,53 +106,16 @@ function operationStatus(operation: AgentOperationDto): RunViewRow['status'] {
   return 'running'
 }
 
-const CJK_TEXT = /[\u3400-\u9fff]/
-
-/** 操作类型对应的中文动作；脚本与命令由内容块进一步区分。 */
-function operationAction(operation: AgentOperationDto): string {
-  if (operation.kind === 'execute') {
-    if (operation.content.some((block) => block.type === 'terminal')) return '运行命令'
-    if (operation.content.some((block) => block.type === 'code')) return '执行脚本'
-    return '执行'
-  }
-  switch (operation.kind) {
-    case 'read':
-      return '查看'
-    case 'edit':
-      return '修改'
-    case 'delete':
-      return '删除'
-    case 'move':
-      return '移动'
-    case 'search':
-      return '搜索'
-    case 'think':
-      return '思考'
-    case 'fetch':
-      return '获取'
-    default:
-      return '工具'
-  }
-}
-
-/**
- * 旧运行以原始 id 或英文 slug 保存标题；渲染时补上中文动作并保留原名。
- * 已经包含中文的标题原样展示，避免重复加动作。
- */
-function operationDisplayTitle(operation: AgentOperationDto): string {
-  const title = operation.title.trim()
-  if (title.length === 0) return operationAction(operation)
-  if (CJK_TEXT.test(title)) return title
-  return `${operationAction(operation)} · ${title}`
-}
+const FALLBACK_OPERATION_TITLE = '运行操作'
 
 function operationRow(operation: AgentOperationDto, density: RunDensity, now: number): RunViewRow {
   const disclosure =
     density === 'compact' ? null : operation.content.map(disclosureOf).find((body) => body !== null)
   const stop = operation.endedAt ?? (operationStatus(operation) === 'running' ? now : null)
+  const title = operation.title.trim()
   const row: RunViewRow = {
     key: operation.id,
-    label: operationDisplayTitle(operation),
+    label: title.length > 0 ? title : FALLBACK_OPERATION_TITLE,
     icon: rowIcon(operation),
     status: operationStatus(operation)
   }
@@ -216,7 +179,10 @@ function groupRow(group: StepGroup, density: RunDensity, terminal: boolean, now:
   return row
 }
 
-/** 有 canonical operation 时完全绕开旧 tool-id 推断；没有时返回 null 让 legacy projector 接续。 */
+/**
+ * 标准 operation 是当前运行的事件表示，标题由写入端固化、读取端原样展示；
+ * 没有 operation 与流式推理事件时返回 null，交给旧 tool 事件投影接续。
+ */
 export function projectCanonicalOperations(
   events: readonly AgentRunStreamItem[],
   density: RunDensity,

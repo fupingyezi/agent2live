@@ -146,8 +146,10 @@ function completedSummaryOf(
   children: readonly PipelineStageCompletedChild[],
   stageId: string
 ): PipelineChildrenSummary {
+  const derived = childrenSummaryOf(children)
   const raw = payload['childrenSummary']
-  if (raw === undefined) return childrenSummaryOf(children)
+  // 旧事件没有聚合字段时按 children 推导，与当前写入的显式摘要保持同一表示。
+  if (raw === undefined) return derived
   const record = recordOf(raw)
   const count = (key: string): number | null => {
     const value = record?.[key]
@@ -160,7 +162,9 @@ function completedSummaryOf(
   if (completed === null || failed === null || cancelled === null || unknownOutcome === null) {
     replayMismatch('STAGE_EVENT_INVALID', { stageId })
   }
-  return { completed, failed, cancelled, unknownOutcome }
+  const recorded = { completed, failed, cancelled, unknownOutcome }
+  if (!sameSummary(recorded, derived)) replayMismatch('STAGE_EVENT_INVALID', { stageId })
+  return recorded
 }
 
 function applyStageRecord(journal: Map<string, StageJournalEntry>, record: StageRecord): void {
@@ -480,8 +484,7 @@ class PipelineExecutionContext implements PipelineContext {
       if (
         entry.completed.status !== status ||
         !sameChildren(entry.completed.children, children) ||
-        (entry.completed.childrenSummary !== undefined &&
-          !sameSummary(entry.completed.childrenSummary, childrenSummary))
+        !sameSummary(entry.completed.childrenSummary, childrenSummary)
       ) {
         stageState.disposeSignal()
         replayMismatch('STAGE_RESULT_MISMATCH', { stageId: stageState.stageId })

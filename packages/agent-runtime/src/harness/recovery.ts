@@ -1,5 +1,5 @@
 import { scopedToolIds } from './tool-exposure'
-import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
+import { agentOperationDtoSchema, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
   type AgentBaseVerifier,
@@ -7,17 +7,21 @@ import {
   type AgentRunRecord,
   type AgentRunStore,
   type Clock,
-  type NonPipelineAgentDefinition
+  type NonPipelineAgentDefinition,
+  type PersistedAgentEvent
 } from '../contracts'
 import type { ChunkEmitter } from '../events/emitter'
+import { updateAgentOperation, type AgentOperation } from '../operations/model'
 import { verifyEventChain } from '../replay/rebuild'
 import type { SkillRuntime } from '../skills/runtime'
 import type { LoadedSkill } from '../skills/types'
-import type { ToolRegistry } from '../tools/registry'
+import type { PrepareOutcome, ToolRegistry } from '../tools/registry'
+import { eventRecord } from './event-payload'
 import type { HarnessState } from './harness-state'
 import {
   interruptedStartedCalls,
   markRecoveredInvocation,
+  type InterruptedCall,
   type InvocationAuditDeps
 } from './invocation-audit'
 import { checkpointBaseHashes } from './replay-support'
@@ -106,10 +110,193 @@ async function recoverySkills(
   }
 }
 
+/** 恢复重放按调用记录的工具版本绑定定义；读不到记录时不猜当前版本。 */
+async function recordedToolVersions(deps: RecoveryDeps, runId: string): Promise<Map<string, string>> {
+  const versions = new Map<string, string>()
+  try {
+    for (const record of await deps.runStore.listToolCalls(runId)) {
+      versions.set(record.callId, record.toolVersion)
+    }
+  } catch {
+    // 审计行不可读时保持空表：重放 fail closed，不按当前注册表猜测历史版本。
+  }
+  return versions
+}
+
+/** 已持久化的最新 operation 快照；损坏的载荷不参与重放收尾。 */
+function persistedOperationOf(events: readonly PersistedAgentEvent[], callId: string): AgentOperation | null {
+  let found: AgentOperation | null = null
+  for (const event of events) {
+    if (
+      event.kind !== 'operation.started' &&
+      event.kind !== 'operation.updated' &&
+      event.kind !== 'operation.finished'
+    ) {
+      continue
+    }
+    const parsed = agentOperationDtoSchema.safeParse(eventRecord(event)?.operation)
+    if (!parsed.success || parsed.data.id !== callId) continue
+    found = parsed.data as unknown as AgentOperation
+  }
+  return found
+}
+
+/** 重放补齐的工具结果同时收尾对应的标准 operation，界面不会停留在运行中。 */
+async function finishRecoveredOperation(input: {
+  events: readonly PersistedAgentEvent[]
+  callId: string
+  status: 'completed' | 'failed'
+  errorCode: string | null
+  clock: Clock
+  emitter: ChunkEmitter
+}): Promise<void> {
+  const operation = persistedOperationOf(input.events, input.callId)
+  if (operation === null) return
+  if (operation.status === 'completed' || operation.status === 'failed' || operation.status === 'cancelled') {
+    return
+  }
+  const next = updateAgentOperation(operation, {
+    status: input.status,
+    errorCode: input.errorCode,
+    endedAt: input.clock.now()
+  })
+  await input.emitter.emit({ kind: 'operation.finished', operation: next })
+}
+
+interface ReplayAttempt {
+  call: InterruptedCall
+  spec: ReturnType<ToolRegistry['resolve']>
+  prepared: PrepareOutcome
+}
+
+/** 重放候选按调用审计记录的工具版本绑定；版本缺失或未注册时不回退到其它版本。 */
+function replayAttemptsOf(
+  registry: ToolRegistry,
+  unresolved: readonly InterruptedCall[],
+  versions: ReadonlyMap<string, string>,
+  allowedTools: readonly string[]
+): ReplayAttempt[] {
+  return unresolved.map((call) => {
+    const version = versions.get(call.callId)
+    const spec = version === undefined ? null : registry.resolve(call.toolId, version)
+    const prepared: PrepareOutcome =
+      spec === null
+        ? { ok: false, code: 'TOOL_NOT_FOUND' }
+        : registry.prepare({
+            toolId: call.toolId,
+            version: spec.version,
+            argumentsJson: call.argumentsJson,
+            allowedTools
+          })
+    return { call, spec, prepared }
+  })
+}
+
+/** 只读与纯计算调用可以重放；任一调用版本不可解析或参数输入 hash 不符时整体拒绝。 */
+function replayInputsMatch(attempts: readonly ReplayAttempt[]): boolean {
+  return attempts.every((attempt) => {
+    if (attempt.spec === null) return false
+    if (attempt.spec.sideEffect !== 'none' && attempt.spec.sideEffect !== 'read') return false
+    if (!attempt.prepared.ok) return true
+    return attempt.call.inputHash === null || attempt.prepared.call.inputHash === attempt.call.inputHash
+  })
+}
+
+async function emitRecoveredResult(emitter: ChunkEmitter, callId: string, result: unknown): Promise<void> {
+  await emitter.emit({ kind: 'tool.call.completed', callId })
+  await emitter.emit({ kind: 'tool.result', callId, result })
+}
+
+interface ReplayAttemptInput {
+  deps: RecoveryDeps
+  run: AgentRunRecord
+  registry: ToolRegistry
+  emitter: ChunkEmitter
+  events: readonly PersistedAgentEvent[]
+  attempt: ReplayAttempt
+  remainingContextTokens: number
+}
+
+/** 执行并记录一次重放尝试；返回 true 表示已按未知副作用收敛，调用方必须停止后续重放。 */
+async function replayAttempt(input: ReplayAttemptInput): Promise<boolean> {
+  const { deps, run, registry, emitter, events, attempt, remainingContextTokens } = input
+  const { call, prepared } = attempt
+  if (!prepared.ok) {
+    const code = prepared.code
+    await finishRecoveredOperation({
+      events,
+      callId: call.callId,
+      status: 'failed',
+      errorCode: code,
+      clock: deps.clock,
+      emitter
+    })
+    await emitRecoveredResult(emitter, call.callId, {
+      ok: false,
+      code,
+      detail: prepared.detail ?? null
+    })
+    await markRecoveredInvocation(deps.invocationAudit, run.id, call.callId, 'failed', {
+      errorCode: code
+    })
+    return false
+  }
+  const outcome = await registry.executePrepared(prepared.call, {
+    runId: run.id,
+    callId: call.callId,
+    signal: new AbortController().signal,
+    clock: deps.clock,
+    budget: { remainingContextTokens },
+    snapshot: run.context
+  })
+  if (outcome.ok) {
+    await finishRecoveredOperation({
+      events,
+      callId: call.callId,
+      status: 'completed',
+      errorCode: null,
+      clock: deps.clock,
+      emitter
+    })
+    await emitRecoveredResult(emitter, call.callId, { ok: true, output: outcome.output })
+    await markRecoveredInvocation(deps.invocationAudit, run.id, call.callId, 'succeeded', {
+      outputHash: outcome.outputHash
+    })
+    return false
+  }
+  await finishRecoveredOperation({
+    events,
+    callId: call.callId,
+    status: 'failed',
+    errorCode: outcome.code,
+    clock: deps.clock,
+    emitter
+  })
+  if (outcome.unknownOutcome) {
+    // 受控重放已经越过可判定边界（例如超时），不能把未知副作用伪装成普通失败后继续。
+    await emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
+    await markRecoveredInvocation(deps.invocationAudit, run.id, call.callId, 'failed', {
+      errorCode: outcome.code
+    })
+    await deps.host.settleUnknownOutcome(run.id, outcome.code)
+    return true
+  }
+  await emitRecoveredResult(emitter, call.callId, {
+    ok: false,
+    code: outcome.code,
+    detail: outcome.detail ?? null
+  })
+  await markRecoveredInvocation(deps.invocationAudit, run.id, call.callId, 'failed', {
+    errorCode: outcome.code
+  })
+  return false
+}
+
 /**
  * 受控重放一次中断的调用：只处理已开始且没有 completed/result 的调用，
  * 用同一份 argumentsJson 重新校验并执行，然后把 completed 与 result 追加到原事件链尾。
  * 只读与纯计算调用可以重放；其它副作用调用返回 false，保持原状交给扫描收敛。
+ * 重放绑定 run 记录的工具版本，版本未注册或哈希不符时同样拒绝执行。
  * pipeline 不产生模型工具调用，恢复走自身子 run 幂等键，不进入此路径。
  */
 export async function recoverInterruptedCalls(
@@ -130,75 +317,23 @@ export async function recoverInterruptedCalls(
     : []
   const { tools: allowedTools } = await scopedToolIds(deps.host, definition, activeSkills)
   const registry = await deps.host.buildToolRegistry(run, definition, activeSkills, allowedTools, null)
-  const attempts = unresolved.map((call) => {
-    const spec = registry.resolve(call.toolId)
-    return {
-      call,
-      prepared: registry.prepare({
-        toolId: call.toolId,
-        version: spec?.version ?? '1.0.0',
-        argumentsJson: call.argumentsJson,
-        allowedTools
-      })
-    }
-  })
-  const resumable = attempts.every((attempt) => {
-    const spec = registry.resolve(attempt.call.toolId)
-    return spec !== null && spec !== undefined && (spec.sideEffect === 'none' || spec.sideEffect === 'read')
-  })
-  if (!resumable) return false
-  // 先全部校验参数再执行：任一可重放调用与持久化 inputHash 不一致时整体拒绝。
-  for (const attempt of attempts) {
-    if (
-      attempt.prepared.ok &&
-      attempt.call.inputHash !== null &&
-      attempt.prepared.call.inputHash !== attempt.call.inputHash
-    ) {
-      return false
-    }
-  }
+  const recordedVersions = await recordedToolVersions(deps, run.id)
+  const attempts = replayAttemptsOf(registry, unresolved, recordedVersions, allowedTools)
+  if (!replayInputsMatch(attempts)) return false
   const emitter = await deps.host.emitterFor(run)
   const remainingContextTokens = await deps.host.messageBudgetTokensOf(run, definition)
   try {
     for (const attempt of attempts) {
-      const { call, prepared } = attempt
-      let result: unknown
-      let status: 'succeeded' | 'failed'
-      let patch: { outputHash?: string; errorCode?: string }
-      if (!prepared.ok) {
-        result = { ok: false, code: prepared.code, detail: prepared.detail ?? null }
-        status = 'failed'
-        patch = { errorCode: prepared.code }
-      } else {
-        const outcome = await registry.executePrepared(prepared.call, {
-          runId: run.id,
-          callId: call.callId,
-          signal: new AbortController().signal,
-          clock: deps.clock,
-          budget: { remainingContextTokens },
-          snapshot: run.context
-        })
-        if (outcome.ok) {
-          result = { ok: true, output: outcome.output }
-          status = 'succeeded'
-          patch = { outputHash: outcome.outputHash }
-        } else if (outcome.unknownOutcome) {
-          // 受控重放已经越过可判定边界（例如超时），不能把未知副作用伪装成普通失败后继续。
-          await emitter.emit({ kind: 'error', code: outcome.code, retryable: false })
-          await markRecoveredInvocation(deps.invocationAudit, run.id, call.callId, 'failed', {
-            errorCode: outcome.code
-          })
-          await deps.host.settleUnknownOutcome(run.id, outcome.code)
-          return true
-        } else {
-          result = { ok: false, code: outcome.code, detail: outcome.detail ?? null }
-          status = 'failed'
-          patch = { errorCode: outcome.code }
-        }
-      }
-      await emitter.emit({ kind: 'tool.call.completed', callId: call.callId })
-      await emitter.emit({ kind: 'tool.result', callId: call.callId, result })
-      await markRecoveredInvocation(deps.invocationAudit, run.id, call.callId, status, patch)
+      const settled = await replayAttempt({
+        deps,
+        run,
+        registry,
+        emitter,
+        events,
+        attempt,
+        remainingContextTokens
+      })
+      if (settled) return true
     }
   } finally {
     deps.host.releaseIdleEmitter(run.id)
@@ -223,7 +358,8 @@ async function performResume(deps: RecoveryDeps, runId: string): Promise<AgentRu
   }
   const definition = deps.host.findDefinition(run.definitionId, run.definitionVersion)
   if (definition === null) {
-    deps.host.scheduleLoop(run)
+    // 注册表只提供当前定义：记录的版本缺失即按失败收敛，不借用其它版本继续推进。
+    await deps.host.failRun(run.id, 'AGENT_DEFINITION_NOT_FOUND')
     return deps.host.requireRun(runId)
   }
   if (definition.kind === 'pipeline') {

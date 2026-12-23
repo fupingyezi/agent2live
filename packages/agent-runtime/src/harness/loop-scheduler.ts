@@ -524,7 +524,7 @@ export async function startLoop(
     // 预算从最后检查点继续：token 计数多次恢复不会重置，检查点与共享账本保持一致。
     const budget = createRunBudget(definition.limits, {
       ...(runRolloutBudget === undefined ? {} : { rolloutBudget: runRolloutBudget }),
-      ...(checkpointRecovery.budget === null ? {} : { initial: checkpointRecovery.budget })
+      initial: checkpointRecovery.budget
     })
     const loopInvocations = fencedRecorder(
       deps.state,

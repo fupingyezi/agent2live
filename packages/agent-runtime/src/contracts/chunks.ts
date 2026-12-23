@@ -157,8 +157,8 @@ export type AgentChunkBody =
       stageId: string
       status: 'completed' | 'failed' | 'cancelled'
       children: PipelineStageCompletedChild[]
-      /** 子结果聚合；旧事件缺失时读取端按 children 推导。 */
-      childrenSummary?: PipelineChildrenSummary
+      /** 子结果聚合；写入时与 children 一同固化，旧事件缺失时读取端按 children 推导。 */
+      childrenSummary: PipelineChildrenSummary
     }
   | { kind: 'usage'; usage: AgentUsage; estimatedInputTokens?: number }
   | {

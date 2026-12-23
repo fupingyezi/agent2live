@@ -585,7 +585,7 @@ export function materializeSessionHistory(messages: readonly AgentMessage[]): Ag
 
 /**
  * 每次请求的 hash 覆盖非 system 消息、请求参数（含 system 与投影承诺）与工具 schema hash；
- * system 提示词本身不进入事件流，恢复时由 `verifySystemHash` 用当前定义复算比对。返回第一条
+ * system 提示词本身不进入事件流，恢复时由 `verifySystemPrompt` 用当前定义复算比对。返回第一条
  * hash 不符的 assistant 事件 seq。没有任何对话事件的事件流（tool_workflow）没有可重放的请求。
  * initialHistory 是会话前缀：记录请求时它同样在模型可见历史里，复算必须带上，
  * 否则跨 run 会话的每条 assistant 事件都会被误判为篡改。
@@ -640,23 +640,9 @@ export function verifyReplay(
   return { ok: true }
 }
 
-/** 恢复前用当前定义的系统提示词复算 hash，与最后一条 assistant 请求记录比对；没有记录视为通过。 */
-export function verifySystemHash(events: PersistedAgentEvent[], systemPrompt: string): boolean {
-  let recorded: string | null = null
-  for (const event of events) {
-    if (event.kind !== 'assistant.message') continue
-    const body = recordOf(event.payload)
-    if (!body) fail('MESSAGE_INVALID', event.seq, { kind: 'assistant.message' })
-    const request = recordOf(body.request)
-    if (!request) fail('REQUEST_INVALID', event.seq)
-    recorded = stringOf(request, 'systemHash', event.seq)
-  }
-  return recorded === null || recorded === hashCanonical(systemPrompt)
-}
-
 /**
- * 版本变化优先于 hash 错误：作者显式升级版本即声明提示词变更为兼容改动，恢复继续；
- * 版本未变而 hash 不符说明定义被静默改写，按事件损坏判定。未携带版本的旧事件仍按 hash 校验。
+ * 系统提示词恢复校验：显式版本变更声明变更为兼容改动，恢复继续；同版本或未携带版本的旧事件
+ * 按 hash 核对，hash 不符说明定义被静默改写，按事件损坏判定。没有 assistant 请求记录视为通过。
  */
 export function verifySystemPrompt(
   events: PersistedAgentEvent[],
@@ -678,12 +664,15 @@ export function verifySystemPrompt(
         : stringOf(request, 'systemPromptVersion', event.seq)
   }
   if (recordedHash === null) return 'ok'
-  if (
-    recordedVersion !== undefined &&
-    systemPromptVersion !== undefined &&
-    recordedVersion !== systemPromptVersion
-  ) {
-    return 'version_changed'
+  if (recordedVersion !== undefined && systemPromptVersion !== undefined) {
+    return recordedVersion === systemPromptVersion
+      ? hashMatches(recordedHash, systemPrompt)
+      : 'version_changed'
   }
+  // 未携带版本的旧事件与未声明版本的当前定义没有可比较的版本，只能按 hash 判定。
+  return hashMatches(recordedHash, systemPrompt)
+}
+
+function hashMatches(recordedHash: string, systemPrompt: string): 'ok' | 'system_changed' {
   return recordedHash === hashCanonical(systemPrompt) ? 'ok' : 'system_changed'
 }

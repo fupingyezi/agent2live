@@ -34,8 +34,8 @@ interface ModelDefinitionBase {
   version: string
   systemPrompt: string
   /**
-   * 显式升级表示作者声明本次提示词变更是兼容的，进行中的 run 可以继续；
-   * 未升级而 hash 变化按事件损坏拒绝。省略时沿用旧记录语义。
+   * 提示词内容版本：显式升级表示作者声明本次变更为兼容改动，进行中的 run 可以继续；
+   * 同版本或未声明版本时仍按 systemHash 校验，hash 变化按事件损坏拒绝。
    */
   systemPromptVersion?: string
   allowedTools: readonly string[]

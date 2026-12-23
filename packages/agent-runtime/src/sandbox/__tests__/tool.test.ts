@@ -5,12 +5,14 @@ import { createDefaultPolicyEngine } from '../../policy/engine'
 import { createToolRegistry } from '../../tools/registry'
 import type { ToolHandle } from '../../tools/definition'
 import type { SandboxBackend, SandboxRunInput } from '../backend'
-import {
-  createSandboxExecuteTool,
-  createSandboxTools,
-  SANDBOX_APPEND_SCRIPT_TOOL_ID,
-  SANDBOX_EXECUTE_TOOL_ID
-} from '../tool'
+import { createSandboxTools, SANDBOX_APPEND_SCRIPT_TOOL_ID, SANDBOX_EXECUTE_TOOL_ID } from '../tool'
+
+/** 单入口场景只注册工具集合里的执行工具，保持原有的权限与审批范围。 */
+function executeTool(backend: SandboxBackend): ToolHandle {
+  const tool = createSandboxTools(backend).find((candidate) => candidate.id === SANDBOX_EXECUTE_TOOL_ID)
+  if (tool === undefined) throw new Error('sandbox execute tool is missing')
+  return tool
+}
 
 function context() {
   return {
@@ -80,7 +82,7 @@ const definition: AgentDefinition = {
 
 describe('sandbox.execute_script', () => {
   it('passes script and inputs to the backend and returns the manifest', async () => {
-    const outcome = await runTool(createSandboxExecuteTool(okBackend), {
+    const outcome = await runTool(executeTool(okBackend), {
       script: { language: 'typescript', source: 'export async function main() {}' },
       inputs: []
     })
@@ -178,7 +180,7 @@ describe('sandbox.execute_script', () => {
 
   it('fails closed when the sandbox is unavailable', async () => {
     const outcome = await runTool(
-      createSandboxExecuteTool({
+      executeTool({
         async availability() {
           return {
             available: false,
@@ -198,7 +200,7 @@ describe('sandbox.execute_script', () => {
 
   it('maps backend failures to their stable codes', async () => {
     const outcome = await runTool(
-      createSandboxExecuteTool({
+      executeTool({
         async availability() {
           return { available: true, backend: 'macos-sandbox-exec', profileVersion: 'node22-typescript/1' }
         },
@@ -218,7 +220,7 @@ describe('sandbox.execute_script', () => {
   })
 
   it('rejects input names with path separators at prepare time', async () => {
-    const outcome = await runTool(createSandboxExecuteTool(okBackend), {
+    const outcome = await runTool(executeTool(okBackend), {
       script: { language: 'javascript', source: 'void 0' },
       inputs: [{ assetId: 'ast_1', name: '../x' }]
     })
@@ -229,7 +231,7 @@ describe('sandbox.execute_script', () => {
 describe('sandbox script approvals', () => {
   it('requires explicit approval for each proposal', () => {
     const registry = createToolRegistry()
-    registry.register(createSandboxExecuteTool(okBackend))
+    registry.register(executeTool(okBackend))
     const spec = registry.resolve('sandbox.execute_script')
     expect(spec).toMatchObject({
       id: 'sandbox.execute_script',
@@ -242,7 +244,7 @@ describe('sandbox script approvals', () => {
 
   it('requires approval even without an explicit scope', () => {
     const registry = createToolRegistry()
-    registry.register(createSandboxExecuteTool(okBackend))
+    registry.register(executeTool(okBackend))
     const spec = registry.resolve('sandbox.execute_script')!
     const decision = createDefaultPolicyEngine().decide({
       run: { id: 'arun_1', scope: { kind: 'artProject', id: 'ap_1' }, baseHashes: {} },
@@ -289,7 +291,7 @@ describe('sandbox script approvals', () => {
   })
 
   it('does not launch a script without a matching preview', async () => {
-    const tool = createSandboxExecuteTool(okBackend)
+    const tool = executeTool(okBackend)
     const registry = createToolRegistry()
     registry.register(tool)
     const prepared = registry.prepare({
@@ -303,5 +305,16 @@ describe('sandbox script approvals', () => {
       ok: false,
       code: 'TOOL_INPUT_INVALID'
     })
+  })
+})
+
+describe('sandbox tool exports', () => {
+  it('exposes the shared tool collection without a single-entry execute factory', async () => {
+    const module = await import('../tool')
+    expect('createSandboxExecuteTool' in module).toBe(false)
+    expect(createSandboxTools(okBackend).map((tool) => tool.id)).toEqual([
+      SANDBOX_APPEND_SCRIPT_TOOL_ID,
+      SANDBOX_EXECUTE_TOOL_ID
+    ])
   })
 })

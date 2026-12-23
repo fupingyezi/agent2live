@@ -10,7 +10,8 @@ import { z } from 'zod'
 import { newId, sha256Hex } from '@agent2live/contracts'
 import {
   createAgentHarness,
-  createSandboxExecuteTool,
+  createSandboxTools,
+  SANDBOX_EXECUTE_TOOL_ID,
   type AgentDefinition,
   type AgentProviderGateway,
   type SandboxRunResult
@@ -22,6 +23,11 @@ import { systemClock } from '../../../platform/services/clock'
 import { createMacSandboxManager } from '../manager'
 
 const migrations = fileURLToPath(new URL('../../../../migrations', import.meta.url))
+
+/** 单入口执行场景只注册工具集合里的执行工具，保持原有审批与权限范围。 */
+function sandboxExecuteHandle(backend: ReturnType<typeof createMacSandboxManager>) {
+  return createSandboxTools(backend).filter((tool) => tool.id === SANDBOX_EXECUTE_TOOL_ID)
+}
 const cleanups: Array<() => void> = []
 const darwin = it.skipIf(process.platform !== 'darwin')
 
@@ -506,7 +512,7 @@ export async function main(ctx) {
       const harness = createAgentHarness({
         approvalPreviews,
         definitions: [definition],
-        toolGateway: { list: () => [createSandboxExecuteTool(manager)] },
+        toolGateway: { list: () => sandboxExecuteHandle(manager) },
         providerGateways: gateway,
         runStore: store,
         eventSink: store,

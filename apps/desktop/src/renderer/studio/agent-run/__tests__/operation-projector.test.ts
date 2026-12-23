@@ -105,7 +105,7 @@ describe('canonical operation projection', () => {
     expect(view.rows[0]).toMatchObject({ status: 'settled', icon: 'wrench' })
   })
 
-  it('renders commands as terminal disclosures and scripts with a Chinese action', () => {
+  it('renders commands as terminal disclosures and scripts with their stored title', () => {
     const events: AgentRunStreamItem[] = [
       durable('operation.started', {
         kind: 'operation.started',
@@ -122,7 +122,7 @@ describe('canonical operation projection', () => {
           id: 'call_script',
           stepIndex: 2,
           kind: 'execute',
-          title: 'script.ts',
+          title: '执行脚本 · script.ts',
           content: [
             {
               type: 'code',
@@ -146,69 +146,6 @@ describe('canonical operation projection', () => {
     expect(view.rows[0]?.detail).toBeUndefined()
     expect(view.rows[1]).toMatchObject({ label: '执行脚本 · script.ts', icon: 'file-code' })
     expect(view.rows[1]?.body).toBeUndefined()
-  })
-
-  it('adds a Chinese action to persisted English operation titles', () => {
-    const events: AgentRunStreamItem[] = [
-      durable('operation.started', {
-        kind: 'operation.started',
-        operation: operation({
-          id: 'call_edit',
-          kind: 'edit',
-          title: 'rig-edit-mouth-open',
-          subtitle: 'live2d.rig.edit'
-        })
-      }),
-      durable('operation.started', {
-        kind: 'operation.started',
-        operation: operation({
-          id: 'call_script',
-          stepIndex: 2,
-          kind: 'execute',
-          title: 'script-split-skirt',
-          content: [
-            {
-              type: 'code',
-              filename: 'script-split-skirt',
-              language: 'typescript',
-              text: null,
-              showSource: false
-            }
-          ]
-        })
-      }),
-      durable('operation.started', {
-        kind: 'operation.started',
-        operation: operation({
-          id: 'call_tool',
-          stepIndex: 3,
-          kind: 'other',
-          title: 'layer.locate',
-          content: [{ type: 'text', text: 'layer.locate', format: 'plain' }]
-        })
-      })
-    ]
-
-    const view = buildAgentRunView({ events, density: 'compact', terminal: true, now: 100 })
-
-    expect(view.rows.map((row) => row.label)).toEqual([
-      '修改 · rig-edit-mouth-open',
-      '执行脚本 · script-split-skirt',
-      '工具 · layer.locate'
-    ])
-  })
-
-  it('falls back to legacy projection when no operation events exist', () => {
-    const events = [
-      durable('tool.call.requested', {
-        kind: 'tool.call.requested',
-        call: { id: 'legacy', name: 'document.read', argumentsJson: '{}' }
-      })
-    ]
-
-    const view = buildAgentRunView({ events, density: 'standard', terminal: false, now: 100 })
-
-    expect(view.rows[0]?.label).toBe('正在读取文档')
   })
 
   it('renders streamed reasoning as a folded text operation inside its step', () => {
@@ -263,5 +200,117 @@ describe('canonical operation projection', () => {
 
     expect(view.rows[0]?.label).toBe('读取图片')
     expect(view.rows[0]?.label).not.toContain('步')
+  })
+})
+
+describe('standard operation title projection', () => {
+  it('renders stored standard operation titles verbatim', () => {
+    const events: AgentRunStreamItem[] = [
+      durable('operation.started', {
+        kind: 'operation.started',
+        operation: operation({
+          id: 'call_crop',
+          kind: 'other',
+          title: '工具 · layer.crop',
+          content: [{ type: 'text', text: 'layer.crop', format: 'plain' }]
+        })
+      }),
+      durable('operation.started', {
+        kind: 'operation.started',
+        operation: operation({
+          id: 'call_script',
+          stepIndex: 2,
+          kind: 'execute',
+          title: '执行脚本 · script-split-skirt',
+          content: [
+            {
+              type: 'code',
+              filename: 'script-split-skirt',
+              language: 'typescript',
+              text: null,
+              showSource: false
+            }
+          ]
+        })
+      }),
+      durable('operation.started', {
+        kind: 'operation.started',
+        operation: operation({
+          id: 'call_unknown',
+          stepIndex: 3,
+          kind: 'other',
+          title: '工具 · mcp.example.export@1',
+          content: [{ type: 'text', text: 'mcp.example.export@1', format: 'plain' }]
+        })
+      }),
+      durable('operation.started', {
+        kind: 'operation.started',
+        operation: operation({
+          id: 'call_edit',
+          stepIndex: 4,
+          kind: 'edit',
+          title: 'rig-edit-mouth-open',
+          subtitle: 'live2d.rig.edit'
+        })
+      })
+    ]
+
+    const view = buildAgentRunView({ events, density: 'compact', terminal: true, now: 100 })
+
+    expect(view.rows.map((row) => row.label)).toEqual([
+      '工具 · layer.crop',
+      '执行脚本 · script-split-skirt',
+      '工具 · mcp.example.export@1',
+      'rig-edit-mouth-open'
+    ])
+  })
+})
+
+describe('legacy tool projection fallback', () => {
+  it('prefers standard operations over legacy tool call events', () => {
+    const events: AgentRunStreamItem[] = [
+      durable('tool.call.requested', {
+        kind: 'tool.call.requested',
+        call: { id: 'legacy', name: 'document.read', argumentsJson: '{}' }
+      }),
+      durable('operation.started', {
+        kind: 'operation.started',
+        operation: operation({ id: 'call_std', kind: 'search', title: '定位图层' })
+      })
+    ]
+
+    const view = buildAgentRunView({ events, density: 'standard', terminal: true, now: 100 })
+
+    expect(view.rows.map((row) => row.label)).toEqual(['定位图层'])
+  })
+
+  it('falls back to legacy projection when no operation events exist', () => {
+    const events = [
+      durable('tool.call.requested', {
+        kind: 'tool.call.requested',
+        call: { id: 'legacy', name: 'document.read', argumentsJson: '{}' }
+      })
+    ]
+
+    const view = buildAgentRunView({ events, density: 'standard', terminal: false, now: 100 })
+
+    expect(view.rows[0]?.label).toBe('正在读取文档')
+  })
+
+  it('keeps the legacy tool-id fallback for unknown tools without operations', () => {
+    const events = [
+      durable('tool.call.requested', {
+        kind: 'tool.call.requested',
+        call: {
+          id: 'legacy',
+          name: 'mcp.example.export@1',
+          argumentsJson: JSON.stringify({ description: '导出图层包' })
+        }
+      })
+    ]
+
+    const view = buildAgentRunView({ events, density: 'compact', terminal: true, now: 100 })
+
+    expect(view.rows[0]?.label).toBe('mcp.example.export@1 · 导出图层包')
   })
 })

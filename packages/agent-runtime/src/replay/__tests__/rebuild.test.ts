@@ -3,12 +3,12 @@ import { hashCanonical } from '@agent2live/contracts'
 import { serializableMessages, type AgentMessage, type PersistedAgentEvent } from '../../contracts'
 import { chainEventHash, type EnvelopeDraft } from '../../events/emitter'
 import { compactedAssistantText } from '../../persistence/compaction'
+import * as rebuildModule from '../rebuild'
 import {
   materializeSessionHistory,
   rebuildHistory,
   verifyEventChain,
   verifyReplay,
-  verifySystemHash,
   verifySystemPrompt
 } from '../rebuild'
 
@@ -361,7 +361,7 @@ describe('verifyReplay', () => {
 })
 
 describe('verifySystemPrompt', () => {
-  function versionedEvent(version?: string): PersistedAgentEvent[] {
+  function assistantEvent(systemPrompt: string, version?: string): PersistedAgentEvent[] {
     return [
       {
         seq: 1,
@@ -376,7 +376,7 @@ describe('verifySystemPrompt', () => {
             modelId: 'm',
             maxTokens: 100,
             responseFormat: null,
-            systemHash: hashCanonical('policy-v1'),
+            systemHash: hashCanonical(systemPrompt),
             ...(version === undefined ? {} : { systemPromptVersion: version }),
             contextHash: 'c'.repeat(64)
           }
@@ -385,45 +385,25 @@ describe('verifySystemPrompt', () => {
     ] as never
   }
 
-  it('reports a version change separately from a raw hash change', () => {
-    expect(verifySystemPrompt(versionedEvent('2'), 'policy-v1', '2')).toBe('ok')
-    expect(verifySystemPrompt(versionedEvent('1'), 'policy-v1', '2')).toBe('version_changed')
-    expect(verifySystemPrompt(versionedEvent(), 'changed')).toBe('system_changed')
-  })
-})
-
-describe('verifySystemHash', () => {
-  function assistantEvent(systemHash: string): never {
-    return [
-      {
-        seq: 1,
-        kind: 'assistant.message',
-        payload: {
-          kind: 'assistant.message',
-          text: 'ok',
-          toolCalls: [],
-          requestHash: 'b'.repeat(64),
-          toolSchemaHash: 'c'.repeat(64),
-          request: {
-            connectionId: 'conn_1',
-            modelId: 'm',
-            maxTokens: 100,
-            responseFormat: 'json',
-            systemHash,
-            contextHash: 'a'.repeat(64)
-          }
-        }
-      }
-    ] as never
-  }
-
-  it('accepts the recorded system prompt and rejects a changed one', () => {
-    expect(verifySystemHash(assistantEvent(hashCanonical('sys')), 'sys')).toBe(true)
-    expect(verifySystemHash(assistantEvent(hashCanonical('旧提示词')), 'sys')).toBe(false)
+  it('still hash-checks legacy events without a recorded prompt version', () => {
+    expect(verifySystemPrompt(assistantEvent('policy-v1'), 'policy-v1')).toBe('ok')
+    expect(verifySystemPrompt(assistantEvent('policy-v1'), 'changed')).toBe('system_changed')
+    expect(verifySystemPrompt(assistantEvent('policy-v1'), 'changed', '2.0.0')).toBe('system_changed')
   })
 
-  it('accepts streams without assistant requests', () => {
-    expect(verifySystemHash([] as never, 'sys')).toBe(true)
+  it('rejects a prompt change within the same recorded version', () => {
+    expect(verifySystemPrompt(assistantEvent('policy-v1', '1'), 'policy-v1', '1')).toBe('ok')
+    expect(verifySystemPrompt(assistantEvent('policy-v1', '1'), 'changed', '1')).toBe('system_changed')
+  })
+
+  it('treats an explicit prompt version upgrade as a compatible change', () => {
+    expect(verifySystemPrompt(assistantEvent('policy-v1', '1'), 'changed', '2')).toBe('version_changed')
+    expect(verifySystemPrompt(assistantEvent('policy-v1', '2'), 'policy-v1', '2')).toBe('ok')
+  })
+
+  it('accepts streams without assistant requests and exposes no duplicate hash verifier', () => {
+    expect(verifySystemPrompt([], 'sys')).toBe('ok')
+    expect('verifySystemHash' in rebuildModule).toBe(false)
   })
 })
 

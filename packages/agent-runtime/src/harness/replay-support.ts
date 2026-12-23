@@ -25,14 +25,20 @@ export function checkpointBaseHashes(event: PersistedAgentEvent): Record<string,
 
 /**
  * 恢复判定：最近检查点的水位必须落在已持久化事件内，快照承诺必须与本 run 行一致，
- * 预算计数必须可读。旧版本检查点没有预算与快照字段时按空记录处理，仍参与水位校验。
+ * 预算计数必须可读。写入端总是记录预算与快照引用；旧检查点缺少字段时按空预算与内联快照读取，
+ * 仍参与水位与快照校验。
  */
 export type CheckpointRecoveryResult =
-  | { ok: true; budget: CheckpointBudget | null }
+  | { ok: true; budget: CheckpointBudget }
   | { ok: false; details: Record<string, unknown> }
 
-function checkpointBudgetOf(value: unknown): { ok: true; budget: CheckpointBudget | null } | { ok: false } {
-  if (value === undefined || value === null) return { ok: true, budget: null }
+/** 空预算记录：没有检查点或旧检查点缺少预算时使用同一份零值表示。 */
+function emptyBudget(): CheckpointBudget {
+  return { steps: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0 }
+}
+
+function checkpointBudgetOf(value: unknown): { ok: true; budget: CheckpointBudget } | { ok: false } {
+  if (value === undefined || value === null) return { ok: true, budget: emptyBudget() }
   if (typeof value !== 'object' || Array.isArray(value)) return { ok: false }
   const record = value as Record<string, unknown>
   const isCount = (entry: unknown): entry is number =>
@@ -78,7 +84,7 @@ export function recoverLastCheckpoint(
   for (const event of events) {
     if (event.kind === 'checkpoint') checkpoint = event
   }
-  if (!checkpoint) return { ok: true, budget: null }
+  if (!checkpoint) return { ok: true, budget: emptyBudget() }
   const payload = payloadOf(checkpoint)
   if (!payload) return { ok: false, details: { reason: 'CHECKPOINT_INVALID', field: 'payload' } }
   const watermark = payload.lastSeq
@@ -93,14 +99,13 @@ export function recoverLastCheckpoint(
       details: { reason: 'CHECKPOINT_WATERMARK_AHEAD', checkpointSeq: watermark, tail }
     }
   }
-  if ('snapshotRefHash' in payload) {
-    const recorded = payload.snapshotRefHash
-    if (recorded !== null && typeof recorded !== 'string') {
-      return { ok: false, details: { reason: 'CHECKPOINT_INVALID', field: 'snapshotRefHash' } }
-    }
-    if (recorded !== snapshotRefHash) {
-      return { ok: false, details: { reason: 'CHECKPOINT_SNAPSHOT_MISMATCH' } }
-    }
+  // 旧检查点缺少 snapshotRefHash 时按内联快照（null）归一，与当前引用照常比对。
+  const recorded = payload.snapshotRefHash === undefined ? null : payload.snapshotRefHash
+  if (recorded !== null && typeof recorded !== 'string') {
+    return { ok: false, details: { reason: 'CHECKPOINT_INVALID', field: 'snapshotRefHash' } }
+  }
+  if (recorded !== snapshotRefHash) {
+    return { ok: false, details: { reason: 'CHECKPOINT_SNAPSHOT_MISMATCH' } }
   }
   const budget = checkpointBudgetOf(payload.budget)
   if (!budget.ok) return { ok: false, details: { reason: 'CHECKPOINT_INVALID', field: 'budget' } }

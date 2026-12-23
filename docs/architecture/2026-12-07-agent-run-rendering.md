@@ -330,7 +330,7 @@ Renderer 只根据 operation kind 和 content block 选择组件：
 - 固定工具 id 由 runtime 的展示元数据映射为中文语义，renderer 不维护工具 id 到文案的表。
 - 模型动态生成的名称（脚本文件名、委托任务 label）保留英文原名，由生产方组合中文动作前缀。
 - 未知工具使用 `工具 · 工具名` 兜底，任何折叠行都不单独出现原始 id。
-- 已持久化的标题不含中文时，renderer 按 operation kind 补齐中文动作；含中文的标题保持原样。
+- 标准 operation 的标题由 runtime 写入时固化，renderer 原样展示，不再按 operation kind 二次补动作。
 
 折叠规则：
 

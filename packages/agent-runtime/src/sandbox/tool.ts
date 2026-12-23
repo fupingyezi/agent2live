@@ -218,15 +218,10 @@ function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDr
   )
 }
 
-/** 两个沙箱工具共享分块草稿；适配器必须通过这里注册，才能执行追加后的正文。 */
+/** 两个沙箱工具共享分块草稿；宿主统一注册工具集合，才能执行追加后的正文。 */
 export function createSandboxTools(backend: SandboxBackend): readonly ToolHandle[] {
   const drafts = createScriptDrafts()
   return [createAppendScriptTool(drafts), createExecuteTool(backend, drafts)]
-}
-
-/** 兼容只执行内联剧本的调用方；新宿主应使用 createSandboxTools 注册完整能力。 */
-export function createSandboxExecuteTool(backend: SandboxBackend): ToolHandle {
-  return createSandboxTools(backend)[1]!
 }
 
 function preview(drafts: Map<string, ScriptDraft>, input: z.infer<typeof executeInputSchema>, runId: string) {

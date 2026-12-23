@@ -128,6 +128,28 @@ function budgetEventNoticeOf(
     : { kind: 'budget-exhausted', ...detail }
 }
 
+/** 旧事件没有聚合字段时按 children 推导，新旧事件投影出同一份状态与数量。 */
+function stageChildrenSummaryOf(payload: Record<string, unknown>): {
+  completed: number
+  failed: number
+  cancelled: number
+  unknownOutcome: number
+} | null {
+  const recorded = childrenSummaryOf(payload['childrenSummary'])
+  if (recorded !== null) return recorded
+  const children = payload['children']
+  if (!Array.isArray(children)) return null
+  const summary = { completed: 0, failed: 0, cancelled: 0, unknownOutcome: 0 }
+  for (const child of children) {
+    const status = isRecord(child) ? child['status'] : null
+    if (status === 'completed') summary.completed += 1
+    else if (status === 'failed') summary.failed += 1
+    else if (status === 'cancelled') summary.cancelled += 1
+    else summary.unknownOutcome += 1
+  }
+  return summary
+}
+
 function pipelineStageEventOf(
   kind: 'pipeline.stage.started' | 'pipeline.stage.completed',
   payload: Record<string, unknown> | null,
@@ -152,7 +174,7 @@ function pipelineStageEventOf(
     stageId,
     status,
     children: Array.isArray(payload?.['children']) ? payload['children'].length : 0,
-    childrenSummary: childrenSummaryOf(payload?.['childrenSummary']),
+    childrenSummary: payload === null ? null : stageChildrenSummaryOf(payload),
     at
   }
 }
