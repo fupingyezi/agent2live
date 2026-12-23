@@ -33,6 +33,7 @@ vi.mock('@agent2live/live2d-runtime', async (importOriginal) => ({
 
 import { PetApp } from '../PetApp'
 import { PetCanvas } from '../components/Pet'
+import { petWindowState } from './window-state'
 
 const runtime: PetRuntimeDto = {
   petId: 'pet_01J00000000000000000000000',
@@ -98,13 +99,13 @@ function loadedModel(modelMetrics: Live2DMetrics = metrics, initialScale = 1): L
 
 function bridge() {
   return {
-    getWindowState: vi.fn(),
-    setClickThrough: vi.fn(),
-    getPetWindowState: vi.fn(),
-    setPetInteractive: vi.fn().mockResolvedValue({}),
-    syncPetWindow: vi.fn().mockResolvedValue({}),
-    setPetBounds: vi.fn().mockResolvedValue({}),
-    movePetBy: vi.fn(),
+    getWindowState: vi.fn().mockResolvedValue(petWindowState()),
+    setClickThrough: vi.fn().mockResolvedValue(petWindowState()),
+    getPetWindowState: vi.fn().mockResolvedValue(petWindowState()),
+    setPetInteractive: vi.fn().mockResolvedValue(petWindowState()),
+    syncPetWindow: vi.fn().mockResolvedValue(petWindowState()),
+    setPetBounds: vi.fn().mockResolvedValue(petWindowState()),
+    movePetBy: vi.fn().mockResolvedValue(petWindowState()),
     openPet: vi.fn(),
     onPetLaunch: vi.fn((_listener: (launchId: string | null) => void) => () => undefined),
     onPetWindowChanged: vi.fn(() => () => undefined),
@@ -350,7 +351,7 @@ describe('PetCanvas model lifecycle', () => {
 
     await waitFor(() => expect(apiBridge.setPetBounds).toHaveBeenCalledTimes(1))
     expect(runtimeApi.commitPetLaunch).not.toHaveBeenCalled()
-    releaseBounds({})
+    releaseBounds(petWindowState())
     await waitFor(() =>
       expect(runtimeApi.commitPetLaunch).toHaveBeenCalledWith(
         'la_01J00000000000000000000000',
@@ -532,9 +533,9 @@ describe('PetApp flex layout', () => {
 
   it('applies the split flip layout returned by bounds sync', async () => {
     live2d.loadLive2DModel.mockResolvedValue(loadedModel())
-    apiBridge.setPetBounds.mockResolvedValueOnce({
-      flipped: { horizontal: true, vertical: false }
-    })
+    apiBridge.setPetBounds.mockResolvedValueOnce(
+      petWindowState({ flipped: { horizontal: true, vertical: false } })
+    )
 
     render(<PetApp />)
 
@@ -573,7 +574,9 @@ const workingTask = {
 
 describe('PetApp flipped overlay layout', () => {
   beforeEach(() => {
-    apiBridge.setPetBounds.mockResolvedValue({ flipped: { horizontal: false, vertical: true } })
+    apiBridge.setPetBounds.mockResolvedValue(
+      petWindowState({ flipped: { horizontal: false, vertical: true } })
+    )
   })
 
   it('mirrors the hover menu anchor to the model bottom', async () => {

@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import type { PetRuntimeDto } from '@agent2live/contracts'
 import { usePetPanels } from '../hooks'
+import { petWindowState } from './window-state'
 
 const bridge = vi.hoisted(() => ({
-  setPetBounds: vi.fn().mockResolvedValue({}),
-  setPetInteractive: vi.fn().mockResolvedValue({})
+  setPetBounds: vi.fn(),
+  setPetInteractive: vi.fn()
 }))
 
 const windowConfig = {
@@ -22,8 +23,8 @@ function runtime(): PetRuntimeDto {
 }
 
 beforeEach(() => {
-  bridge.setPetBounds.mockClear()
-  bridge.setPetInteractive.mockClear()
+  bridge.setPetBounds.mockReset().mockResolvedValue(petWindowState())
+  bridge.setPetInteractive.mockReset().mockResolvedValue(petWindowState())
   Object.defineProperty(window, 'agent2live', {
     configurable: true,
     value: { setPetBounds: bridge.setPetBounds, setPetInteractive: bridge.setPetInteractive }
@@ -67,10 +68,27 @@ describe('usePetPanels', () => {
     expect(bridge.setPetInteractive).toHaveBeenLastCalledWith(true)
   })
 
-  it('reports the flip state returned for a panel request', async () => {
-    bridge.setPetBounds.mockResolvedValueOnce({
-      flipped: { horizontal: true, vertical: false }
+  it('reports the initial unflipped layout for a panel request that keeps the default side', async () => {
+    const onFlippedChange = vi.fn()
+    const { result } = renderHook(() =>
+      usePetPanels({
+        runtime: runtime(),
+        baseSize: { width: 320, height: 480 },
+        onFlippedChange
+      })
+    )
+
+    await act(async () => {
+      await result.current.openPanel('conversation')
     })
+
+    expect(onFlippedChange).toHaveBeenLastCalledWith({ horizontal: false, vertical: false })
+  })
+
+  it('reports the flip state returned for a panel request', async () => {
+    bridge.setPetBounds.mockResolvedValueOnce(
+      petWindowState({ flipped: { horizontal: true, vertical: false } })
+    )
     const onFlippedChange = vi.fn()
     const { result } = renderHook(() =>
       usePetPanels({

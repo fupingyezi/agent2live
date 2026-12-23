@@ -85,6 +85,52 @@ describe('PetWindowController', () => {
   })
 })
 
+describe('PetWindowController flip layout', () => {
+  it('reports the unflipped layout before the window receives bounds', () => {
+    const { runtime } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+
+    expect(controller.getState().flipped).toEqual({ horizontal: false, vertical: false })
+    controller.open()
+    expect(controller.getState().flipped).toEqual({ horizontal: false, vertical: false })
+  })
+
+  it('restores a saved window position with the unflipped layout', () => {
+    const { runtime } = fakeRuntime()
+    const controller = new PetWindowController(runtime)
+    controller.open()
+
+    const state = controller.setBounds({
+      width: 320,
+      height: 480,
+      config: { ...config, displayId: 1, x: 200, y: 300 }
+    })
+
+    expect(state.flipped).toEqual({ horizontal: false, vertical: false })
+    expect(state.bounds).toEqual({ x: 200, y: 300, width: 320, height: 480 })
+  })
+
+  it('resets the flip layout when a restored window moves to another display', () => {
+    const { runtime } = fakeRuntime()
+    const secondary = { id: 2, workArea: { x: 1440, y: 0, width: 1920, height: 1080 } }
+    runtime.getAllDisplays = vi.fn(() => [{ id: 1, workArea: primaryWorkArea }, secondary])
+    const controller = new PetWindowController(runtime)
+    controller.open()
+    controller.setBounds({ width: 320, height: 480, config: { ...config, x: 900, y: 200 } })
+    controller.moveBy(0, -1000)
+
+    const state = controller.setBounds({
+      width: 320,
+      height: 480,
+      config: { ...config, displayId: 2, x: 1700, y: 400 }
+    })
+
+    expect(state.displayId).toBe(2)
+    expect(state.bounds).toEqual({ x: 1700, y: 400, width: 320, height: 480 })
+    expect(state.flipped).toEqual({ horizontal: false, vertical: false })
+  })
+})
+
 describe('PetWindowController state', () => {
   it('applies base bounds on the configured display and shows the window', () => {
     const { runtime, window } = fakeRuntime()
@@ -103,7 +149,8 @@ describe('PetWindowController state', () => {
     expect(state).toMatchObject({
       visible: true,
       clickThrough: true,
-      bounds: { x: 100, y: 200, width: 320, height: 480 }
+      bounds: { x: 100, y: 200, width: 320, height: 480 },
+      flipped: { horizontal: false, vertical: false }
     })
   })
 
@@ -205,7 +252,7 @@ describe('PetWindowController interaction', () => {
     const state = controller.moveBy(0, 400)
 
     // 下拖超过预留高度加滞回后翻回正常态，立绘重新贴宠物区底部。
-    expect(state.flipped?.vertical).toBe(false)
+    expect(state.flipped.vertical).toBe(false)
   })
 
   it('switches click-through and forwards launch changes to an existing window', () => {

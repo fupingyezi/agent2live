@@ -75,9 +75,8 @@ export interface PetWindowState {
   baseOffset: PetWindowOffset
   /**
    * 布局翻转状态：贴顶拖拽触发竖向翻转，左侧空间不足触发横向翻转。
-   * 可选以兼容旧状态；缺省按未翻转处理。
    */
-  flipped?: PetWindowFlip
+  flipped: PetWindowFlip
 }
 
 export interface OpenPetOptions {

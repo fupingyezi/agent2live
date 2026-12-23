@@ -44,6 +44,7 @@ vi.mock('@studio/hooks', () => ({
   })
 }))
 
+import type { PetWindowState } from '@desktop/shared'
 import { PetSettingsPage, PetsPage } from '@studio/routes'
 import { CreatePetModal } from '../components/CreatePetModal'
 import { ConfirmReplacePetModal } from '../components/ConfirmReplacePetModal'
@@ -177,13 +178,27 @@ function resetLive2dMocks(): void {
   })
 }
 
+function petWindowState(): PetWindowState {
+  return {
+    visible: true,
+    clickThrough: true,
+    alwaysOnTop: true,
+    transparent: true,
+    focused: false,
+    displayId: 1,
+    bounds: { x: 100, y: 200, width: 320, height: 480 },
+    baseOffset: { x: 0, y: 0 },
+    flipped: { horizontal: false, vertical: false }
+  }
+}
+
 function installWindowBridge(): void {
   Object.defineProperty(window, 'agent2live', {
     configurable: true,
     value: {
-      openPet: vi.fn().mockResolvedValue({}),
+      openPet: vi.fn().mockResolvedValue(petWindowState()),
       closePet: vi.fn().mockResolvedValue(undefined),
-      syncPetWindow: vi.fn().mockResolvedValue({}),
+      syncPetWindow: vi.fn().mockResolvedValue(petWindowState()),
       cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js',
       petHooks: {
         status: vi.fn().mockResolvedValue({

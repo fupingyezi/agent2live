@@ -10,13 +10,10 @@ export function baseOffsetFromState(state: PetWindowState | null | undefined): P
   return { x: offset.x, y: offset.y }
 }
 
-/** 从窗口状态读取翻转布局；旧状态缺省按未翻转处理。 */
+/** 从窗口状态读取翻转布局；状态缺省时返回初始未翻转布局。 */
 export function flippedFromState(state: PetWindowState | null | undefined): PetWindowFlip {
-  const flipped = state?.flipped
-  return {
-    horizontal: flipped?.horizontal === true,
-    vertical: flipped?.vertical === true
-  }
+  if (state === null || state === undefined) return { horizontal: false, vertical: false }
+  return state.flipped
 }
 
 /** 头顶浮层与模型头顶之间的基础间距。 */

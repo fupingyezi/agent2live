@@ -4,9 +4,11 @@ import {
   PET_HOVER_MENU_HEIGHT,
   PET_OVERLAY_GAP,
   PET_OVERLAY_HEAD_GAP,
+  flippedFromState,
   flippedModelBottom,
   petOverlayOffsets
 } from '../pet-window-layout'
+import { petWindowState } from './window-state'
 
 describe('petOverlayOffsets', () => {
   it('anchors the status bar to the head when nothing else is visible', () => {
@@ -50,5 +52,17 @@ describe('flippedModelBottom', () => {
   it('locates the model bottom inside the overlay area below the canvas', () => {
     expect(flippedModelBottom({ bottom: 220, viewport: { width: 220, height: 228 } })).toBe(-8)
     expect(flippedModelBottom({ bottom: 110, viewport: { width: 220, height: 228 } })).toBe(-118)
+  })
+})
+
+describe('flippedFromState', () => {
+  it('returns the flip layout carried by the window state', () => {
+    const state = petWindowState({ flipped: { horizontal: true, vertical: true } })
+    expect(flippedFromState(state)).toEqual({ horizontal: true, vertical: true })
+  })
+
+  it('falls back to the unflipped layout when the state is unavailable', () => {
+    expect(flippedFromState(null)).toEqual({ horizontal: false, vertical: false })
+    expect(flippedFromState(undefined)).toEqual({ horizontal: false, vertical: false })
   })
 })

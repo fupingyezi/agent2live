@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { usePetWindow, type PetWindowOptions } from '../hooks'
+import { petWindowState } from './window-state'
 
 const bridge = vi.hoisted(() => ({
-  setPetInteractive: vi.fn().mockResolvedValue({}),
-  movePetBy: vi.fn().mockResolvedValue({})
+  setPetInteractive: vi.fn(),
+  movePetBy: vi.fn()
 }))
 
 function pointer(
@@ -42,8 +43,8 @@ function options(overrides: Partial<PetWindowOptions> = {}): PetWindowOptions {
 }
 
 beforeEach(() => {
-  bridge.setPetInteractive.mockClear()
-  bridge.movePetBy.mockClear()
+  bridge.setPetInteractive.mockReset().mockResolvedValue(petWindowState())
+  bridge.movePetBy.mockReset().mockResolvedValue(petWindowState())
   Object.defineProperty(window, 'agent2live', {
     configurable: true,
     value: { setPetInteractive: bridge.setPetInteractive, movePetBy: bridge.movePetBy }
@@ -93,9 +94,22 @@ describe('usePetWindow', () => {
     expect(bridge.movePetBy).toHaveBeenCalledWith(20, 30)
   })
 
+  it('reports the unflipped layout returned by a drag that stays away from the edges', async () => {
+    const onFlipChange = vi.fn()
+    const { result } = renderHook(() => usePetWindow(options({ onFlipChange })))
+
+    act(() => {
+      result.current.onPointerDown(pointer(20, 20, window, 120, 220))
+      result.current.onPointerMove(pointer(40, 50, window, 140, 250))
+      result.current.onPointerUp(pointer(40, 50, window, 140, 250))
+    })
+
+    await vi.waitFor(() => expect(onFlipChange).toHaveBeenCalledWith({ horizontal: false, vertical: false }))
+  })
+
   it('reports the flip layout returned by a drag to the caller', async () => {
     const onFlipChange = vi.fn()
-    bridge.movePetBy.mockResolvedValueOnce({ flipped: { horizontal: false, vertical: true } })
+    bridge.movePetBy.mockResolvedValueOnce(petWindowState({ flipped: { horizontal: false, vertical: true } }))
     const { result } = renderHook(() => usePetWindow(options({ onFlipChange })))
 
     act(() => {

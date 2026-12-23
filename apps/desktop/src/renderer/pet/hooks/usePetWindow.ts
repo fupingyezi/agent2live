@@ -131,7 +131,7 @@ function advanceDrag(
   state.moved += Math.abs(dx) + Math.abs(dy)
   if (state.moved > DRAG_THRESHOLD_PX && (dx !== 0 || dy !== 0)) {
     void window.agent2live.movePetBy(dx, dy).then((next) => {
-      if (next.flipped !== undefined) onFlipChange?.(next.flipped)
+      onFlipChange?.(next.flipped)
     })
   }
 }
