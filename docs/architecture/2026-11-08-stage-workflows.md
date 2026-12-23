@@ -21,7 +21,7 @@ flowchart LR
   Art --> Fork
   Fork --> Child["子 ArtProject<br/>谱系树分组"]
   Child --> Prompt
-  Art --> Prepare["Live2D 立绘准备<br/>适用性检查 + 提示词优化"]
+  Art --> Prepare["Live2D 立绘准备<br/>角色板提示词 + 角色板生成"]
   Prepare --> Decompose["See-through 分层"]
   Decompose --> Psd["Live2D PSD 图层工作台"]
   Psd --> Rig["Live2D 绑定与交付"]
@@ -241,22 +241,22 @@ flowchart TD
 
 ## 4. Live2D 立绘准备
 
-| 项目      | 定义                                                             |
-| --------- | ---------------------------------------------------------------- |
-| 输入      | Live2DProjectVersion 固定的 ArtVersion、PromptVersion 和制作目标 |
-| 持久输出  | `Live2DPreparationDocument` 当前状态、审计记录和 AI 候选         |
-| AI 运行时 | 共享 AgentHarness 上的准备审计、提示词规划和分层用立绘生成       |
-| 人工门禁  | 审计风险已决策，用户接受分层用立绘后才能进入分层                 |
-| 失败出口  | 留在准备页调整、重新生成或上传已有分层用立绘                     |
+| 项目      | 定义                                                                                            |
+| --------- | ----------------------------------------------------------------------------------------------- |
+| 输入      | Live2DProjectVersion 固定的 ArtVersion（或上传来源）、PromptVersion 和准备目标                  |
+| 持久输出  | `Live2DPreparationDocument` 当前状态、角色板提示词、主图与参考图和 AI 候选                      |
+| AI 运行时 | 共享 AgentHarness 上的 `live2d.preparation.board_prompt` 与 `live2d.preparation.board_generate` |
+| 人工门禁  | 用户接受角色板主图后才能进入分层                                                                |
+| 失败出口  | 留在准备页调整提示词、重新生成角色板或上传本地来源图片                                          |
 
 ```mermaid
 flowchart TD
-  A["Live2DProjectVersion 固定 ArtVersion"] --> B["读取 Live2DPreparationDocument"]
-  B --> C["AgentHarness 运行脚本 + 视觉审计"]
-  C --> D["用户确认风险"]
-  D --> E["AgentHarness 生成提示词和立绘候选"]
+  A["Live2DProjectVersion 固定 ArtVersion 或上传来源"] --> B["读取 Live2DPreparationDocument 与准备目标"]
+  B --> C["board_prompt 生成角色板提示词（可手动编辑）"]
+  C --> D["用户确认提示词"]
+  D --> E["board_generate 生成主视图与参考图候选"]
   E --> F{"身份 / 背景 / 主体完整度验收"}
-  F -->|不通过| E
+  F -->|不通过| C
   F -->|通过| G["用户接受"]
   G --> H["写入 Live2DPreparationDocument 和 undo/redo"]
   H --> I["解锁 Live2D 分层"]
@@ -267,7 +267,7 @@ flowchart TD
   class H artifact;
 ```
 
-See-through 只读取 `Live2DPreparationDocument` 当前接受的分层用立绘。Provider 顺序为生产默认的
+See-through 只读取 `Live2DPreparationDocument` 当前接受的角色板主图 `boardArtAssetId`。Provider 顺序为生产默认的
 `private_worker`、用户自带额度的 `hf_space`、以及无 GPU/无额度时的 `manual_psd`。公共 HF Space
 的 ZeroGPU 配额错误必须停止重试，不能通过 Playwright 反复打开浏览器绕过。
 
@@ -275,14 +275,14 @@ See-through 只读取 `Live2DPreparationDocument` 当前接受的分层用立绘
 
 | 项目     | 定义                                                                                                                       |
 | -------- | -------------------------------------------------------------------------------------------------------------------------- |
-| 输入     | Live2DPreparationDocument 当前立绘，或用户直接提供 PSD                                                                     |
+| 输入     | Live2DPreparationDocument 当前角色板主图 `boardArtAssetId`，或用户直接提供 PSD                                             |
 | 持久输出 | See-through 产出 Live2DEditRun 候选，接受后写入 `Live2DLayerDocument`；PSD 导入直接写入 `Live2DLayerDocument` 并记手工编辑 |
 | 默认实现 | See-through 私有 worker；可选 HF Space；manual PSD 导入                                                                    |
 | 本页验收 | 单主体、必需语义、坐标、alpha、合成误差和 provider 结果一致性                                                              |
 
 ```mermaid
 flowchart TD
-  A["当前分层用立绘"] --> B{"用户已有 PSD？"}
+  A["当前角色板主图"] --> B{"用户已有 PSD？"}
   B -->|是| C["PSD 导入与安全检查"]
   B -->|否| D{"选择 See-through Provider"}
   D -->|private_worker| E["异步 worker"]
@@ -794,19 +794,19 @@ flowchart TD
 
 ## 16. 各阶段必须留下的可审计产物
 
-| 阶段             | 必须持久化                                                                                                    |
-| ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| 想法与提示词     | PromptInputSubmission、PromptSpec、PromptVersion references、锁定状态、CharacterBriefVersion（如有）、AI 建议 |
-| Fork             | child/parent/root project、source version + hash、branchLabel、seed Prompt/ArtVersion、审计事件               |
-| 生图             | PromptVersion、可选 base ArtVersion、编译 Prompt、references hash、Provider 请求摘要、候选、active 指针       |
-| 立绘准备         | ArtVersion、agentRunId、审计证据、Live2DPreparationDocument 编辑操作和本页验收                                |
-| 分层             | agentRunId、See-through provider/参数、PSD asset、Live2DEditRun、Live2DLayerDocument 编辑操作                 |
-| PSD 图层         | 输入图层、选区、pinned、sandbox script hash/manifest、前后预览、BindingReadyPsd hash、编辑历史和本页验收      |
-| 绑定             | ArtVersion、Live2DLayerDocument、BindingReadyPsd、Live2DRigDocument、CanvasTransform、Binder 版本、ModelBuild |
-| AI 修绑          | agentRunId、proposal schema/hash、baseStateHash、preview、审批、编辑操作和 apply 结果                         |
-| 桌宠交付         | Phase 3：Core/runtime 版本、ModelArtifact、`handed_off_at`、`handoff_target=pet`、交付审计                    |
-| Direct           | Messages、记忆抽取状态、MemoryItem                                                                            |
-| Forward          | 仅 transport metrics 和错误码；不保存正文                                                                     |
-| Agent            | native session ref、状态、external_agent.summary、审批审计                                                    |
-| Tools/MCP/Skills | source、tool schema hash、grant、invocation hash、来源与检索时间                                              |
-| 错误与恢复       | requestId/traceId、错误码、attempt、checkpoint、unknown_outcome 结论                                          |
+| 阶段             | 必须持久化                                                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 想法与提示词     | PromptInputSubmission、PromptSpec、PromptVersion references、锁定状态、CharacterBriefVersion（如有）、AI 建议    |
+| Fork             | child/parent/root project、source version + hash、branchLabel、seed Prompt/ArtVersion、审计事件                  |
+| 生图             | PromptVersion、可选 base ArtVersion、编译 Prompt、references hash、Provider 请求摘要、候选、active 指针          |
+| 立绘准备         | ArtVersion 或上传来源、agentRunId、角色板提示词 hash、主图与参考图、Live2DPreparationDocument 编辑操作和本页验收 |
+| 分层             | agentRunId、See-through provider/参数、PSD asset、Live2DEditRun、Live2DLayerDocument 编辑操作                    |
+| PSD 图层         | 输入图层、选区、pinned、sandbox script hash/manifest、前后预览、BindingReadyPsd hash、编辑历史和本页验收         |
+| 绑定             | ArtVersion、Live2DLayerDocument、BindingReadyPsd、Live2DRigDocument、CanvasTransform、Binder 版本、ModelBuild    |
+| AI 修绑          | agentRunId、proposal schema/hash、baseStateHash、preview、审批、编辑操作和 apply 结果                            |
+| 桌宠交付         | Phase 3：Core/runtime 版本、ModelArtifact、`handed_off_at`、`handoff_target=pet`、交付审计                       |
+| Direct           | Messages、记忆抽取状态、MemoryItem                                                                               |
+| Forward          | 仅 transport metrics 和错误码；不保存正文                                                                        |
+| Agent            | native session ref、状态、external_agent.summary、审批审计                                                       |
+| Tools/MCP/Skills | source、tool schema hash、grant、invocation hash、来源与检索时间                                                 |
+| 错误与恢复       | requestId/traceId、错误码、attempt、checkpoint、unknown_outcome 结论                                             |

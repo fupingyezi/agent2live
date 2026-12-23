@@ -64,7 +64,7 @@
 | 实时通道    | SSE + HTTP 命令                                      | 进度、聊天、Agent 事件本质上是服务端推流；审批和用户操作走普通 POST                                            |
 | Agent 接入  | Codex App Server over stdio；Claude Agent SDK        | 使用官方控制面，不解析非稳定 transcript，不做 GUI 自动化                                                       |
 | 桌宠工具    | Tool Gateway + 内置工具 + MCP Client + Skill Runtime | 每轮注入当前时间；搜索、MCP 和 Skills 按 Pet 授权，Schema 变化重新审批                                         |
-| 立绘准备    | 结构化 Prompt + 生图 Provider                        | 把用户最终确认 ArtVersion 转为身份锁定的分层用立绘；角色设定板只作参考                                         |
+| 立绘准备    | 结构化 Prompt + 生图 Provider                        | 把用户最终确认 ArtVersion 转为角色板提示词与角色板主图；参考图只作参考                                         |
 | 平图分层    | See-through provider 适配器                          | 生产默认私有 worker；可选用户 HF Space + token；无额度时导入 PSD；不等同浏览器自动化                           |
 | 自动绑定    | PSD2Live GPL-3.0 默认 Binder                         | 可从 PSD 自动生成网格、变形器、参数、物理并导出 `.moc3` / `.cmo3`；通过独立进程/MCP 接入                       |
 
@@ -80,7 +80,7 @@
 | ---------------- | -------------------------- | ---------------------------- | -------------------------- |
 | 参考图逆向提示词 | 结构化提取                 | 视觉模型分析 + 置信度        | 用户直接填写各颗粒块       |
 | 立绘生成         | 生图 API                   | 候选图人工采纳               | 用户上传自己的立绘         |
-| 立绘准备         | 适用性检查、背景清理       | 提示词优化、主立绘候选       | 用户上传分层用立绘         |
+| 立绘准备         | 角色板提示词与主图生成     | 表情与参考图审查、背景清理   | 用户上传本地来源图片       |
 | 分层             | See-through 私有 worker    | HF Space 或 PSD 候选审查     | 用户上传 PSD               |
 | PSD 图层         | 自动合成预演               | 选区、局部修复和前后候选     | 画布手工修层               |
 | Live2D 绑定      | PSD2Live 实时预览          | 参数、物理、动作和对话式修绑 | 导入外部模型或专业工具产物 |
@@ -625,7 +625,7 @@ If-Match: currentActiveVersionId
 | `pets`                     | id, name, character_id, active_model_id, window_config_json                                                                                                                                                                                                   | 桌宠实例；唯一 active model 指针                                                                                                |
 | `persona_versions`         | id, pet_id, model_artifact_id, character_brief_version_id, overrides_json, persona_json, prompt_hash                                                                                                                                                          | 从 CharacterBriefVersion 与运行时覆盖生成的人格投影                                                                             |
 | `runtime_bindings`         | id, pet_id, model_artifact_id, motion_map_json, provider_connection_id                                                                                                                                                                                        | 运行时绑定                                                                                                                      |
-| `provider_connections`     | id, label, kind, adapter, base_url, preset_id, secret_ref, config_json, capabilities_json, enabled, row_version                                                                                                                                               | 不含明文密钥；目录在 config_json                                                                                                |
+| `provider_connections`     | id, label, kind, adapter, base_url, preset_id, model（旧字段）, secret_ref, config_json, capabilities_json, enabled, row_version                                                                                                                              | 不含明文密钥；目录在 config_json；model 仅一次性转换读取                                                                        |
 | `conversations`            | id, pet_id, mode, external_session_ref, status                                                                                                                                                                                                                | 仅 Direct 持久化；Forward 不创建                                                                                                |
 | `messages`                 | id, conversation_id, role, content_json, created_at                                                                                                                                                                                                           | 仅 Direct 的聊天内容                                                                                                            |
 | `memory_spaces`            | id, pet_id, model_artifact_id, namespace                                                                                                                                                                                                                      | 隔离空间                                                                                                                        |
@@ -1160,20 +1160,19 @@ preparation
 AgentRun / ModelBuild / Job 状态。来源立绘变化时由用户确认创建或打开另一个
 `Live2DProjectVersion`；旧版本保持可读。`handed_off` 仅在桌宠真正接手后使用。
 
-### 6.2 分层用立绘与 See-through
+### 6.2 角色板主图与 See-through
 
-See-through 不直接消费普通 ArtVersion。用户最终确认的 ArtVersion 先经过 Live2D 立绘准备：
+See-through 不直接消费普通 ArtVersion。用户最终确认的 ArtVersion（或上传来源）先经过 Live2D 立绘准备：
 
 ```text
-已确认 ArtVersion + 原始 PromptVersion + CharacterBrief
-  → 适用性检查
-  → Live2DPreparationPromptVersion
-  → 分层用立绘 + 可选角色设定板
-  → 用户接受 Live2DReadyArtVersion
+已确认 ArtVersion + 原始 PromptVersion + 准备目标
+  → 角色板提示词（board_prompt，可手动编辑）
+  → 角色板生成（board_generate）：主视图 + 参考图
+  → 用户接受角色板（boardArtAssetId / boardReferenceAssets）
   → See-through provider
   → PSD + layer manifest
   → Live2D 分层页验收
-  → 初始 LayerSpecVersion
+  → 初始 Live2DLayerDocument
 ```
 
 See-through provider 顺序为：
@@ -3554,7 +3553,7 @@ LLM-as-judge 只用于主观文案和视觉建议；锁、版本、文件、模�
 
 Phase 0 只有两种结果：
 
-- **通过**：在 macOS arm64 从分层用立绘或用户 PSD 开始，经过 See-through/PSD2Live，可在
+- **通过**：在 macOS arm64 从角色板主图或用户 PSD 开始，经过 See-through/PSD2Live，可在
   Studio 与 Pet 加载并播放 idle；绑定页验收通过。
 - **不通过**：明确记录阻塞点，并把平图自动分层或自动绑定从 MVP 承诺中移除，转为外部工具/人工导入。Phase 1 只能在 ADR 0004 允许的 render/data/contracts/mock-provider 范围内启动，不能消费未验证的外部能力。
 

@@ -178,7 +178,7 @@ resume(runId) 恢复前必须重验最近 checkpoint 记录的 base 状态 hash 
 
 注册表只提供当前定义；恢复按 run 记录的 `definitionId@definitionVersion` 绑定定义，版本缺失时
 直接以 `AGENT_DEFINITION_NOT_FOUND` 失败收敛，不借用其它版本继续推进。恢复重放中断的只读工具
-时，按调用审计行记录的 `toolVersion` 绑定对应工具定义并校持久化 `inputHash`；版本未注册或哈希
+时，按调用审计行记录的 `toolVersion` 绑定对应工具定义并校验持久化 `inputHash`；版本未注册或哈希
 不符时拒绝重放。恢复重放补齐工具结果的同时收尾已持久化的标准 `operation`（发 `operation.finished`），
 重放已有工具结果不会重复执行工具或重复计入预算。
 
@@ -1129,7 +1129,7 @@ Harness 包只定义接口，Sidecar 实现：
 所有阶段只注册定义：
 
 - 立绘工作台：prompt reverse/suggestion/sync、art generation。
-- Live2D 立绘准备：script audit、visual analysis、ready-art generation。
+- Live2D 立绘准备：角色板提示词与角色板生成（`live2d.preparation.board_prompt`、`live2d.preparation.board_generate`）。
 - Live2D 分层：See-through decomposition。
 - Live2D PSD：layer analysis/edit、sandbox、validation。
 - Live2D 绑定：rig analysis、PSD2Live preview、verification。

@@ -78,16 +78,12 @@ erDiagram
   PROMPT_VERSIONS ||--o{ ASSET_LINKS : "保存有序参考图"
   ASSETS ||--o{ ART_VERSIONS : "提供最终立绘"
   GENERATION_CANDIDATES }o--o| ART_VERSIONS : "被采纳为"
-  ART_VERSIONS ||--o{ LIVE2D_PREPARATION_PROMPT_VERSIONS : "作为准备来源"
-  LIVE2D_PREPARATION_PROMPT_VERSIONS ||--o{ LIVE2D_READY_ART_VERSIONS : "生成"
-  LIVE2D_PROJECTS ||--o{ LIVE2D_READY_ART_VERSIONS : "包含分层用立绘"
-  LIVE2D_READY_ART_VERSIONS ||--o{ LAYER_SPEC_VERSIONS : "送入分层"
-  LIVE2D_PROJECTS ||--o{ LAYER_SPEC_VERSIONS : "包含图层方案"
-  LIVE2D_PROJECTS ||--o{ RIG_PLAN_VERSIONS : "包含绑定方案"
-  LAYER_SPEC_VERSIONS ||--o{ RIG_PLAN_VERSIONS : "作为绑定基线"
-  LAYER_SPEC_VERSIONS ||--o{ MODEL_BUILDS : "提供图层与 PSD"
-  RIG_PLAN_VERSIONS ||--o{ MODEL_BUILDS : "配置绑定"
-  LIVE2D_PROJECTS ||--o{ MODEL_BUILDS : "发起构建"
+  ART_VERSIONS ||--o{ LIVE2D_PROJECT_VERSIONS : "固定来源"
+  LIVE2D_PROJECTS ||--o{ LIVE2D_PROJECT_VERSIONS : "包含历史版本"
+  LIVE2D_PROJECT_VERSIONS ||--o{ LIVE2D_DOCUMENTS : "可编辑文档"
+  LIVE2D_PROJECT_VERSIONS ||--o{ LIVE2D_EDIT_RUNS : "AI 候选"
+  LIVE2D_DOCUMENTS ||--o{ LIVE2D_EDIT_OPERATIONS : "undo/redo"
+  LIVE2D_PROJECT_VERSIONS ||--o{ MODEL_BUILDS : "发起构建"
   MODEL_BUILDS ||--o| MODEL_ARTIFACTS : "生成模型产物"
   PETS }o--o| MODEL_ARTIFACTS : "使用模型"
   PETS ||--o{ PERSONA_VERSIONS : "拥有人格版本"
@@ -137,27 +133,20 @@ erDiagram
   LIVE2D_PROJECTS ||--o{ LIVE2D_PROJECT_VERSIONS : "包含历史版本"
   LIVE2D_PROJECTS ||--o| LIVE2D_PROJECT_VERSIONS : "当前活动版本"
   ART_VERSIONS ||--o{ LIVE2D_PROJECT_VERSIONS : "固定来源"
-  LIVE2D_PROJECT_VERSIONS ||--o{ LIVE2D_PREPARATION_PROMPT_VERSIONS : "包含准备规格"
-  LIVE2D_PROJECT_VERSIONS ||--o{ LIVE2D_READY_ART_VERSIONS : "包含分层用立绘"
-  LIVE2D_PROJECT_VERSIONS ||--o{ LAYER_SPEC_VERSIONS : "包含图层方案"
-  LIVE2D_PROJECT_VERSIONS ||--o{ RIG_PLAN_VERSIONS : "包含绑定方案"
+  LIVE2D_PROJECT_VERSIONS ||--o{ LIVE2D_DOCUMENTS : "可编辑文档"
+  LIVE2D_PROJECT_VERSIONS ||--o{ LIVE2D_EDIT_RUNS : "AI 候选"
+  LIVE2D_DOCUMENTS ||--o{ LIVE2D_EDIT_OPERATIONS : "undo/redo"
+  LIVE2D_DOCUMENTS ||--o{ LIVE2D_EDIT_RUNS : "候选作用"
   LIVE2D_PROJECT_VERSIONS ||--o{ MODEL_BUILDS : "发起构建"
-  LIVE2D_PREPARATION_PROMPT_VERSIONS }o--|| ART_VERSIONS : "固定来源"
-  LIVE2D_PREPARATION_PROMPT_VERSIONS ||--o{ LIVE2D_READY_ART_VERSIONS : "生成"
-  LIVE2D_READY_ART_VERSIONS ||--o{ LAYER_SPEC_VERSIONS : "作为自动分层输入"
-  LAYER_SPEC_VERSIONS ||--o{ RIG_PLAN_VERSIONS : "作为绑定基线"
-  LAYER_SPEC_VERSIONS ||--o| LAYER_RIG_PLAN_HEADS : "当前绑定"
-  LAYER_RIG_PLAN_HEADS }o--o| RIG_PLAN_VERSIONS : "指向"
-  LAYER_SPEC_VERSIONS ||--o{ MODEL_BUILDS : "提供图层与 PSD"
-  RIG_PLAN_VERSIONS ||--o{ MODEL_BUILDS : "配置绑定"
   MODEL_BUILDS ||--o| MODEL_ARTIFACTS : "生成模型产物"
 ```
 
 Live2DProject 是稳定生产项目，Live2DProjectVersion 固定一张来源 ArtVersion 并承载自己的链路。
-切换来源立绘时创建或打开另一个 Live2DProjectVersion，不修改旧版本。LayerSpecVersion 固定分层用立绘
-或导入 PSD 来源、BindingReadyPsd 和本页验收；RigPlanVersion 固定来源 LayerSpec 和
-BindingReadyPsd；ModelBuild 固化完整输入并对绑定页验收与 ModelArtifact 负责。`qc_reports`
-仅作为旧库迁移别名，不进入新关系主链。
+切换来源立绘时创建或打开另一个 Live2DProjectVersion，不修改旧版本。每个 Live2DProjectVersion
+保留 preparation / layers / rig 三份可编辑文档（`live2d_documents`）与其 undo/redo 操作
+（`live2d_edit_operations`），AI 候选记录在 `live2d_edit_runs`；ModelBuild 固化完整输入并对绑定页
+验收与 ModelArtifact 负责。旧设计的 PreparationPrompt / ReadyArt / LayerSpec / RigPlan 版本表仅
+作为 §7 的历史记录保留，不再创建；`qc_reports` 仅作为旧库迁移别名，不进入新关系主链。
 
 ### 2.4 桌宠、聊天与记忆
 
@@ -777,9 +766,11 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 | `character_brief_version_id`   | TEXT NULL | 否   | FK character_brief_versions | 身份与设定来源            |
 | `spec_json`                    | TEXT      | 是   | JSON                        | 结构化立绘准备 PromptSpec |
 | `production_requirements_json` | TEXT      | 是   | JSON                        | 身体范围、背景和动作目标  |
-| `audit_json`                   | TEXT      | 是   | JSON                        | 原图适用性检查            |
+| `audit_json`                   | TEXT      | 是   | JSON                        | 原图适用性检查（已移除）  |
 | `content_hash`                 | TEXT      | 是   | 64 hex                      |                           |
 | `created_at`                   | INTEGER   | 是   |                             |                           |
+
+`audit_json` 记录的原图适用性检查已随准备文档模型移除；该表仅作为旧设计记录保留。
 
 ### 7.1.3 `live2d_ready_art_versions`
 
@@ -798,7 +789,7 @@ Live2DProjectVersion。`active_version_id` 只决定用户当前打开的历史�
 | `created_at`                           | INTEGER   | 是   |                                       |                          |
 
 `layer_ready_art_asset_id` 和 `character_reference_asset_id` 必须分开。See-through 输入只允许前者；
-拼版角色设定板不得被当作分层输入。
+拼版角色设定板不得被当作分层输入。该表与 `layerReadyArt` 资产已从当前模型移除，仅作为旧设计记录。
 
 ### 7.2 `layer_spec_versions`
 

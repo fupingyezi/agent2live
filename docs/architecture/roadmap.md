@@ -129,7 +129,7 @@ Phase 1 的详细验收见其计划末尾的 `G1-GOLDEN-CHAIN`。
 - 恶意 PSD（路径字段、超大图层、解压炸弹、异常文本层）被拒绝或安全降级，有自动化测试。
 - 同一 PSD 二次导入产生相同内容 hash，不重复存 blob。
 - 用户可以在不依赖 AI 的情况下手工指定必需语义层并保存文档状态。
-- 从最终确认 ArtVersion 更新 `Live2DPreparationDocument` 的提示词、分层用立绘和角色设定板。
+- 从最终确认 ArtVersion（或上传来源）更新 `Live2DPreparationDocument` 的角色板提示词、主图与参考图。
 - See-through 支持 `private_worker`、`hf_space`、`manual_psd`，并正确处理上传授权和 ZeroGPU 配额。
 
 依赖：2.1；sidecar 内 PSD worker；Phase 1 blob store。
