@@ -22,7 +22,7 @@
   （`beforeAssetId`、`afterAssetId`、变更图层独立预览）。
 - `layer.intersect_mask`：输入 `documentId`、`layerId`、`maskAssetId`；mask 为文档坐标且尺寸
   等于画布，返回 `live2d-mask-intersection/1`（`maskAssetId`、`origin`、`bbox`、`pixelCount`、
-  `coverage`、`outsideRatio`）。mask 资产画布是目标图层 bbox 尺寸；选区是引导参考，只有走
+  `coverage`、`outsideRatio`）。返回的 `maskAssetId` 画布是目标图层 bbox 尺寸；选区是引导参考，只有走
   `layer.split_by_color` 时才把它当切割范围。
 - `layer.split_by_occlusion`：输入 `documentId`、`layerId`、`referenceLayerId`、`frontRegion`
   （`overlap` | `outside`）、可选的 `generatedAssetId`、`featherRadius`、`minRegionArea`。
