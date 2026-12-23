@@ -24,7 +24,11 @@ import {
   live2dFacialExpressionResultSchema,
   live2dFacialPartsViewSchema
 } from '@agent2live/contracts'
-import { generationRequestDisplaySchema, referencePlanSchema } from '../src/domains/artwork'
+import {
+  archivedGenerationRequestSchema,
+  generationRequestSchema,
+  referencePlanSchema
+} from '../src/domains/artwork'
 import { API_TIMESTAMP_KEYS } from '../src/platform/http/api-json'
 import { responseTypeNames, type ResponseTypeName } from './response-types'
 import { applySchemaMeta, schemaMeta } from './schema-meta'
@@ -73,7 +77,8 @@ const zodOverrides: Record<string, z.ZodTypeAny> = {
   PromptOperation: promptOperationSchema,
   ProviderCapabilities: providerCapabilitiesSchema,
   ProviderModelProfile: providerModelProfileSchema,
-  GenerationRequestDisplay: generationRequestDisplaySchema,
+  GenerationRequest: generationRequestSchema,
+  GenerationRequestArchive: archivedGenerationRequestSchema,
   ReferencePlan: referencePlanSchema,
   SkillApprovalResponse: skillDtoSchema,
   Live2DFacialExpressionResultListResponse: z.object({
@@ -127,7 +132,7 @@ const propertyPatches: Array<{
   {
     type: 'GenerationDto',
     path: ['properties', 'request'],
-    schema: { anyOf: [ref('GenerationRequestDisplay'), { type: 'null' }] }
+    schema: { anyOf: [ref('GenerationRequest'), ref('GenerationRequestArchive'), { type: 'null' }] }
   },
   {
     type: 'ProviderConnectionDto',

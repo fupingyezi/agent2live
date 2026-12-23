@@ -19,11 +19,26 @@ export { ForkService } from './services/forks'
 
 /** 生成请求的 schema、参考图筛选与请求体构建。 */
 export {
+  archivedGenerationRequestSchema,
   buildGenerationRequest,
-  generationRequestDisplaySchema,
+  generationRequestSchema,
+  parseStoredGenerationRequest,
   planReferences,
-  referencePlanSchema
+  referencePlanSchema,
+  type ArchivedGenerationRequest,
+  type GenerationRequestView
 } from './generation-request'
+
+/** 旧 generationId 请求与原画来源的一次性转换。 */
+export {
+  applyGenerationConversion,
+  preflightGenerationConversion,
+  type ArtVersionHashMapping,
+  type GenerationConversionReport,
+  type GenerationConversionSkip,
+  type GenerationConversionSkipReason,
+  type GenerationRequestHashMapping
+} from './services/generation-conversion'
 
 /** Prompt Reverse 工作流：驱动 Prompt engine 与 Artwork Agent。 */
 export { PromptReverseService } from './workflow/prompt-reverse'

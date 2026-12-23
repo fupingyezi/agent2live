@@ -21,7 +21,6 @@ import {
   assertBriefProjection,
   buildReverseState,
   mergeReverseBlocks,
-  normalizeLegacyFullPrompt,
   reverseContentHash
 } from '../../prompt'
 import type { AuditService } from '../../../platform/services/audit'
@@ -89,7 +88,7 @@ export interface PromptReverseDeps {
 
 function storedState(raw: string): PromptSpecV2 {
   try {
-    return normalizeLegacyFullPrompt(promptSpecSchema.parse(JSON.parse(raw)))
+    return promptSpecSchema.parse(JSON.parse(raw))
   } catch {
     throw new AppError('SYS_INTERNAL', {})
   }

@@ -150,11 +150,11 @@ describe('generation references', () => {
     }
     const generationId = `gen_${'A'.repeat(26)}`
     const request = buildGenerationRequest(prepared, generationId)
-    expect(request.references).toEqual(plan)
+    expect(request).toMatchObject({ generationId, references: plan })
     expect(request.requestHash).toBe(
       hashCanonical({
         schemaVersion: 'generation-request/1',
-        generationJobId: generationId,
+        generationId,
         ...prepared
       })
     )

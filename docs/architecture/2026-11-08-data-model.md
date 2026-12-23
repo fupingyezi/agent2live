@@ -600,6 +600,8 @@ PromptVersion 的有序参考图使用 `asset_links(owner_type='prompt_version')
 
 `PromptVersion` 是完整生成输入版本：`content_json` 保存 PromptSpec，`asset_links(owner_type='prompt_version')` 保存同一版本的有序 references。读取时按 `sort_order` 恢复数组，并用 references 覆盖 DTO 中派生的 `materialRefs`。空 references 表示纯文生图。
 
+`fullPrompt` 为空时由正负块按分类与权重顺序去重派生，已写正文优先。写入（输入、反推、建议采纳、分叉种子）在落库前完成派生；版本与草稿读取只解析已存状态，不再补全。旧版本或草稿缺少正文时由启动时的一次性转换补全并同步 `content_hash`，同时更新引用该版本的 prompt fork `source_hash`；转换支持预检与重复运行。
+
 ### 6.3.1 `prompt_reverse_results`
 
 | 字段                     | 类型         | 必填 | 约束                        | 说明                      |
@@ -666,8 +668,9 @@ PromptVersion 的有序参考图使用 `asset_links(owner_type='prompt_version')
 | `prompt_version_id`      | TEXT      | 是   | FK prompt_versions      |                                                             |
 | `base_art_version_id`    | TEXT NULL | 否   | FK art_versions         | 可选的继续创作来源；默认当前 active 立绘                    |
 | `provider_connection_id` | TEXT NULL | 否   | FK provider_connections |                                                             |
-| `request_json`           | TEXT      | 是   | JSON                    | 编译后请求，不含密钥                                        |
+| `request_json`           | TEXT      | 是   | JSON                    | 编译后请求，不含密钥；使用 `generationId` 与模型选择        |
 | `request_hash`           | TEXT      | 是   | 64 hex                  |                                                             |
+| `legacy_request_hash`    | TEXT NULL | 否   | 64 hex                  | 统一到 `generationId` 前的旧请求哈希对照                    |
 | `agent_run_id`           | TEXT      | 是   | UNIQUE FK agent_runs    | 图片生成运行                                                |
 | `status`                 | TEXT      | 是   | enum                    | `queued/running/succeeded/failed/cancelled/unknown_outcome` |
 | `attempts`               | INTEGER   | 是   | ≥0                      |                                                             |
@@ -709,7 +712,9 @@ PromptVersion 的有序参考图使用 `asset_links(owner_type='prompt_version')
 
 `art_versions` 只表示最终立绘结果。`artwork_asset_id` 是唯一图片事实源，`prompt_version_id` 指向生成输入版本，`generation_job_id` 用于追溯 exact request。ArtVersion 不拥有参考图链接，也不定义主图。
 
-`source_kind=generated` 时必须存在 `generation_job_id`；`manual_upload` 和 `fork_seed` 必须没有生成任务。`content_hash` 包含 artwork assetId/sha256、PromptVersion、generation job request hash、父版本、来源、校验和画布转换。
+`source_kind=generated` 时必须存在 `generation_job_id`；`manual_upload` 和 `fork_seed` 必须没有生成任务。`content_hash` 包含 artwork assetId/sha256、PromptVersion、generation request hash、父版本、来源、校验和画布转换；新写入的 `source_json` 与 hash 键使用 `generationId`，升级前的不可变版本保留原始 `generationJobId` 来源与旧哈希。
+
+`generation_jobs.request_json` 统一使用 `generationId` 并必须包含 `model`；升级前带模型选择的请求由启动转换改写字段名、按新键重算 `request_hash` 并把旧哈希写入 `legacy_request_hash`。缺少模型依据的旧请求保留原始字节作为只读归档，只用于历史展示，不猜测模型重新执行。转换同时核对 request_json、不可变 art_versions 来源、候选关联与分叉引用，支持预检与重复运行。
 
 `art_versions.canvas_transform_json` 保存该立绘版本的默认画布映射；实际模型构建必须在 `model_builds.canvas_transform_json` 再固化本次使用的值，二者相同时也要复制快照，避免后续默认映射变化影响历史构建。
 

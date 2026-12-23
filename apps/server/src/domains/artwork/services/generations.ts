@@ -11,8 +11,8 @@ import type { ImageProvider } from '@agent2live/providers'
 import { AppError } from '../../../platform/errors'
 import { withEvents } from '../../../platform/services/events-buffer'
 import { compilePrompt } from '../../prompt'
-import { generationRequestDisplaySchema, planReferences } from '../generation-request'
-import type { GenerationRequest, GenerationRequestDisplay, PreparedGeneration } from '../generation-request'
+import { parseStoredGenerationRequest, planReferences } from '../generation-request'
+import type { GenerationRequest, GenerationRequestView, PreparedGeneration } from '../generation-request'
 import type { AssetService } from '../../../platform/services/assets'
 import type { AuditService } from '../../../platform/services/audit'
 import type { Clock } from '../../../platform/services/clock'
@@ -67,7 +67,7 @@ interface CandidateRow {
 export type { GenerationCandidateDto }
 
 export type GenerationDto = Omit<ContractGenerationDto, 'request'> & {
-  request: GenerationRequestDisplay | null
+  request: GenerationRequestView | null
 }
 
 function parseCheckpoint(json: string | null): { progress: number | null } {
@@ -232,7 +232,7 @@ export class GenerationService {
            values (?, ?, ?, ?, ?, ?, ?, ?, 'running', 1, ?, ?, ?)`
         )
         .run(
-          request.generationJobId,
+          request.generationId,
           request.artProjectId,
           request.promptVersionId,
           request.baseArtVersionId,
@@ -253,7 +253,7 @@ export class GenerationService {
         actor: { kind: 'local-user' },
         action: 'generation.created',
         targetType: 'generation_job',
-        targetId: request.generationJobId,
+        targetId: request.generationId,
         outcome: 'success',
         requestId: ids.requestId,
         traceId: ids.traceId,
@@ -271,11 +271,11 @@ export class GenerationService {
         type: 'generation.created',
         scopeKind: 'project',
         scopeId: request.artProjectId,
-        payload: { generationId: request.generationJobId, agentRunId },
+        payload: { generationId: request.generationId, agentRunId },
         requestId: ids.requestId,
         traceId: ids.traceId
       })
-      return this.get(request.generationJobId)
+      return this.get(request.generationId)
     })
   }
 
@@ -290,13 +290,8 @@ export class GenerationService {
     const assets = this.deps.assets.listByIds(candidateRows.map((candidate) => candidate.asset_id))
     const byId = new Map(assets.map((asset) => [asset.id, asset]))
     const checkpoint = parseCheckpoint(row.checkpoint_json)
-    let request: GenerationRequestDisplay | null = null
-    try {
-      // 展示用 schema 容忍升级前没有 model 的历史行；入队/执行仍用严格 schema。
-      request = generationRequestDisplaySchema.parse(JSON.parse(row.request_json))
-    } catch {
-      request = null
-    }
+    // 当前请求走严格 schema；缺少模型依据的升级前记录只作为归档展示，不用于执行。
+    const request = parseStoredGenerationRequest(row.request_json)
     return {
       id: row.id,
       artProjectId: row.art_project_id,
@@ -393,17 +388,17 @@ export class GenerationService {
   ): Promise<ArtworkGenerationResult> {
     const row = this.deps.db
       .prepare('select * from generation_jobs where id = ?')
-      .get(request.generationJobId) as GenerationRow | undefined
+      .get(request.generationId) as GenerationRow | undefined
     if (!row) throw new AppError('SYS_INTERNAL', { reason: 'generation row missing' })
     if (row.agent_run_id !== agentRunId || row.request_hash !== request.requestHash) {
       throw new AppError('SYS_INTERNAL', { reason: 'generation snapshot mismatch' })
     }
     const existing = this.deps.db
       .prepare('select id from generation_candidates where generation_job_id = ? order by created_at, id')
-      .all(request.generationJobId) as Array<{ id: string }>
+      .all(request.generationId) as Array<{ id: string }>
     if (existing.length > 0) {
       return {
-        generationId: request.generationJobId,
+        generationId: request.generationId,
         candidateIds: existing.map((item) => item.id),
         requestHash: request.requestHash,
         baseArtVersionId: request.baseArtVersionId,
@@ -428,7 +423,7 @@ export class GenerationService {
         asset = await this.deps.assets.ingestGenerated({
           bytes: image.data,
           mimeType: image.mimeType,
-          sourceRef: `${request.generationJobId}:${index}`,
+          sourceRef: `${request.generationId}:${index}`,
           modelRef: providerResult.model,
           requestId: agentRunId,
           traceId: agentRunId
@@ -465,7 +460,7 @@ export class GenerationService {
           )
           .run(
             candidate.candidateId,
-            request.generationJobId,
+            request.generationId,
             candidate.assetId,
             JSON.stringify(candidate.validation),
             now
@@ -482,12 +477,12 @@ export class GenerationService {
            set status = 'succeeded', checkpoint_json = ?, updated_at = ?
            where id = ?`
         )
-        .run(JSON.stringify({ progress: 100 }), now, request.generationJobId)
+        .run(JSON.stringify({ progress: 100 }), now, request.generationId)
       this.deps.audit.append({
         actor: { kind: 'system', component: 'image-generation' },
         action: 'generation.succeeded',
         targetType: 'generation_job',
-        targetId: request.generationJobId,
+        targetId: request.generationId,
         outcome: 'success',
         requestId: agentRunId,
         traceId: agentRunId,
@@ -498,7 +493,7 @@ export class GenerationService {
         scopeKind: 'project',
         scopeId: request.artProjectId,
         payload: {
-          generationId: request.generationJobId,
+          generationId: request.generationId,
           candidateIds: ingested.map((candidate) => candidate.candidateId)
         },
         requestId: agentRunId,
@@ -506,7 +501,7 @@ export class GenerationService {
       })
     })
     return {
-      generationId: request.generationJobId,
+      generationId: request.generationId,
       candidateIds: ingested.map((candidate) => candidate.candidateId),
       requestHash: request.requestHash,
       baseArtVersionId: request.baseArtVersionId,

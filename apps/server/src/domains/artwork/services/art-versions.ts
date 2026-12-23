@@ -77,8 +77,7 @@ export type ArtVersionSource =
       schemaVersion: 'art-source/1'
       kind: 'generation_candidate'
       candidateId: string
-      // source_json 与 contentHash 沿用该字段名，兼容历史 art_versions。
-      generationJobId: string
+      generationId: string
       generationRequestHash: string
     }
   | {
@@ -194,7 +193,7 @@ export class ArtVersionService {
     projectId: string
     promptVersionId: string
     artworkAssetId: string
-    generationJobId: string | null
+    generationId: string | null
     sourceKind: ArtVersionDto['sourceKind']
     parent: ArtVersionRow | null
     originVersionId?: string
@@ -210,18 +209,18 @@ export class ArtVersionService {
     const versionNumber = this.nextVersionNumber(input.projectId)
     const originVersionId =
       input.originVersionId ?? (input.parent ? (input.parent.origin_version_id ?? input.parent.id) : id)
-    const generationRequestHash = input.generationJobId
+    const generationRequestHash = input.generationId
       ? ((
           this.deps.db
             .prepare('select request_hash from generation_jobs where id = ?')
-            .get(input.generationJobId) as { request_hash: string } | undefined
+            .get(input.generationId) as { request_hash: string } | undefined
         )?.request_hash ?? null)
       : null
     const contentHash = hashCanonical({
       schemaVersion: 'art-version/2',
       artwork: { assetId: asset.id, sha256: asset.sha256 },
       promptVersionId: input.promptVersionId,
-      generationJobId: input.generationJobId,
+      generationId: input.generationId,
       generationRequestHash,
       parentVersionId: input.parent?.id ?? null,
       originVersionId,
@@ -246,7 +245,7 @@ export class ArtVersionService {
         originVersionId,
         input.promptVersionId,
         asset.id,
-        input.generationJobId,
+        input.generationId,
         input.sourceKind,
         JSON.stringify(input.source),
         JSON.stringify(input.validation),
@@ -273,7 +272,7 @@ export class ArtVersionService {
         projectId: input.projectId,
         promptVersionId: input.promptVersionId,
         artworkAssetId: input.artworkAssetId,
-        generationJobId: null,
+        generationId: null,
         sourceKind: 'fork_seed',
         parent: null,
         originVersionId: input.originVersionId,
@@ -307,7 +306,7 @@ export class ArtVersionService {
         projectId: input.projectId,
         promptVersionId: promptVersion.id,
         artworkAssetId: asset.id,
-        generationJobId: null,
+        generationId: null,
         sourceKind: 'manual_upload',
         parent,
         source: {
@@ -401,14 +400,14 @@ export class ArtVersionService {
         projectId: candidate.art_project_id,
         promptVersionId: candidate.prompt_version_id,
         artworkAssetId: asset.id,
-        generationJobId: candidate.generation_job_id,
+        generationId: candidate.generation_job_id,
         sourceKind: 'generated',
         parent: active,
         source: {
           schemaVersion: 'art-source/1',
           kind: 'generation_candidate',
           candidateId: candidate.id,
-          generationJobId: candidate.generation_job_id,
+          generationId: candidate.generation_job_id,
           generationRequestHash: candidate.request_hash
         },
         validation: {
@@ -456,7 +455,7 @@ export class ArtVersionService {
         traceId: input.ctx.traceId,
         metadata: {
           candidateId: candidate.id,
-          generationJobId: candidate.generation_job_id,
+          generationId: candidate.generation_job_id,
           previousVersionId: active?.id ?? null
         }
       })

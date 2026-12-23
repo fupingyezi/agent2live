@@ -8,7 +8,7 @@ import {
   specWithAsset
 } from '../../helpers/seed-prompt'
 import { png } from '../../helpers/files'
-import { normalizeLegacyFullPrompt } from '../../../src/domains/prompt'
+import { deriveFullPrompt } from '../../../src/domains/prompt'
 
 async function postInput(
   ctx: Awaited<ReturnType<typeof createTestApp>>,
@@ -75,7 +75,7 @@ describe('prompt drafts and versions', () => {
       const draft = input.json<{
         draft: { id: string; revision: number; rowVersion: number; contentHash: string }
       }>().draft
-      const state = normalizeLegacyFullPrompt({
+      const state = deriveFullPrompt({
         ...(specWithAsset(asset.id) as PromptSpecV2),
         fullPrompt: '统一状态写入后的完整提示词'
       })
@@ -130,7 +130,7 @@ describe('prompt drafts and versions', () => {
 
       const assetId = inputBody.submission.materials[0]!.assetId
       const savedState = specWithAsset(assetId) as PromptSpecV2
-      const explicitDerivedPrompt = normalizeLegacyFullPrompt({
+      const explicitDerivedPrompt = deriveFullPrompt({
         ...savedState,
         fullPrompt: ''
       }).fullPrompt
@@ -853,6 +853,52 @@ describe('prompt drafts and versions', () => {
       })
       expect(unknown.statusCode).toBe(404)
       expect(unknown.json()).toMatchObject({ error: { code: 'RESOURCE_NOT_FOUND' } })
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('prompt draft fullPrompt derivation', () => {
+  it('derives fullPrompt from blocks before saving while keeping handwritten bodies', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { project } = await seedProject(ctx)
+      const input = await postInput(ctx, project.id)
+      const body = input.json<{
+        draft: { id: string; rowVersion: number }
+        submission: { materials: Array<{ assetId: string }> }
+      }>()
+      const state = {
+        ...(specWithAsset(body.submission.materials[0]!.assetId) as PromptSpecV2),
+        fullPrompt: ''
+      }
+      const expected = deriveFullPrompt(state).fullPrompt
+      expect(expected).not.toBe('')
+
+      const saved = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/art-projects/${project.id}/prompt-drafts/${body.draft.id}`,
+        headers: { ...ctx.auth, 'if-match': `"${body.draft.rowVersion}"` },
+        payload: { state }
+      })
+      expect(saved.statusCode).toBe(200)
+      const savedBody = saved.json<{ rowVersion: number; state: { fullPrompt: string } }>()
+      expect(savedBody.state.fullPrompt).toBe(expected)
+      const row = ctx.db.prepare('select state_json from prompt_drafts where id = ?').get(body.draft.id) as {
+        state_json: string
+      }
+      expect((JSON.parse(row.state_json) as { fullPrompt: string }).fullPrompt).toBe(expected)
+
+      const handwritten = { ...state, fullPrompt: '手写正文优先' }
+      const second = await ctx.app.inject({
+        method: 'PATCH',
+        url: `/api/v1/art-projects/${project.id}/prompt-drafts/${body.draft.id}`,
+        headers: { ...ctx.auth, 'if-match': `"${savedBody.rowVersion}"` },
+        payload: { state: handwritten }
+      })
+      expect(second.statusCode).toBe(200)
+      expect(second.json<{ state: { fullPrompt: string } }>().state.fullPrompt).toBe('手写正文优先')
     } finally {
       await ctx.close()
     }

@@ -1338,7 +1338,8 @@ export const responseTypeNames = [
   'PromptRequirement',
   'PromptOperation',
   'ProviderCapabilities',
-  'GenerationRequestDisplay',
+  'GenerationRequest',
+  'GenerationRequestArchive',
   'ReferencePlan'
 ] as const
 

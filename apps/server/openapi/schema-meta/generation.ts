@@ -1,8 +1,8 @@
 import type { SchemaMeta } from './types'
 
-const requestDisplayExample = {
+const requestExample = {
   schemaVersion: 'generation-request/1',
-  generationJobId: 'gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ',
+  generationId: 'gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ',
   artProjectId: 'artp_01M8Y3K2DZZ6P18C5MEX4ANNW3',
   promptVersionId: 'pv_01M8Y3K2DZX53M72MPWVYD80P7',
   baseArtVersionId: null,
@@ -46,6 +46,37 @@ const requestDisplayExample = {
       }
     }
   }
+}
+
+const archivedRequestExample = {
+  schemaVersion: 'generation-request/1',
+  generationJobId: 'gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ',
+  artProjectId: 'artp_01M8Y3K2DZZ6P18C5MEX4ANNW3',
+  promptVersionId: 'pv_01M8Y3K2DZX53M72MPWVYD80P7',
+  baseArtVersionId: null,
+  providerConnectionId: 'conn_01M8Y3K2E0X2VTBYC65HKDH11Y',
+  promptContentHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+  compiled: {
+    prompt: '银发齐肩短发的少女，穿深蓝便利店制服，雨夜便利店，冷色调',
+    negativePrompt: '多余的手指',
+    truncated: false,
+    droppedBlockIds: [],
+    warnings: [],
+    promptLength: 33
+  },
+  referenceAssetIds: [],
+  references: {
+    mode: 'none',
+    requested: [],
+    sentAssetIds: [],
+    droppedAssetIds: [],
+    fingerprint: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+    warnings: []
+  },
+  count: 4,
+  size: '2K',
+  seed: 123456,
+  requestHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'
 }
 
 const artVersionExample = {
@@ -102,7 +133,7 @@ const generationExample = {
   seed: 123456,
   droppedBlockIds: [],
   compiledWarnings: [],
-  request: requestDisplayExample,
+  request: requestExample,
   requestHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
   candidates: [candidateExample],
   createdAt: '2026-12-03T08:40:00.000Z',
@@ -165,13 +196,13 @@ export const generationSchemaMeta: Record<string, SchemaMeta> = {
       items: '生图任务条目'
     }
   },
-  GenerationRequestDisplay: {
+  GenerationRequest: {
     title: '生图请求快照',
-    description: '生图任务发送给模型的请求参数，用于历史记录展示',
-    example: requestDisplayExample,
+    description: '生图任务发送给模型的请求参数，包含模型选择与生成参数',
+    example: requestExample,
     properties: {
       schemaVersion: '请求模型版本',
-      generationJobId: '对应的生图任务 ID',
+      generationId: '对应的生图任务 ID',
       artProjectId: '艺术项目 ID',
       promptVersionId: '提示词版本 ID',
       baseArtVersionId: '作为修改起点的立绘版本 ID',
@@ -203,7 +234,65 @@ export const generationSchemaMeta: Record<string, SchemaMeta> = {
       size: '图像尺寸档位',
       seed: '随机种子',
       requestHash: '请求哈希',
-      model: '模型选择；旧记录可能缺失',
+      model: '模型选择',
+      'model.providerConnectionId': '供应商连接 ID',
+      'model.modelId': '模型 ID',
+      'model.adapter': '供应商适配器',
+      'model.capabilities': '模型能力声明',
+      'model.capabilities.schemaVersion': '能力声明版本',
+      'model.capabilities.chat': '对话能力；非对话模型为 null 或缺失',
+      'model.capabilities.chat.maxImages': '单次请求最多接收的图片数',
+      'model.capabilities.chat.maxPromptChars': '提示词最大字符数',
+      'model.capabilities.chat.supportsVision': '是否支持视觉输入',
+      'model.capabilities.image': '图像生成能力；非生图模型为 null 或缺失',
+      'model.capabilities.image.maxReferenceImages': '最多参考图数量',
+      'model.capabilities.image.maxPromptChars': '提示词最大字符数',
+      'model.capabilities.image.supportsNegativePrompt': '是否支持负向提示词',
+      'model.capabilities.image.supportsWeightSyntax': '是否支持权重语法',
+      'model.capabilities.image.supportsSeed': '是否支持随机种子',
+      'model.capabilities.image.maxCount': '单次最多生成张数',
+      'model.capabilities.image.sizes': '支持的尺寸档位'
+    }
+  },
+  GenerationRequestArchive: {
+    title: '归档的生图请求快照',
+    description: '升级前缺少模型依据的生图请求，保留原始字节只读归档，仅用于历史展示',
+    example: archivedRequestExample,
+    properties: {
+      schemaVersion: '请求模型版本',
+      generationJobId: '对应的生图任务 ID（旧字段名）',
+      artProjectId: '艺术项目 ID',
+      promptVersionId: '提示词版本 ID',
+      baseArtVersionId: '作为修改起点的立绘版本 ID',
+      providerConnectionId: '供应商连接 ID',
+      promptContentHash: '提示词内容哈希',
+      compiled: '编译后的提示词快照',
+      'compiled.prompt': '编译后的正向提示词',
+      'compiled.negativePrompt': '编译后的负向提示词',
+      'compiled.truncated': '是否因超出预算被截断',
+      'compiled.droppedBlockIds': '被丢弃的提示词块 ID',
+      'compiled.warnings': '编译提示',
+      'compiled.promptLength': '正向提示词字符数',
+      referenceAssetIds: '实际发送的参考图资产 ID',
+      references: '参考图计划',
+      'references.mode': '参考图计划模式',
+      'references.requested': '请求引用的全部参考图',
+      'references.requested.items.assetId': '参考图资产 ID',
+      'references.requested.items.source': '参考来源',
+      'references.requested.items.role': '参考用途',
+      'references.requested.items.note': '参考备注',
+      'references.requested.items.weight': '参考权重',
+      'references.requested.items.locked': '是否锁定',
+      'references.requested.items.sortOrder': '排序序号',
+      'references.sentAssetIds': '实际发送的参考图资产 ID',
+      'references.droppedAssetIds': '被丢弃的参考图资产 ID',
+      'references.fingerprint': '参考图计划指纹',
+      'references.warnings': '参考图警告',
+      count: '生成张数',
+      size: '图像尺寸档位',
+      seed: '随机种子',
+      requestHash: '请求哈希',
+      model: '模型选择；归档记录可能缺失',
       'model.providerConnectionId': '供应商连接 ID',
       'model.modelId': '模型 ID',
       'model.adapter': '供应商适配器',

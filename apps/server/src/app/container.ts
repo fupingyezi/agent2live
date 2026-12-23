@@ -43,7 +43,8 @@ import {
   PromptSubmissionRepository,
   PromptSuggestionService,
   PromptSyncService,
-  PromptVersionService
+  PromptVersionService,
+  applyPromptConversion
 } from '../domains/prompt'
 import { BackupService } from '../domains/character'
 import {
@@ -52,6 +53,7 @@ import {
   ForkService,
   GenerationService,
   PromptReverseService,
+  applyGenerationConversion,
   createArtworkHostDomain,
   createArtworkImageGenerationTool
 } from '../domains/artwork'
@@ -401,6 +403,16 @@ function warnProviderConnectionConversion(
   console.warn('provider connection conversion completed', { skipped: report.skipped })
 }
 
+function warnPromptConversion(report: ReturnType<typeof applyPromptConversion>): void {
+  if (report.skipped.length === 0) return
+  console.warn('prompt conversion completed', { skipped: report.skipped })
+}
+
+function warnGenerationConversion(report: ReturnType<typeof applyGenerationConversion>): void {
+  if (report.skipped.length === 0) return
+  console.warn('generation conversion completed', { skipped: report.skipped })
+}
+
 export function createServices(deps: ServiceDeps): Services {
   const { db, clock, events, secrets } = deps
   // 旧主图键与冻结运行上下文在服务装配前归一；没有旧键的重复启动不产生写入。
@@ -417,6 +429,10 @@ export function createServices(deps: ServiceDeps): Services {
   warnLive2DDocumentConversion(applyLive2DDocumentConversion(db, { dataDir: deps.dataDir, assets }))
   // Provider 服务按目录严格读取；旧单模型连接与废弃能力键在构造前完成一次性转换。
   warnProviderConnectionConversion(applyProviderConnectionConversion(db))
+  // 提示词版本与草稿在读取时不再补全正文；旧行在构造提示词服务前完成一次性派生补全。
+  warnPromptConversion(applyPromptConversion(db))
+  // 生图请求统一使用 generationId；旧请求与不可变原画来源在构造服务前完成一次性核对与转换。
+  warnGenerationConversion(applyGenerationConversion(db))
   const providerConnections = new ProviderConnectionService({ db, events, audit, clock })
   const providerModels = new ProviderModelsService({
     connections: providerConnections,

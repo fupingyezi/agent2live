@@ -7,7 +7,7 @@ import {
 import { USER_FACING_CONCLUSION_GUIDELINES } from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
 import { specContentHash } from './compile'
-import { normalizeLegacyFullPrompt } from './full-prompt'
+import { deriveFullPrompt } from './full-prompt'
 import { assertBriefProjection } from './brief-projection'
 import { normalizeText } from './normalize'
 import type { PromptInputSubmissionDto } from '../services/prompt-submissions'
@@ -62,7 +62,7 @@ export function buildReverseState(
     throw new AppError('PROMPT_REVERSE_INVALID_OUTPUT', { attempt: 1 })
   }
   try {
-    return normalizeLegacyFullPrompt(promptSpecSchema.parse(next))
+    return deriveFullPrompt(promptSpecSchema.parse(next))
   } catch {
     throw new AppError('PROMPT_REVERSE_INVALID_OUTPUT', { attempt: 1 })
   }
@@ -96,7 +96,7 @@ export function mergeReverseBlocks(
   for (const block of selectedNegative) {
     if (!existingNegative.has(block.id)) negativeBlocks.push(block)
   }
-  return normalizeLegacyFullPrompt(
+  return deriveFullPrompt(
     promptSpecSchema.parse({
       ...base,
       fullPrompt: '',

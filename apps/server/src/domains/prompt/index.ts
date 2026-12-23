@@ -1,7 +1,7 @@
 /** Prompt 规范的编译、内容哈希与全文归一。 */
 export { compilePrompt, specContentHash, specCoreOf } from './engine/compile'
 export { normalizeText } from './engine/normalize'
-export { normalizeLegacyFullPrompt } from './engine/full-prompt'
+export { deriveFullPrompt } from './engine/full-prompt'
 
 /** 角色设定投影为提示词块，并校验投影完整性。 */
 export {
@@ -35,6 +35,15 @@ export { PromptSubmissionRepository, type PromptInputSubmissionDto } from './ser
 export { PromptSuggestionService } from './services/prompt-suggestions'
 export { PromptSyncService } from './services/prompt-sync'
 export { PromptVersionService, readPromptReferences, writePromptReferences } from './services/prompt-versions'
+
+/** 旧版本与草稿缺少正文时的一次性派生补全。 */
+export {
+  applyPromptConversion,
+  preflightPromptConversion,
+  type PromptConversionReport,
+  type PromptConversionSkip,
+  type PromptConversionSkipReason
+} from './services/prompt-conversion'
 
 /** Prompt 的 HTTP 路由注册。 */
 export { registerPromptRoutes } from './routes/prompt'

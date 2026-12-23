@@ -24,7 +24,11 @@ function uniqueTexts(blocks: PromptBlock[]): string[] {
   ]
 }
 
-export function normalizeLegacyFullPrompt(spec: PromptSpecV2): PromptSpecV2 {
+/**
+ * 由正负块派生完整提示词正文：已提供的手写正文优先，否则按分类与权重顺序去重拼接。
+ * 纯函数，不改写入参；写入路径在保存前调用，读取路径只解析已存储的正文。
+ */
+export function deriveFullPrompt(spec: PromptSpecV2): PromptSpecV2 {
   if (spec.fullPrompt.trim()) return { ...spec, fullPrompt: spec.fullPrompt.trim() }
   const positive = uniqueTexts(spec.blocks)
   if (positive.length === 0) return { ...spec, fullPrompt: '' }

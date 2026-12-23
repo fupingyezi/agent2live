@@ -11,7 +11,7 @@ import {
 import { AppError } from '../../platform/errors'
 
 const assetId = z.string().regex(/^ast_[0-9A-HJKMNP-TV-Z]{26}$/)
-const generationId = z.string().regex(/^gen_[0-9A-HJKMNP-TV-Z]{26}$/)
+const generationIdSchema = z.string().regex(/^gen_[0-9A-HJKMNP-TV-Z]{26}$/)
 
 export const compiledPromptSnapshotSchema = z
   .object({
@@ -111,10 +111,7 @@ export const referencePlanSchema = z
 
 export type ReferencePlan = z.infer<typeof referencePlanSchema>
 
-const generationRequestFields = {
-  schemaVersion: z.literal('generation-request/1'),
-  // 该字段属于已持久化的任务载荷，保留 generationJobId 以兼容历史 request_json；对外 DTO 使用 generationId。
-  generationJobId: generationId,
+const generationRequestPayloadFields = {
   artProjectId: z.string().min(1).max(64),
   promptVersionId: z.string().min(1).max(64),
   baseArtVersionId: z.string().min(1).max(64).nullable(),
@@ -130,12 +127,15 @@ const generationRequestFields = {
 }
 
 /**
- * 严格的任务载荷：新入队任务必须携带模型选择，执行端按此解析。
- * 升级前入队的任务没有 model，会解析失败；开发阶段需在升级时排空或重新入队。
- * 历史记录展示请使用 generationRequestDisplaySchema。
+ * 严格的任务载荷：新入队与执行的任务必须携带模型选择，并以 generationId 标识任务。
  */
 export const generationRequestSchema = z
-  .object({ ...generationRequestFields, model: providerModelSelectionSchema })
+  .object({
+    schemaVersion: z.literal('generation-request/1'),
+    generationId: generationIdSchema,
+    ...generationRequestPayloadFields,
+    model: providerModelSelectionSchema
+  })
   .strict()
   .superRefine((value, ctx) => {
     if (value.model.providerConnectionId !== value.providerConnectionId) {
@@ -150,16 +150,35 @@ export const generationRequestSchema = z
   })
 
 /**
- * 仅用于历史记录展示：旧记录的 request_json 没有 model，
- * 但仍应能展示 count/size/seed/warnings；任务执行仍走上面的严格 schema。
+ * 只读归档：缺少模型依据的升级前请求保留原始字节与旧字段名，只能展示，不能按它重新执行。
  */
-export const generationRequestDisplaySchema = z
-  .object({ ...generationRequestFields, model: providerModelSelectionSchema.optional() })
+export const archivedGenerationRequestSchema = z
+  .object({
+    schemaVersion: z.literal('generation-request/1'),
+    generationJobId: generationIdSchema,
+    ...generationRequestPayloadFields,
+    model: providerModelSelectionSchema.optional()
+  })
   .strict()
 
 export type GenerationRequest = z.infer<typeof generationRequestSchema>
-export type GenerationRequestDisplay = z.infer<typeof generationRequestDisplaySchema>
-export type PreparedGeneration = Omit<GenerationRequest, 'schemaVersion' | 'generationJobId' | 'requestHash'>
+export type ArchivedGenerationRequest = z.infer<typeof archivedGenerationRequestSchema>
+export type GenerationRequestView = GenerationRequest | ArchivedGenerationRequest
+export type PreparedGeneration = Omit<GenerationRequest, 'schemaVersion' | 'generationId' | 'requestHash'>
+
+/** 读取已持久化请求：当前格式走严格校验，缺少模型依据的旧行只作为归档展示。 */
+export function parseStoredGenerationRequest(raw: string): GenerationRequestView | null {
+  let value: unknown
+  try {
+    value = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  const current = generationRequestSchema.safeParse(value)
+  if (current.success) return current.data
+  const archived = archivedGenerationRequestSchema.safeParse(value)
+  return archived.success ? archived.data : null
+}
 
 export function planReferences(input: { references: PromptReference[]; limit: number }): ReferencePlan {
   const parsed = promptReferenceSetSchema.safeParse(input.references)
@@ -218,8 +237,8 @@ export function planReferences(input: { references: PromptReference[]; limit: nu
 
 export function buildGenerationRequest(
   prepared: PreparedGeneration,
-  generationJobId: string
+  generationId: string
 ): GenerationRequest {
-  const base = { schemaVersion: 'generation-request/1' as const, generationJobId, ...prepared }
+  const base = { schemaVersion: 'generation-request/1' as const, generationId, ...prepared }
   return generationRequestSchema.parse({ ...base, requestHash: hashCanonical(base) })
 }

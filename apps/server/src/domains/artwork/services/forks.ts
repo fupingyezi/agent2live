@@ -12,7 +12,7 @@ import {
   type PromptReference
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
-import { normalizeLegacyFullPrompt, specContentHash } from '../../prompt'
+import { deriveFullPrompt, specContentHash } from '../../prompt'
 import { withEvents } from '../../../platform/services/events-buffer'
 import { parseObject, type ArtVersionService } from './art-versions'
 import type { AssetService } from '../../../platform/services/assets'
@@ -105,14 +105,39 @@ interface LineageProjectRow {
   created_at: number
 }
 
+interface StoredPromptSource {
+  row: SourcePromptVersionRow
+  /** 写入种子版本前补全过派生正文的状态与哈希。 */
+  seedJson: string
+  seedHash: string
+}
+
 interface ForkSource {
   projectId: string
   sourceHash: string
-  prompt: SourcePromptVersionRow
+  prompt: StoredPromptSource
   promptRefs: PromptReference[]
   sourceSubmission: SourceSubmissionRow
   sourceLinks: SourceAssetLinkRow[]
   art: SourceArtVersionRow | null
+}
+
+/** 校验已提交正文的哈希，再派生种子写入需要的正文与内容哈希。 */
+function readPromptSource(row: SourcePromptVersionRow): StoredPromptSource {
+  const parsed = promptSpecSchema.parse(JSON.parse(row.content_json))
+  if (specContentHash(parsed) !== row.content_hash) {
+    throw new AppError('FORK_SOURCE_UNCOMMITTED', {})
+  }
+  const normalized = deriveFullPrompt(parsed)
+  const innerHashMatches = !Object.hasOwn(parsed, 'contentHash') || parsed.contentHash === row.content_hash
+  if (normalized.fullPrompt === parsed.fullPrompt && innerHashMatches) {
+    return { row, seedJson: row.content_json, seedHash: row.content_hash }
+  }
+  const seedHash = specContentHash(normalized)
+  const seedState = Object.hasOwn(parsed, 'contentHash')
+    ? { ...normalized, contentHash: seedHash }
+    : normalized
+  return { row, seedJson: JSON.stringify(seedState), seedHash }
 }
 
 function isBranchUniqueViolation(error: unknown): boolean {
@@ -467,10 +492,7 @@ export class ForkService {
       | SourcePromptVersionRow
       | undefined
     if (!prompt) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'promptVersion' })
-    const parsed = normalizeLegacyFullPrompt(promptSpecSchema.parse(JSON.parse(prompt.content_json)))
-    if (specContentHash(parsed) !== prompt.content_hash) {
-      throw new AppError('FORK_SOURCE_UNCOMMITTED', {})
-    }
+    const source = readPromptSource(prompt)
     const submission = this.deps.db
       .prepare('select * from prompt_input_submissions where id = ?')
       .get(prompt.input_submission_id) as SourceSubmissionRow | undefined
@@ -483,7 +505,7 @@ export class ForkService {
     return {
       projectId: prompt.art_project_id,
       sourceHash: prompt.content_hash,
-      prompt,
+      prompt: source,
       promptRefs: readPromptReferences(this.deps.db, prompt.id),
       sourceSubmission: submission,
       sourceLinks: links,
@@ -501,10 +523,7 @@ export class ForkService {
       .prepare('select * from prompt_versions where id = ? and art_project_id = ?')
       .get(art.prompt_version_id, art.art_project_id) as SourcePromptVersionRow | undefined
     if (!promptRow) throw new AppError('SYS_INTERNAL', { reason: 'art prompt version missing' })
-    const parsed = normalizeLegacyFullPrompt(promptSpecSchema.parse(JSON.parse(promptRow.content_json)))
-    if (specContentHash(parsed) !== promptRow.content_hash) {
-      throw new AppError('FORK_SOURCE_UNCOMMITTED', {})
-    }
+    const source = readPromptSource(promptRow)
     const submission = this.deps.db
       .prepare('select * from prompt_input_submissions where id = ?')
       .get(promptRow.input_submission_id) as SourceSubmissionRow | undefined
@@ -517,7 +536,7 @@ export class ForkService {
     return {
       projectId: art.art_project_id,
       sourceHash: art.content_hash,
-      prompt: promptRow,
+      prompt: source,
       promptRefs: readPromptReferences(this.deps.db, promptRow.id),
       sourceSubmission: submission,
       sourceLinks: links,
@@ -538,8 +557,8 @@ export class ForkService {
     this.deps.drafts.insertCommittedClone({
       id: draftId,
       projectId: childProjectId,
-      stateJson: source.prompt.content_json,
-      contentHash: source.prompt.content_hash,
+      stateJson: source.prompt.seedJson,
+      contentHash: source.prompt.seedHash,
       now
     })
     this.deps.db
@@ -588,11 +607,11 @@ export class ForkService {
       .run(
         seedVersionId,
         childProjectId,
-        source.prompt.id,
-        source.prompt.origin_version_id ?? source.prompt.id,
+        source.prompt.row.id,
+        source.prompt.row.origin_version_id ?? source.prompt.row.id,
         submissionId,
-        source.prompt.content_json,
-        source.prompt.content_hash,
+        source.prompt.seedJson,
+        source.prompt.seedHash,
         now
       )
     writePromptReferences(this.deps.db, seedVersionId, source.promptRefs, now)

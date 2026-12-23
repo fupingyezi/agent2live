@@ -9,7 +9,6 @@ import {
   type PromptVersionSummary
 } from '@agent2live/contracts'
 import { AppError } from '../../../platform/errors'
-import { normalizeLegacyFullPrompt } from '../engine/full-prompt'
 
 export type { PromptVersionDto, PromptVersionSummary }
 
@@ -99,9 +98,8 @@ export function writePromptReferences(
 }
 
 export function toVersionDto(row: VersionRow, references: PromptReference[]): PromptVersionDto {
-  const stored = normalizeLegacyFullPrompt(promptSpecSchema.parse(JSON.parse(row.content_json)))
   const state = promptSpecSchema.parse({
-    ...stored,
+    ...promptSpecSchema.parse(JSON.parse(row.content_json)),
     materialRefs: references.map((reference) => ({
       assetId: reference.assetId,
       role: reference.role,

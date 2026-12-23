@@ -12,7 +12,9 @@
     "bench:data": "tsx scripts/data-bench.ts",
     "live2d:convert-layer-art": "tsx scripts/live2d-layer-art-conversion.ts",
     "live2d:convert-documents": "tsx scripts/live2d-document-conversion.ts",
-    "providers:convert-connections": "tsx scripts/provider-connection-conversion.ts"
+    "providers:convert-connections": "tsx scripts/provider-connection-conversion.ts",
+    "prompts:convert": "tsx scripts/prompt-conversion.ts",
+    "generations:convert": "tsx scripts/generation-conversion.ts"
   },
   "dependencies": {
     "@agent2live/agent-runtime": "workspace:*",

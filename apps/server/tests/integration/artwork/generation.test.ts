@@ -4,6 +4,7 @@ import { ProviderError } from '@agent2live/providers'
 import { createTestApp } from '../../helpers/app'
 import { multipartPayload, seedProject, specWithAsset } from '../../helpers/seed-prompt'
 import { png } from '../../helpers/files'
+import { generationRequestSchema } from '../../../src/domains/artwork'
 
 type Ctx = Awaited<ReturnType<typeof createTestApp>>
 
@@ -260,6 +261,26 @@ function seedArtVersion(
       .run(versionId, now, projectId)
   }
   return versionId
+}
+
+/** 把已入队的请求改写成升级前形态：旧字段名、可选去掉 model，并按旧键重算请求哈希。 */
+function rewriteGenerationAsLegacy(ctx: Ctx, generationId: string, keepModel: boolean): string {
+  const row = ctx.db.prepare('select request_json from generation_jobs where id = ?').get(generationId) as {
+    request_json: string
+  }
+  const current = JSON.parse(row.request_json) as Record<string, unknown>
+  const legacy: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(current)) {
+    if (key === 'generationId') legacy['generationJobId'] = value
+    else if (key === 'requestHash' || (!keepModel && key === 'model')) continue
+    else legacy[key] = value
+  }
+  const legacyHash = hashCanonical(legacy)
+  const legacyJson = JSON.stringify({ ...legacy, requestHash: legacyHash })
+  ctx.db
+    .prepare('update generation_jobs set request_json = ?, request_hash = ? where id = ?')
+    .run(legacyJson, legacyHash, generationId)
+  return legacyJson
 }
 
 describe('generation jobs', () => {
@@ -906,16 +927,8 @@ describe('generation jobs', () => {
       expect(created.statusCode).toBe(202)
       const settled = await waitForGeneration(ctx, created.json<{ runId: string }>().runId)
       const generationId = String((settled.generation as { id: string }).id)
-      const row = ctx.db
-        .prepare('select request_json from generation_jobs where id = ?')
-        .get(generationId) as {
-        request_json: string
-      }
-      const legacy = JSON.parse(row.request_json) as Record<string, unknown>
-      delete legacy.model
-      ctx.db
-        .prepare('update generation_jobs set request_json = ? where id = ?')
-        .run(JSON.stringify(legacy), generationId)
+      const legacyJson = rewriteGenerationAsLegacy(ctx, generationId, false)
+      expect(generationRequestSchema.safeParse(JSON.parse(legacyJson)).success).toBe(false)
 
       const detail = await ctx.app.inject({
         method: 'GET',
@@ -930,7 +943,7 @@ describe('generation jobs', () => {
         seed: number | null
         droppedBlockIds: string[]
         compiledWarnings: string[]
-        request: { model?: unknown } | null
+        request: { generationJobId?: unknown; generationId?: unknown; model?: unknown } | null
       }>()
       expect(dto.modelId).toBeNull()
       expect(dto.count).toBe(2)
@@ -940,6 +953,8 @@ describe('generation jobs', () => {
       expect(Array.isArray(dto.compiledWarnings)).toBe(true)
       expect(dto.request).not.toBeNull()
       expect(dto.request).not.toHaveProperty('model')
+      expect(dto.request?.generationJobId).toBe(generationId)
+      expect(dto.request).not.toHaveProperty('generationId')
     } finally {
       await ctx.close()
     }

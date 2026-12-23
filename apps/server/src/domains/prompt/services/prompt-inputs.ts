@@ -10,7 +10,6 @@ import { AppError } from '../../../platform/errors'
 import { withEvents } from '../../../platform/services/events-buffer'
 import type { EventStore } from '../../../platform/events/store'
 import type { Clock } from '../../../platform/services/clock'
-import { normalizeLegacyFullPrompt } from '../engine/full-prompt'
 import type { AuditService } from '../../../platform/services/audit'
 import type { AssetService } from '../../../platform/services/assets'
 import type { CharacterBriefService } from '../../character'
@@ -108,7 +107,7 @@ export class PromptInputService {
         .get(projectId) as { character_id: string; active_prompt_version_id: string | null } | undefined
       if (!project) throw new AppError('RESOURCE_NOT_FOUND', { resource: 'artProject' })
       const baseState: PromptSpecV2 = existing
-        ? normalizeLegacyFullPrompt(promptSpecSchema.parse(JSON.parse(existing.state_json)))
+        ? promptSpecSchema.parse(JSON.parse(existing.state_json))
         : project.active_prompt_version_id
           ? this.deps.drafts.versionState(projectId, project.active_prompt_version_id)
           : structuredClone(EMPTY_STATE)

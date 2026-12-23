@@ -14,7 +14,7 @@ import { withEvents } from '../../../platform/services/events-buffer'
 import type { EventStore } from '../../../platform/events/store'
 import type { Clock } from '../../../platform/services/clock'
 import { normalizeText } from '../engine/normalize'
-import { normalizeLegacyFullPrompt } from '../engine/full-prompt'
+import { deriveFullPrompt } from '../engine/full-prompt'
 import { assertBriefProjection, mergeBriefProjection } from '../engine/brief-projection'
 import { specContentHash } from '../engine/compile'
 import type { AuditService } from '../../../platform/services/audit'
@@ -94,7 +94,7 @@ export function toDraftDto(row: PromptDraftRow): PromptDraftDto {
     artProjectId: row.art_project_id,
     revision: row.revision,
     status: row.status,
-    state: normalizeLegacyFullPrompt(promptSpecSchema.parse(JSON.parse(row.state_json))),
+    state: promptSpecSchema.parse(JSON.parse(row.state_json)),
     contentHash: row.content_hash,
     inputSubmissionId: row.input_submission_id,
     baseVersionId: row.base_version_id,
@@ -130,7 +130,7 @@ export function normalizeSpecForSubmission(
   }
   for (const requirement of next.sourceRequirements) requirement.text = normalizeText(requirement.text)
   for (const material of next.materialRefs) material.note = normalizeText(material.note)
-  const derivedFullPrompt = normalizeLegacyFullPrompt({ ...state, fullPrompt: '' }).fullPrompt.trim()
+  const derivedFullPrompt = deriveFullPrompt({ ...state, fullPrompt: '' }).fullPrompt.trim()
   if (
     options.adoptGlobalNotes === true &&
     submission.globalNotes.trim() &&
@@ -143,7 +143,7 @@ export function normalizeSpecForSubmission(
   } else if (next.blocks.some((block) => block.source === 'character-brief')) {
     throw new AppError('PROMPT_BRIEF_PROJECTION_STALE', {})
   }
-  return normalizeLegacyFullPrompt(promptSpecSchema.parse(next))
+  return deriveFullPrompt(promptSpecSchema.parse(next))
 }
 
 export function uncoveredRequirements(state: PromptSpecV2): string[] {
@@ -277,7 +277,7 @@ export class PromptDraftService {
       }
       const submission = this.deps.submissions.get(projectId, draft.input_submission_id)
       const brief = this.briefForSubmission(submission)
-      const state = normalizeLegacyFullPrompt(promptSpecSchema.parse(JSON.parse(draft.state_json)))
+      const state = promptSpecSchema.parse(JSON.parse(draft.state_json))
       if (brief) {
         assertBriefProjection(state, brief.content)
       } else if (state.blocks.some((block) => block.source === 'character-brief')) {

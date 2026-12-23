@@ -20,7 +20,6 @@ import { normalizeSpecForSubmission, type PromptDraftDto, type PromptDraftServic
 import type { PromptVersionDto, PromptVersionService } from './prompt-versions'
 import type { PromptSubmissionRepository } from './prompt-submissions'
 import type { RequestIds } from '../../../platform/services/request-ids'
-import { normalizeLegacyFullPrompt } from '../engine/full-prompt'
 import { applyPromptOperations } from '../engine/apply-operations'
 
 export type { PromptSuggestionDto, PromptSuggestionStatus }
@@ -385,7 +384,7 @@ export class PromptSuggestionService {
 
   private parseStoredState(raw: string): PromptSpecV2 {
     try {
-      return normalizeLegacyFullPrompt(promptSpecSchema.parse(JSON.parse(raw)))
+      return promptSpecSchema.parse(JSON.parse(raw))
     } catch {
       throw new AppError('SYS_INTERNAL', {})
     }

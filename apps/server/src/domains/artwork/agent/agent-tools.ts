@@ -120,7 +120,7 @@ async function runGeneration(
       latencyMs: input.clock.now() - startedAt
     })
     if (context.signal.aborted) {
-      input.generations.failAgentGeneration(request.generationJobId, 'AGENT_RUN_CANCELLED')
+      input.generations.failAgentGeneration(request.generationId, 'AGENT_RUN_CANCELLED')
       throw new AppError('AGENT_RUN_CANCELLED')
     }
     return await input.generations.completeAgentGeneration(request, providerResult, context.runId)
@@ -131,7 +131,7 @@ async function runGeneration(
         : 'SYS_INTERNAL'
     input.invocations.fail(invocationId, code, input.clock.now() - startedAt, providerFailureDetail(error))
     input.generations.failAgentGeneration(
-      request.generationJobId,
+      request.generationId,
       code,
       providerFailureMessage(error, code),
       providerFailureDetail(error)

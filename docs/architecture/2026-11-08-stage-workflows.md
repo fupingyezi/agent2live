@@ -212,7 +212,7 @@ flowchart TD
   H -->|重复| I["返回已创建的子项目"]
   H -->|新请求| J["事务创建 child ArtProject"]
   J --> K["复制 seed PromptVersion<br/>+ 完整有序 references"]
-  D --> L["复制 seed ArtVersion<br/>复用 artworkAssetId<br/>generationJobId=null"]
+  D --> L["复制 seed ArtVersion<br/>复用 artworkAssetId<br/>generationId=null"]
   K --> M["写入 ProjectFork<br/>root/parent/source"]
   L --> M
   M --> N["写 art_project.forked 审计"]

@@ -36059,8 +36059,15 @@
             "description": "编译提示词时的提示"
           },
           "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenerationRequest"
+              },
+              {
+                "$ref": "#/components/schemas/GenerationRequestArchive"
+              }
+            ],
             "nullable": true,
-            "$ref": "#/components/schemas/GenerationRequestDisplay",
             "description": "实际发送给模型的请求快照"
           },
           "requestHash": {
@@ -36132,7 +36139,7 @@
           "compiledWarnings": [],
           "request": {
             "schemaVersion": "generation-request/1",
-            "generationJobId": "gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ",
+            "generationId": "gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ",
             "artProjectId": "artp_01M8Y3K2DZZ6P18C5MEX4ANNW3",
             "promptVersionId": "pv_01M8Y3K2DZX53M72MPWVYD80P7",
             "baseArtVersionId": null,
@@ -39016,7 +39023,7 @@
               "compiledWarnings": [],
               "request": {
                 "schemaVersion": "generation-request/1",
-                "generationJobId": "gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ",
+                "generationId": "gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ",
                 "artProjectId": "artp_01M8Y3K2DZZ6P18C5MEX4ANNW3",
                 "promptVersionId": "pv_01M8Y3K2DZX53M72MPWVYD80P7",
                 "baseArtVersionId": null,
@@ -43293,7 +43300,7 @@
           }
         }
       },
-      "GenerationRequestDisplay": {
+      "GenerationRequest": {
         "type": "object",
         "properties": {
           "schemaVersion": {
@@ -43303,7 +43310,7 @@
             ],
             "description": "请求模型版本。取值：`generation-request/1` 生图请求版本。"
           },
-          "generationJobId": {
+          "generationId": {
             "type": "string",
             "pattern": "^gen_[0-9A-HJKMNP-TV-Z]{26}$",
             "description": "对应的生图任务 ID"
@@ -43696,12 +43703,12 @@
               "capabilities"
             ],
             "additionalProperties": false,
-            "description": "模型选择；旧记录可能缺失"
+            "description": "模型选择"
           }
         },
         "required": [
           "schemaVersion",
-          "generationJobId",
+          "generationId",
           "artProjectId",
           "promptVersionId",
           "baseArtVersionId",
@@ -43713,14 +43720,15 @@
           "count",
           "size",
           "seed",
-          "requestHash"
+          "requestHash",
+          "model"
         ],
         "additionalProperties": false,
         "title": "生图请求快照",
-        "description": "生图任务发送给模型的请求参数，用于历史记录展示",
+        "description": "生图任务发送给模型的请求参数，包含模型选择与生成参数",
         "example": {
           "schemaVersion": "generation-request/1",
-          "generationJobId": "gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ",
+          "generationId": "gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ",
           "artProjectId": "artp_01M8Y3K2DZZ6P18C5MEX4ANNW3",
           "promptVersionId": "pv_01M8Y3K2DZX53M72MPWVYD80P7",
           "baseArtVersionId": null,
@@ -43768,6 +43776,462 @@
               }
             }
           }
+        }
+      },
+      "GenerationRequestArchive": {
+        "type": "object",
+        "properties": {
+          "schemaVersion": {
+            "type": "string",
+            "enum": [
+              "generation-request/1"
+            ],
+            "description": "请求模型版本。取值：`generation-request/1` 生图请求版本。"
+          },
+          "generationJobId": {
+            "type": "string",
+            "pattern": "^gen_[0-9A-HJKMNP-TV-Z]{26}$",
+            "description": "对应的生图任务 ID（旧字段名）"
+          },
+          "artProjectId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "艺术项目 ID"
+          },
+          "promptVersionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "提示词版本 ID"
+          },
+          "baseArtVersionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "nullable": true,
+            "description": "作为修改起点的立绘版本 ID"
+          },
+          "providerConnectionId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "供应商连接 ID"
+          },
+          "promptContentHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "提示词内容哈希"
+          },
+          "compiled": {
+            "type": "object",
+            "properties": {
+              "prompt": {
+                "type": "string",
+                "maxLength": 2000000,
+                "description": "编译后的正向提示词"
+              },
+              "negativePrompt": {
+                "type": "string",
+                "maxLength": 1000000,
+                "description": "编译后的负向提示词"
+              },
+              "truncated": {
+                "type": "boolean",
+                "description": "是否因超出预算被截断"
+              },
+              "droppedBlockIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "maxItems": 500,
+                "description": "被丢弃的提示词块 ID"
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "maxItems": 50,
+                "description": "编译提示"
+              },
+              "promptLength": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "正向提示词字符数"
+              }
+            },
+            "required": [
+              "prompt",
+              "negativePrompt",
+              "truncated",
+              "droppedBlockIds",
+              "warnings",
+              "promptLength"
+            ],
+            "additionalProperties": false,
+            "description": "编译后的提示词快照"
+          },
+          "referenceAssetIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
+            },
+            "maxItems": 14,
+            "description": "实际发送的参考图资产 ID"
+          },
+          "references": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "full",
+                  "truncated",
+                  "ignored_no_image_input"
+                ],
+                "description": "参考图计划模式。取值：`none` 未提供参考图；`full` 参考图全部发送；`truncated` 超出预算，部分参考图未发送；`ignored_no_image_input` 模型不支持图片输入，参考图未发送。"
+              },
+              "requested": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "assetId": {
+                      "type": "string",
+                      "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$",
+                      "description": "参考图资产 ID"
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "prompt_version"
+                      ],
+                      "description": "参考来源。取值：`prompt_version` 来源固定为提示词版本。"
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "identity_reference",
+                        "style_reference",
+                        "outfit_reference",
+                        "color_reference",
+                        "background_reference",
+                        "pose_reference",
+                        "sketch",
+                        "texture",
+                        "other"
+                      ],
+                      "description": "参考用途。取值：`identity_reference` 角色身份参考；`style_reference` 画风参考；`outfit_reference` 服装参考；`color_reference` 配色参考；`background_reference` 背景参考；`pose_reference` 姿势参考；`sketch` 草图；`texture` 材质参考；`other` 其他用途。"
+                    },
+                    "note": {
+                      "type": "string",
+                      "maxLength": 1000,
+                      "description": "参考备注"
+                    },
+                    "weight": {
+                      "type": "number",
+                      "minimum": 0.1,
+                      "maximum": 2,
+                      "description": "参考权重"
+                    },
+                    "locked": {
+                      "type": "boolean",
+                      "description": "是否锁定"
+                    },
+                    "sortOrder": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 100,
+                      "description": "排序序号"
+                    }
+                  },
+                  "required": [
+                    "assetId",
+                    "source",
+                    "role",
+                    "note",
+                    "weight",
+                    "locked",
+                    "sortOrder"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 14,
+                "description": "请求引用的全部参考图"
+              },
+              "sentAssetIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "maxItems": 14,
+                "description": "实际发送的参考图资产 ID"
+              },
+              "droppedAssetIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^ast_[0-9A-HJKMNP-TV-Z]{26}$"
+                },
+                "maxItems": 14,
+                "description": "被丢弃的参考图资产 ID"
+              },
+              "fingerprint": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$",
+                "description": "参考图计划指纹"
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "reference_budget_exceeded",
+                    "references_ignored_no_image_input"
+                  ],
+                  "description": "取值：`reference_budget_exceeded` 参考图数量超出预算；`references_ignored_no_image_input` 模型不支持图片输入，已忽略参考图。"
+                },
+                "maxItems": 1,
+                "description": "参考图警告"
+              }
+            },
+            "required": [
+              "mode",
+              "requested",
+              "sentAssetIds",
+              "droppedAssetIds",
+              "fingerprint",
+              "warnings"
+            ],
+            "additionalProperties": false,
+            "description": "参考图计划"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 15,
+            "description": "生成张数"
+          },
+          "size": {
+            "type": "string",
+            "pattern": "^(1K|1\\.5K|2K|3K|4K|\\d{3,4}x\\d{3,4})$",
+            "description": "图像尺寸档位"
+          },
+          "seed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "nullable": true,
+            "description": "随机种子"
+          },
+          "requestHash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "请求哈希"
+          },
+          "model": {
+            "type": "object",
+            "properties": {
+              "providerConnectionId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "description": "供应商连接 ID"
+              },
+              "modelId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "description": "模型 ID"
+              },
+              "adapter": {
+                "type": "string",
+                "enum": [
+                  "openai-compatible",
+                  "seedream",
+                  "mock"
+                ],
+                "description": "供应商适配器。取值：`openai-compatible` OpenAI 兼容协议；`seedream` 火山 Seedream；`mock` 测试用模拟实现。"
+              },
+              "capabilities": {
+                "type": "object",
+                "properties": {
+                  "schemaVersion": {
+                    "type": "string",
+                    "enum": [
+                      "provider-capabilities/1"
+                    ],
+                    "description": "能力声明版本。取值：`provider-capabilities/1` 供应商能力声明版本。"
+                  },
+                  "chat": {
+                    "type": "object",
+                    "properties": {
+                      "maxImages": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 32,
+                        "description": "单次请求最多接收的图片数"
+                      },
+                      "maxPromptChars": {
+                        "type": "integer",
+                        "minimum": 1000,
+                        "maximum": 1000000,
+                        "description": "提示词最大字符数"
+                      },
+                      "supportsVision": {
+                        "type": "boolean",
+                        "description": "是否支持视觉输入"
+                      },
+                      "maxOutputTokens": {
+                        "type": "integer",
+                        "exclusiveMinimum": true,
+                        "minimum": 0,
+                        "maximum": 1000000
+                      },
+                      "contextWindowTokens": {
+                        "type": "integer",
+                        "exclusiveMinimum": true,
+                        "minimum": 0,
+                        "maximum": 10000000
+                      }
+                    },
+                    "required": [
+                      "maxImages",
+                      "maxPromptChars",
+                      "supportsVision"
+                    ],
+                    "additionalProperties": false,
+                    "description": "对话能力；非对话模型为 null 或缺失"
+                  },
+                  "image": {
+                    "type": "object",
+                    "properties": {
+                      "maxReferenceImages": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 32,
+                        "description": "最多参考图数量"
+                      },
+                      "maxPromptChars": {
+                        "type": "integer",
+                        "minimum": 1000,
+                        "maximum": 1000000,
+                        "description": "提示词最大字符数"
+                      },
+                      "supportsNegativePrompt": {
+                        "type": "boolean",
+                        "description": "是否支持负向提示词"
+                      },
+                      "supportsWeightSyntax": {
+                        "type": "boolean",
+                        "description": "是否支持权重语法"
+                      },
+                      "supportsSeed": {
+                        "type": "boolean",
+                        "description": "是否支持随机种子"
+                      },
+                      "maxCount": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 15,
+                        "description": "单次最多生成张数"
+                      },
+                      "sizes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^(1K|1\\.5K|2K|3K|4K|\\d{3,4}x\\d{3,4})$"
+                        },
+                        "minItems": 1,
+                        "maxItems": 64,
+                        "description": "支持的尺寸档位"
+                      }
+                    },
+                    "required": [
+                      "maxReferenceImages",
+                      "maxPromptChars",
+                      "supportsNegativePrompt",
+                      "supportsWeightSyntax",
+                      "supportsSeed",
+                      "maxCount",
+                      "sizes"
+                    ],
+                    "additionalProperties": false,
+                    "description": "图像生成能力；非生图模型为 null 或缺失"
+                  }
+                },
+                "required": [
+                  "schemaVersion"
+                ],
+                "additionalProperties": false,
+                "description": "模型能力声明"
+              }
+            },
+            "required": [
+              "providerConnectionId",
+              "modelId",
+              "adapter",
+              "capabilities"
+            ],
+            "additionalProperties": false,
+            "description": "模型选择；归档记录可能缺失"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "generationJobId",
+          "artProjectId",
+          "promptVersionId",
+          "baseArtVersionId",
+          "providerConnectionId",
+          "promptContentHash",
+          "compiled",
+          "referenceAssetIds",
+          "references",
+          "count",
+          "size",
+          "seed",
+          "requestHash"
+        ],
+        "additionalProperties": false,
+        "title": "归档的生图请求快照",
+        "description": "升级前缺少模型依据的生图请求，保留原始字节只读归档，仅用于历史展示",
+        "example": {
+          "schemaVersion": "generation-request/1",
+          "generationJobId": "gen_01M8Y3K2E0ET45Z7SZNAH53ZDZ",
+          "artProjectId": "artp_01M8Y3K2DZZ6P18C5MEX4ANNW3",
+          "promptVersionId": "pv_01M8Y3K2DZX53M72MPWVYD80P7",
+          "baseArtVersionId": null,
+          "providerConnectionId": "conn_01M8Y3K2E0X2VTBYC65HKDH11Y",
+          "promptContentHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "compiled": {
+            "prompt": "银发齐肩短发的少女，穿深蓝便利店制服，雨夜便利店，冷色调",
+            "negativePrompt": "多余的手指",
+            "truncated": false,
+            "droppedBlockIds": [],
+            "warnings": [],
+            "promptLength": 33
+          },
+          "referenceAssetIds": [],
+          "references": {
+            "mode": "none",
+            "requested": [],
+            "sentAssetIds": [],
+            "droppedAssetIds": [],
+            "fingerprint": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "warnings": []
+          },
+          "count": 4,
+          "size": "2K",
+          "seed": 123456,
+          "requestHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         }
       },
       "ReferencePlan": {

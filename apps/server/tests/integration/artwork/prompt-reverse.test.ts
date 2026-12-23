@@ -208,7 +208,6 @@ describe('prompt reverse', () => {
           return mock.generate(request, context)
         }
       })
-
       const created = await enqueueReverse(ctx, project.id, connection.id, 'reverse-timeout-0001')
       await waitForRun(ctx, created.json<{ runId: string }>().runId)
 
@@ -369,7 +368,6 @@ describe('prompt reverse', () => {
       expect(created.headers.location).toBe(`/api/v1/agent-runs/${runId}`)
       expect(await waitForRun(ctx, runId)).toMatchObject({ status: 'completed' })
       const { reverseResultId } = await resultFromRun(ctx, runId)
-
       const detail = await ctx.app.inject({
         method: 'GET',
         url: `/api/v1/prompt-reverse-results/${reverseResultId}`,
@@ -383,8 +381,10 @@ describe('prompt reverse', () => {
           negativeBlocks: Array<{ requirementRefs: string[] }>
         }
       }>()
+      const derivedBody = result.state as unknown as { fullPrompt: string }
       expect(result.status).toBe('ready')
       expect(result.contentHash).toMatch(/^[0-9a-f]{64}$/)
+      expect(derivedBody.fullPrompt).toMatch(/银白长发的蓝眼少女.*清爽赛璐璐.*避免写实皮肤/s)
       expect(
         result.state.blocks.some((block) => block.locked && block.requirementRefs.includes('req_identity'))
       ).toBe(true)
