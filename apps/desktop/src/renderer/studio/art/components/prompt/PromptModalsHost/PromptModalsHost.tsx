@@ -7,7 +7,7 @@ import type {
   PromptVersionDto,
   PromptWorkspaceDto
 } from '@studio/api'
-import { Button, Modal, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Modal, Banner } from '@agent2live/ui-kit'
 import type {
   AiJobRoutingController,
   PromptModalsController,
@@ -129,7 +129,7 @@ export const PromptModalsHost: React.FC<PromptModalsHostProps> = ({
       <p>当前有未保存的提示词修改。</p>
       {versionError ? (
         <div>
-          <InlineNotice tone="danger">{versionError}</InlineNotice>
+          <Banner tone="danger">{versionError}</Banner>
         </div>
       ) : null}
       <div className={styles['modal-actions']!}>

@@ -1,7 +1,7 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, ChatMessage, InlineNotice, useNotification } from '@agent2live/ui-kit'
+import { Button, ChatMessage, Banner, useNotification } from '@agent2live/ui-kit'
 import {
   isTerminalRunStatus,
   type AgentRunStatus,
@@ -212,9 +212,7 @@ const LayerCandidateCard: React.FC<LayerCandidateCardProps> = ({
       </header>
       <p className={styles.candidateSummary}>{summary ?? candidate.intent}</p>
       {notice !== null ? (
-        <InlineNotice tone={review.stale || failureReason !== null ? 'warning' : 'danger'}>
-          {notice}
-        </InlineNotice>
+        <Banner tone={review.stale || failureReason !== null ? 'warning' : 'danger'}>{notice}</Banner>
       ) : null}
       <CandidateActions
         candidate={candidate}

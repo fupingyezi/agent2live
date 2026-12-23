@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import type { ProviderConnectionDto } from '@studio/api'
 import { ApiError } from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel, preferredModel } from '@studio/providers'
-import { Button, Modal, EmptyState, Field, InlineNotice, Select } from '@agent2live/ui-kit'
+import { Button, Modal, EmptyState, Field, Banner, Select } from '@agent2live/ui-kit'
 import type { BoardExpressionRetryAction } from '@agent2live/contracts'
 import { startLive2DBoardGeneration } from '../../../api/mutations'
 import styles from './BoardGenerationModal.module.scss'
@@ -180,7 +180,7 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
         <EmptyState title="正在加载图像模型" description="正在读取已启用的模型连接。" />
       ) : providersError !== null ? (
         <div>
-          <InlineNotice tone="danger">{providersError}</InlineNotice>
+          <Banner tone="danger">{providersError}</Banner>
         </div>
       ) : imageProviders.length === 0 ? (
         <EmptyState
@@ -232,7 +232,7 @@ export const BoardGenerationModal: React.FC<BoardGenerationModalProps> = ({
 
           {error !== null ? (
             <div>
-              <InlineNotice tone="danger">{error}</InlineNotice>
+              <Banner tone="danger">{error}</Banner>
             </div>
           ) : null}
         </div>

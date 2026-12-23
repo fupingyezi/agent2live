@@ -286,7 +286,7 @@ Live2D model
 | 区域             | 优先复用                                                                    | 新增业务组合                               |
 | ---------------- | --------------------------------------------------------------------------- | ------------------------------------------ |
 | 页头、按钮、列表 | `StudioPageTopbar`、`Button`、`Card`、`ListItem`、`Avatar`、`Badge`         | `PetListItem`                              |
-| 设置             | `Slider`、`Switch`、`Disclosure`、`InlineNotice`                            | `PetSettingsGroup`                         |
+| 设置             | `Slider`、`Switch`、`Disclosure`、`Banner`                                  | `PetSettingsGroup`                         |
 | 创建/替换        | `Modal`、`ConfirmModal`、`RadioGroup`、`FileDropZone`                       | `CreatePetModal`、`ConfirmReplacePetModal` |
 | 对话             | `AgentChat`、`ChatPanel`、`ChatMessage`、`ChatComposer`、`AgentModelSelect` | `ConversationPanel`                        |
 | 任务             | `StatusPill`、`ScrollArea`                                                  | `TaskItem`、`WorkingStatusBar`             |

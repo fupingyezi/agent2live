@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { MaterialRole, PromptInputMaterialDto, PromptSpecV2 } from '@studio/api'
 import { getArtProject, getCharacter, getPromptWorkspace, queryKeys } from '@studio/api'
 import { StudioPageTopbar, StudioError, StudioLoading } from '@studio/components'
-import { Button, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
+import { Button, Banner, type EmptyProps } from '@agent2live/ui-kit'
 import characterEmptyArt from '@studio/assets/empty-states/character-empty.png'
 import { useAssetUrl } from '@studio/hooks'
 import styles from './CharacterCreatedPage.module.scss'
@@ -186,12 +186,12 @@ export const CharacterCreatedPage: React.FC<EmptyProps> = () => {
           <div className="created-ai-warning-stack">
             {textWarningMessage ? (
               <div data-testid="text-warning">
-                <InlineNotice tone="warning">{textWarningMessage}</InlineNotice>
+                <Banner tone="warning">{textWarningMessage}</Banner>
               </div>
             ) : null}
             {aiWarningMessage ? (
               <div data-testid="ai-warning">
-                <InlineNotice tone="warning">{aiWarningMessage}</InlineNotice>
+                <Banner tone="warning">{aiWarningMessage}</Banner>
               </div>
             ) : null}
           </div>

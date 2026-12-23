@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, EmptyState, InlineNotice } from '@agent2live/ui-kit'
+import { Button, EmptyState, Banner } from '@agent2live/ui-kit'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { PetListItem, type CreatePetMode, type PetDto } from '@studio/pets'
 import { StudioError, StudioLoading, StudioPageTopbar } from '@studio/components'
@@ -33,7 +33,7 @@ export const PetsPageContent: React.FC<PetsPageContentProps> = ({
       }
     />
     <div className={`studio-page ${styles.page}`}>
-      {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
+      {error === null ? null : <Banner tone="danger">{error}</Banner>}
       {query.isPending ? <StudioLoading label="正在加载桌宠…" /> : null}
       {query.isError ? <StudioError error={query.error} onRetry={() => void query.refetch()} /> : null}
       {query.isSuccess && pets.length === 0 ? (

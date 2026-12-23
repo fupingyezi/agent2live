@@ -1,13 +1,5 @@
 import React from 'react'
-import {
-  Button,
-  InlineNotice,
-  ProgressBar,
-  Spinner,
-  Thumbnail,
-  Toggle,
-  useNotification
-} from '@agent2live/ui-kit'
+import { Button, Banner, ProgressBar, Spinner, Thumbnail, Toggle, useNotification } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import type { Live2DEditRunDto } from '../../../api/types'
 import {
@@ -224,7 +216,7 @@ export const LayerReviewCanvas: React.FC<LayerReviewCanvasProps> = ({
       <div className={styles.frame} data-testid="layer-review-frame" data-mode={mode}>
         {failed ? (
           <div className={styles.failureOverlay}>
-            <InlineNotice tone="danger">{failureMessage}</InlineNotice>
+            <Banner tone="danger">{failureMessage}</Banner>
             <p className={styles.failureNote}>错误信息已保留，可在任务详情查看。</p>
           </div>
         ) : (

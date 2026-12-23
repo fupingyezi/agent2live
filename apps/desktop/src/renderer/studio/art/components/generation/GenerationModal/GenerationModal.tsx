@@ -16,7 +16,7 @@ import {
   Modal,
   EmptyState,
   Field,
-  InlineNotice,
+  Banner,
   Select,
   StatusPill,
   Switch,
@@ -305,7 +305,7 @@ export const GenerationModal: React.FC<GenerationModalProps> = ({
         <EmptyState title="正在加载图像模型" description="正在读取已启用的模型连接。" />
       ) : providersError ? (
         <div>
-          <InlineNotice tone="danger">{providersError}</InlineNotice>
+          <Banner tone="danger">{providersError}</Banner>
         </div>
       ) : imageProviders.length === 0 ? (
         <EmptyState
@@ -443,12 +443,10 @@ export const GenerationModal: React.FC<GenerationModalProps> = ({
             )}
           </Field>
 
-          {promptQuery.isError ? (
-            <InlineNotice tone="danger">提示词版本加载失败，请关闭后重试。</InlineNotice>
-          ) : null}
+          {promptQuery.isError ? <Banner tone="danger">提示词版本加载失败，请关闭后重试。</Banner> : null}
           {localError ? (
             <div>
-              <InlineNotice tone="danger">{localError}</InlineNotice>
+              <Banner tone="danger">{localError}</Banner>
             </div>
           ) : null}
         </div>

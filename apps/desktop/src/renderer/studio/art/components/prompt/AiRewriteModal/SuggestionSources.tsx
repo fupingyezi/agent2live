@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Button, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Banner } from '@agent2live/ui-kit'
 import type { PromptSuggestionDto } from '@studio/api'
 
 interface SuggestionSourcesProps {
@@ -20,9 +20,7 @@ export const SuggestionSources: React.FC<SuggestionSourcesProps> = ({ suggestion
   }
   return (
     <>
-      {suggestion.warnings.length > 0 && (
-        <InlineNotice tone="info">{suggestion.warnings.join(' ')}</InlineNotice>
-      )}
+      {suggestion.warnings.length > 0 && <Banner tone="info">{suggestion.warnings.join(' ')}</Banner>}
       {(webSources.length > 0 || fileSources.length > 0) && (
         <section aria-label="查证来源">
           <strong>查证来源</strong>
@@ -38,7 +36,7 @@ export const SuggestionSources: React.FC<SuggestionSourcesProps> = ({ suggestion
               {file.name} / {file.path} · 第 {file.line} 行
             </div>
           ))}
-          {failed && <InlineNotice tone="danger">无法打开来源，请检查浏览器设置。</InlineNotice>}
+          {failed && <Banner tone="danger">无法打开来源，请检查浏览器设置。</Banner>}
         </section>
       )}
     </>

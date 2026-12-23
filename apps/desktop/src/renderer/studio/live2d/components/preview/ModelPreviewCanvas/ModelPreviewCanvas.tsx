@@ -1,6 +1,6 @@
 import React from 'react'
 import { destroyStage, loadLive2DModel, type LoadedLive2D } from '@agent2live/live2d-runtime'
-import { Button, InlineNotice, Spinner } from '@agent2live/ui-kit'
+import { Button, Banner, Spinner } from '@agent2live/ui-kit'
 import styles from './ModelPreviewCanvas.module.scss'
 
 export interface ModelPreviewCanvasProps {
@@ -109,19 +109,19 @@ export const ModelPreviewCanvas: React.FC<ModelPreviewCanvasProps> = ({ modelUrl
       ) : null}
       {missingCore ? (
         <div className={styles.overlay}>
-          <InlineNotice tone="warning">
+          <Banner tone="warning">
             <div>
               <p>缺少 Cubism Core，模型预览暂不可用。</p>
               <Button size="sm" busy={importingCore} onClick={selectCore}>
                 选择 Cubism Core 文件
               </Button>
             </div>
-          </InlineNotice>
+          </Banner>
         </div>
       ) : null}
       {status === 'error' && loadError !== null ? (
         <div className={styles.overlay}>
-          <InlineNotice tone="danger">模型预览加载失败：{loadError}</InlineNotice>
+          <Banner tone="danger">模型预览加载失败：{loadError}</Banner>
         </div>
       ) : null}
     </section>

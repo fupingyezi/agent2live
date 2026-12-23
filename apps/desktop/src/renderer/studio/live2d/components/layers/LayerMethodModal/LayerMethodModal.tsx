@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Modal, Field, InlineNotice, Select, Switch, TextField } from '@agent2live/ui-kit'
+import { Button, Modal, Field, Banner, Select, Switch, TextField } from '@agent2live/ui-kit'
 import type { Live2DDecomposeProviderConfig, Live2DDecomposeRunProviderMode } from '@agent2live/contracts'
 import styles from '../layer-components.module.scss'
 import {
@@ -330,9 +330,7 @@ export const LayerMethodModal: React.FC<LayerMethodModalProps> = ({
           </>
         ) : null}
 
-        {(settingsError ?? error) ? (
-          <InlineNotice tone="danger">{settingsError ?? error}</InlineNotice>
-        ) : null}
+        {(settingsError ?? error) ? <Banner tone="danger">{settingsError ?? error}</Banner> : null}
       </div>
     </Modal>
   )

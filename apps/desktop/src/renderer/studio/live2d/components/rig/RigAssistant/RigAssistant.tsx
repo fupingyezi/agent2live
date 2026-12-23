@@ -1,14 +1,7 @@
 import React from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Button,
-  ChatMessage,
-  InlineNotice,
-  StatusPill,
-  useNotification,
-  type StatusTone
-} from '@agent2live/ui-kit'
+import { Button, ChatMessage, Banner, StatusPill, useNotification, type StatusTone } from '@agent2live/ui-kit'
 import {
   isTerminalRunStatus,
   live2dRigAgentProposalSchema,
@@ -134,7 +127,7 @@ const RigCandidateCard: React.FC<RigCandidateCardProps> = ({
         </div>
       ) : null}
       {blockReason !== null && candidate.status === 'preview_ready' ? (
-        <InlineNotice tone="warning">{blockReason}</InlineNotice>
+        <Banner tone="warning">{blockReason}</Banner>
       ) : null}
       {blockReason === null ? <p className={styles.muted}>等待接受，当前模型尚未改变。</p> : null}
       <div className={styles.row}>

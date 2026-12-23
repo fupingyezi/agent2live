@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, InlineNotice, Tag, type TagTone } from '@agent2live/ui-kit'
+import { Button, Banner, Tag, type TagTone } from '@agent2live/ui-kit'
 import type { FacialExpressionResultStatus, Live2DLayerDocumentState } from '@agent2live/contracts'
 import { useAssetUrl } from '@studio/hooks'
 import type { Live2DDocumentDto, Live2DEditRunDto, Live2DFacialExpressionResultDto } from '../../../api/types'
@@ -275,10 +275,8 @@ export const FacialExpressionPanel: React.FC<FacialExpressionPanelProps> = ({
             {nextStep !== null && nextStep !== item.reason ? (
               <p className={styles.candidateSummary}>{nextStep}</p>
             ) : null}
-            {stale ? <InlineNotice tone="warning">改动已过期，请重新生成。</InlineNotice> : null}
-            {blockedReason !== null ? (
-              <InlineNotice tone="danger">{`${blockedReason}改动未保存。`}</InlineNotice>
-            ) : null}
+            {stale ? <Banner tone="warning">改动已过期，请重新生成。</Banner> : null}
+            {blockedReason !== null ? <Banner tone="danger">{`${blockedReason}改动未保存。`}</Banner> : null}
             {facts.hiddenIds.length > 0 || facts.shownIds.length > 0 ? (
               <div className={styles.facialLayerLists} data-testid={`facial-layers-${item.actionKey}`}>
                 {facts.hiddenIds.length > 0 ? (

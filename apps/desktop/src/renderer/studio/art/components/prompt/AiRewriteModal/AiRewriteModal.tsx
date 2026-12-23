@@ -17,7 +17,7 @@ import {
   Modal,
   EmptyState,
   Field,
-  InlineNotice,
+  Banner,
   ProgressBar,
   Select,
   StatusPill,
@@ -421,9 +421,9 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
     >
       <div className={styles['wb3-modal-stack']!}>
         {providersError ? (
-          <InlineNotice tone="danger">{providersError}</InlineNotice>
+          <Banner tone="danger">{providersError}</Banner>
         ) : providersLoading ? (
-          <InlineNotice tone="info">正在加载模型连接…</InlineNotice>
+          <Banner tone="info">正在加载模型连接…</Banner>
         ) : chatProviders.length === 0 ? (
           <EmptyState title="没有可用的聊天模型" description="在设置中添加并启用一个聊天连接。" />
         ) : (
@@ -474,15 +474,15 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
 
         {failed ? (
           <div>
-            <InlineNotice tone="danger">
+            <Banner tone="danger">
               模型这次没有返回：{run?.errorCode ?? '连接超时'}。没有写入任何改动。
-            </InlineNotice>
+            </Banner>
           </div>
         ) : null}
 
         {noResult ? (
           <div>
-            <InlineNotice tone="danger">任务结束但没有返回建议，请重试。</InlineNotice>
+            <Banner tone="danger">任务结束但没有返回建议，请重试。</Banner>
           </div>
         ) : null}
 
@@ -528,12 +528,12 @@ export const AiRewriteModal: React.FC<AiRewriteModalProps> = ({
 
         {suggestionQuery.isError && !noResult ? (
           <div>
-            <InlineNotice tone="danger">建议加载失败，请关闭后重试。</InlineNotice>
+            <Banner tone="danger">建议加载失败，请关闭后重试。</Banner>
           </div>
         ) : null}
         {localError ? (
           <div>
-            <InlineNotice tone="danger">{localError}</InlineNotice>
+            <Banner tone="danger">{localError}</Banner>
           </div>
         ) : null}
       </div>

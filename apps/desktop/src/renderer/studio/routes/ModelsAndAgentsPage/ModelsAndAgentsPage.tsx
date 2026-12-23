@@ -8,7 +8,7 @@ import {
   Button,
   ConfirmModal,
   Field,
-  InlineNotice,
+  Banner,
   Input,
   Menu,
   Modal,
@@ -551,8 +551,8 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
       }
     >
       <div data-testid="models-and-agents-page">
-        {notice ? <InlineNotice tone="success">{notice}</InlineNotice> : null}
-        {pageError ? <InlineNotice tone="danger">{pageError}</InlineNotice> : null}
+        {notice ? <Banner tone="success">{notice}</Banner> : null}
+        {pageError ? <Banner tone="danger">{pageError}</Banner> : null}
 
         {tab === 'models' ? (
           <div
@@ -705,7 +705,7 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
       >
         {draft ? (
           <div className={styles.form!}>
-            {configError ? <InlineNotice tone="danger">{configError}</InlineNotice> : null}
+            {configError ? <Banner tone="danger">{configError}</Banner> : null}
             <Field label="显示名称">
               <Input value={draft.name} onValueChange={(name) => setDraft({ ...draft, name })} />
             </Field>

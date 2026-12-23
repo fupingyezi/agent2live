@@ -4,7 +4,7 @@ import {
   Button,
   CountBadge,
   EmptyState,
-  InlineNotice,
+  Banner,
   SectionHeader,
   StatusPill,
   SurfaceCard,
@@ -138,12 +138,12 @@ export const CharacterBackupPanel: React.FC<CharacterBackupPanelProps> = ({ char
 
         {notice ? (
           <div className={styles['backup-notice']!}>
-            <InlineNotice tone="success">{notice}</InlineNotice>
+            <Banner tone="success">{notice}</Banner>
           </div>
         ) : null}
         {error ? (
           <div className={styles['backup-notice']!}>
-            <InlineNotice tone="danger">{error}</InlineNotice>
+            <Banner tone="danger">{error}</Banner>
           </div>
         ) : null}
 
@@ -176,9 +176,9 @@ export const CharacterBackupPanel: React.FC<CharacterBackupPanelProps> = ({ char
                   <span className={styles['backup-meta']!}>{formatBytes(backup.fileSize)}</span>
                 </div>
                 {backup.errorCode ? (
-                  <InlineNotice tone="danger">
+                  <Banner tone="danger">
                     <code>{backup.errorCode}</code>
-                  </InlineNotice>
+                  </Banner>
                 ) : null}
                 {backup.status === 'succeeded' ? (
                   <Button

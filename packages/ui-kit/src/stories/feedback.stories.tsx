@@ -4,7 +4,6 @@ import { userEvent, within } from 'storybook/test'
 import {
   Banner,
   Button,
-  InlineNotice,
   Loading,
   NotificationProvider,
   ProgressBar,
@@ -30,7 +29,6 @@ export const BannerStates: Story = {
         <Banner tone="success">保存完成</Banner>
         <Banner tone="warning">请确认素材来源</Banner>
         <Banner tone="danger">同步失败</Banner>
-        <InlineNotice tone="warning">InlineNotice 兼容入口</InlineNotice>
       </StoryStack>
     </StoryPanel>
   )

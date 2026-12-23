@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Button, Modal, Field, InlineNotice, Textarea } from '@agent2live/ui-kit'
+import { Button, Modal, Field, Banner, Textarea } from '@agent2live/ui-kit'
 import styles from './FullPromptModal.module.scss'
 
 export interface FullPromptModalProps {
@@ -59,7 +59,7 @@ export const FullPromptModal: React.FC<FullPromptModalProps> = ({
         </Field>
         {error ? (
           <div>
-            <InlineNotice tone="danger">{error}</InlineNotice>
+            <Banner tone="danger">{error}</Banner>
           </div>
         ) : null}
       </div>

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import type { PetRuntimeDto } from '@agent2live/contracts'
 import { destroyStage, loadLive2DModel, resizeStage, type LoadedLive2D } from '@agent2live/live2d-runtime'
-import { InlineNotice, Spinner } from '@agent2live/ui-kit'
+import { Banner, Spinner } from '@agent2live/ui-kit'
 import styles from './PetPreview.module.scss'
 
 export interface PetPreviewProps {
@@ -88,7 +88,7 @@ export const PetPreview: React.FC<PetPreviewProps> = ({ runtime, onStatusChange 
       ) : null}
       {status === 'error' ? (
         <div className={styles.overlay}>
-          <InlineNotice tone="danger">模型预览加载失败。</InlineNotice>
+          <Banner tone="danger">模型预览加载失败。</Banner>
         </div>
       ) : null}
     </section>

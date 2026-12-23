@@ -1,6 +1,6 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
-import { Avatar, Button, InlineNotice, Input, Slider, Switch } from '@agent2live/ui-kit'
+import { Avatar, Button, Banner, Input, Slider, Switch } from '@agent2live/ui-kit'
 import type { ExternalTaskSource } from '@agent2live/contracts'
 import type { PetHookSourceStatus } from '@desktop/shared'
 import { useAssetUrl } from '@studio/hooks'
@@ -144,7 +144,7 @@ const RuntimeSettings: React.FC<PetSettingsFormProps> = (props) => (
       </SettingRow>
       {props.hookError === null ? null : (
         <div className={styles.hookNotice}>
-          <InlineNotice tone="danger">{props.hookError}</InlineNotice>
+          <Banner tone="danger">{props.hookError}</Banner>
         </div>
       )}
       {(['claude', 'codex'] as const).map((source) => (

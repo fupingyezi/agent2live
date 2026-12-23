@@ -11,7 +11,7 @@ import {
   Field,
   FileDropZone,
   Icon,
-  InlineNotice,
+  Banner,
   Select,
   StatusPill,
   Switch,
@@ -256,10 +256,10 @@ export const PromptReferenceEditor: React.FC<PromptReferenceEditorProps> = ({
 
       {error ? (
         <div>
-          <InlineNotice tone="danger">{error}</InlineNotice>
+          <Banner tone="danger">{error}</Banner>
         </div>
       ) : null}
-      <InlineNotice tone="info">参考图变化会随提示词保存为新的版本</InlineNotice>
+      <Banner tone="info">参考图变化会随提示词保存为新的版本</Banner>
     </section>
   )
 }

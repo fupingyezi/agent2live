@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { ArtProjectDto, ArtVersionDto, PromptVersionDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { formatDateTime, formatStage } from '@studio/format'
-import { Button, Modal, EmptyState, InlineNotice, KeyValueList } from '@agent2live/ui-kit'
+import { Button, Modal, EmptyState, Banner, KeyValueList } from '@agent2live/ui-kit'
 import { WorkbenchActionBar } from '../../components/WorkbenchActionBar'
 import { ART_SOURCE_LABELS } from '../../prompt-labels'
 import styles from './ArtVersionView.module.scss'
@@ -152,7 +152,7 @@ export const ArtVersionView: React.FC<ArtVersionViewProps> = ({
           </div>
           {error ? (
             <div>
-              <InlineNotice tone="danger">{error}</InlineNotice>
+              <Banner tone="danger">{error}</Banner>
             </div>
           ) : null}
           <Button variant="secondary" onClick={onBackToPrompt}>

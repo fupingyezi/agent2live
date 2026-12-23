@@ -6,7 +6,7 @@ import {
   Button,
   ConfirmModal,
   Icon,
-  InlineNotice,
+  Banner,
   Input,
   Menu,
   Modal,
@@ -533,7 +533,7 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
       }
     >
       <div data-testid="tools-and-skills-page">
-        {importError && !modalOpen ? <InlineNotice tone="danger">{importError}</InlineNotice> : null}
+        {importError && !modalOpen ? <Banner tone="danger">{importError}</Banner> : null}
         {query.isPending ? <StudioLoading label="正在加载桌宠资源…" /> : null}
         {query.isError ? <StudioError error={query.error} onRetry={() => void query.refetch()} /> : null}
         {groups ? (
@@ -590,7 +590,7 @@ export const ToolsAndSkillsPage: React.FC<EmptyProps> = () => {
         }
       >
         <div className={styles.import!}>
-          {importError ? <InlineNotice tone="danger">{importError}</InlineNotice> : null}
+          {importError ? <Banner tone="danger">{importError}</Banner> : null}
           {tab === 'skills' ? null : (
             <TabList
               variant="segmented"

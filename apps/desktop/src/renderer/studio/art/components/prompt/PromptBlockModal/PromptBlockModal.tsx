@@ -7,7 +7,7 @@ import {
   ConfirmModal,
   Modal,
   Field,
-  InlineNotice,
+  Banner,
   Switch,
   TextField,
   Textarea
@@ -224,12 +224,12 @@ export const PromptBlockModal: React.FC<PromptBlockModalProps> = ({
           </Field>
           {localError ? (
             <div>
-              <InlineNotice tone="danger">{localError}</InlineNotice>
+              <Banner tone="danger">{localError}</Banner>
             </div>
           ) : null}
           {error ? (
             <div>
-              <InlineNotice tone="danger">{error}</InlineNotice>
+              <Banner tone="danger">{error}</Banner>
             </div>
           ) : null}
         </div>

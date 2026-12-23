@@ -7,7 +7,7 @@ import {
   ConfirmModal,
   EmptyState,
   Icon,
-  InlineNotice,
+  Banner,
   SearchField,
   StatusPill,
   SurfaceCard,
@@ -364,7 +364,7 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
                   <p>「{pendingDelete.title}」及其全部美术项目、提示词与生成记录将一并删除，且无法撤销。</p>
                   {deleteError ? (
                     <div>
-                      <InlineNotice tone="danger">{deleteError}</InlineNotice>
+                      <Banner tone="danger">{deleteError}</Banner>
                     </div>
                   ) : null}
                 </>

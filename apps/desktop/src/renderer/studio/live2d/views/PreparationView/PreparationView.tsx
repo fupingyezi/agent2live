@@ -8,7 +8,6 @@ import {
   Button,
   ChatMessage,
   Icon,
-  InlineNotice,
   Menu,
   TabList,
   Thumbnail,
@@ -1245,12 +1244,12 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
             </footer>
             {assetMode === 'board' && boardExpressionFailures.length > 0 ? (
               <div className={styles.boardFailureNotice} data-testid="board-expression-failures">
-                <InlineNotice tone="warning">
+                <Banner tone="warning">
                   主图可用，表情未齐：
                   {boardExpressionFailures
                     .map((failure) => `${failure.label}（${failure.reason}）`)
                     .join('；')}
-                </InlineNotice>
+                </Banner>
                 <Button
                   variant="secondary"
                   size="sm"

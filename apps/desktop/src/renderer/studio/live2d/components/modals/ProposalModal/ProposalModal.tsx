@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Modal, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Modal, Banner } from '@agent2live/ui-kit'
 import type { BoardPromptDiff } from '../../../views/PreparationView/preparation-view'
 import styles from '../preparation-modals.module.scss'
 
@@ -89,7 +89,7 @@ export const ProposalModal: React.FC<ProposalModalProps> = ({
       ) : null}
       <div className={styles.diffScroll}>
         {diff.blocks.length === 0 ? (
-          <InlineNotice tone="info">提示词没有改动。</InlineNotice>
+          <Banner tone="info">提示词没有改动。</Banner>
         ) : (
           diff.blocks.map((block, index) => (
             <section

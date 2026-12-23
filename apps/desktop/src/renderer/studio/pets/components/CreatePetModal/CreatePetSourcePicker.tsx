@@ -1,5 +1,5 @@
 import React from 'react'
-import { FileDropZone, InlineNotice, Input, RadioGroup, Spinner } from '@agent2live/ui-kit'
+import { FileDropZone, Banner, Input, RadioGroup, Spinner } from '@agent2live/ui-kit'
 import { formatDateTime } from '@studio/format'
 import { useAssetUrl } from '@studio/hooks'
 import type { PetEligibleModelDto } from '../../api'
@@ -45,7 +45,7 @@ const Live2DModelPicker: React.FC<CreatePetSourcePickerProps> = ({ form }) => {
   return (
     <section className={styles.section} aria-label="Live2D 模型">
       {query.isPending ? <Spinner label="正在加载可交付模型" /> : null}
-      {query.isError ? <InlineNotice tone="danger">可交付模型加载失败，请稍后重试。</InlineNotice> : null}
+      {query.isError ? <Banner tone="danger">可交付模型加载失败，请稍后重试。</Banner> : null}
       {query.isSuccess ? (
         <RadioGroup
           ariaLabel="Live2D 模型列表"
@@ -99,6 +99,6 @@ export const CreatePetSourcePicker: React.FC<CreatePetSourcePickerProps> = ({ fo
       onValueChange={(value) => form.setMode(value === 'import' ? 'import' : 'live2d')}
     />
     {form.mode === 'live2d' ? <Live2DModelPicker form={form} /> : <ExternalModelPicker form={form} />}
-    {form.error === null ? null : <InlineNotice tone="danger">{form.error}</InlineNotice>}
+    {form.error === null ? null : <Banner tone="danger">{form.error}</Banner>}
   </>
 )

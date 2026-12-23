@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Field, InlineNotice, Select, Switch, TextField } from '@agent2live/ui-kit'
+import { Field, Banner, Select, Switch, TextField } from '@agent2live/ui-kit'
 import {
   FIXED_PROVIDER_PRESETS,
   getFixedProviderPreset,
@@ -240,7 +240,7 @@ export const ProviderConnectionEditor: React.FC<ProviderConnectionEditorProps> =
 
       {failure ? (
         <div data-testid="provider-form-error">
-          <InlineNotice tone="danger">{failure.message}</InlineNotice>
+          <Banner tone="danger">{failure.message}</Banner>
         </div>
       ) : null}
     </form>

@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type { ArtProjectDto, CharacterDto } from '@studio/api'
-import { Button, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Banner } from '@agent2live/ui-kit'
 import { StudioError, StudioLoading } from '@studio/components'
 import { useWorkbenchStore } from '../store'
 import {
@@ -193,7 +193,7 @@ export const ArtWorkbench: React.FC<ArtWorkbenchProps> = ({
   if (!workspace) {
     return (
       <section className={styles['workbench-loading']!}>
-        <InlineNotice tone="warning">工作区数据为空。刷新页面或重新打开项目。</InlineNotice>
+        <Banner tone="warning">工作区数据为空。刷新页面或重新打开项目。</Banner>
       </section>
     )
   }

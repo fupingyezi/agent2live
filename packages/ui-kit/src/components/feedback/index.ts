@@ -9,9 +9,6 @@ export { EmptyState } from './EmptyState'
 /** 可重试错误的统一状态展示。 */
 export { ErrorState } from './ErrorState'
 
-/** 页面或表单内的内联提示条。 */
-export { InlineNotice } from './InlineNotice'
-
 /** 页面内容上方的结论与去处提示。 */
 export { Banner } from './Banner'
 export type { BannerProps, BannerTone } from './Banner'

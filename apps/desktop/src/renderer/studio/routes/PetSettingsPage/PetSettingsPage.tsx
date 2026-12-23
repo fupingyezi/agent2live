@@ -1,7 +1,7 @@
 import React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft } from 'lucide-react'
-import { Button, ConfirmModal, Icon, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
+import { Button, ConfirmModal, Icon, Banner, type EmptyProps } from '@agent2live/ui-kit'
 import {
   ConfirmReplacePetModal,
   PetPreview,
@@ -185,8 +185,8 @@ const PetSettingsView: React.FC<PetSettingsViewProps> = ({
       <div className={styles.layout}>
         <PreviewPanel runtimeQuery={runtimeQuery} onPreviewStatusChange={onPreviewStatusChange} />
         <div>
-          {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
-          {notice === null ? null : <InlineNotice tone="warning">{notice}</InlineNotice>}
+          {error === null ? null : <Banner tone="danger">{error}</Banner>}
+          {notice === null ? null : <Banner tone="warning">{notice}</Banner>}
           <PetSettingsFormSection settings={settings} pet={pet} runtimeState={runtimeState} />
         </div>
       </div>

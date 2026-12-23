@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Button, Modal, Field, InlineNotice, TextField } from '@agent2live/ui-kit'
+import { Button, Modal, Field, Banner, TextField } from '@agent2live/ui-kit'
 import styles from './RenameModal.module.scss'
 
 export interface RenameModalProps {
@@ -54,7 +54,7 @@ export const RenameModal: React.FC<RenameModalProps> = ({
         </Field>
         {error ? (
           <div>
-            <InlineNotice tone="danger">{error}</InlineNotice>
+            <Banner tone="danger">{error}</Banner>
           </div>
         ) : null}
       </div>

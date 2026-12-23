@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft } from 'lucide-react'
-import { Button, Field, Icon, InlineNotice, Select, TextField, type EmptyProps } from '@agent2live/ui-kit'
+import { Button, Field, Icon, Banner, Select, TextField, type EmptyProps } from '@agent2live/ui-kit'
 import {
   PET_MEMORY_KINDS,
   PET_MEMORY_SOURCE_KINDS as PET_MEMORY_SOURCES,
@@ -136,7 +136,7 @@ const PetMemoryView: React.FC<PetMemoryViewProps> = ({ id, state }) => {
           </Icon>
         }
       />
-      {state.error === null ? null : <InlineNotice tone="danger">{state.error}</InlineNotice>}
+      {state.error === null ? null : <Banner tone="danger">{state.error}</Banner>}
       <div className={styles.filters}>
         <Field label="类型">
           <Select

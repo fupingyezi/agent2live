@@ -2,7 +2,7 @@ import React from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { UseQueryResult } from '@tanstack/react-query'
 import type { ArtProjectDto, ArtVersionDto, PromptVersionDto } from '@studio/api'
-import { Button, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Banner } from '@agent2live/ui-kit'
 import { StudioError, StudioLoading } from '@studio/components'
 import { live2dEntryHref } from '@studio/live2d'
 import { ArtVersionView } from '../ArtVersionView'
@@ -55,9 +55,7 @@ export const WorkbenchVersionPane: React.FC<WorkbenchVersionPaneProps> = ({
     <div className={styles['version-shell']!}>
       {versionsQuery.isError ? (
         <div className={styles['version-refetch-error']!} data-testid="wb3-version-refetch-error">
-          <InlineNotice tone="danger">
-            刷新当前立绘失败：{errorMessage(versionsQuery.error) ?? '请重试。'}
-          </InlineNotice>
+          <Banner tone="danger">刷新当前立绘失败：{errorMessage(versionsQuery.error) ?? '请重试。'}</Banner>
           <Button
             variant="secondary"
             size="sm"

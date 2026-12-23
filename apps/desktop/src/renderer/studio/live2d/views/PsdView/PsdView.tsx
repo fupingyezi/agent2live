@@ -2,7 +2,7 @@ import React from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { FileImage, FileX } from 'lucide-react'
-import { ActionBar, Button, InlineNotice, useNotification } from '@agent2live/ui-kit'
+import { ActionBar, Button, Banner, useNotification } from '@agent2live/ui-kit'
 import type {
   Live2DLayerDocumentItem,
   Live2DLayerDocumentState,
@@ -962,7 +962,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
                 onCancel={() => undefined}
               />
             ) : (
-              <InlineNotice tone="warning">改动内容无法读取，不能生成预览。</InlineNotice>
+              <Banner tone="warning">改动内容无法读取，不能生成预览。</Banner>
             )}
             <LayerStateSwitch
               confirmedStates={confirmedStates}

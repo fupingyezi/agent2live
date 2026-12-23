@@ -1,7 +1,7 @@
 import React from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft } from 'lucide-react'
-import { ChatMessage, Icon, InlineNotice, type EmptyProps } from '@agent2live/ui-kit'
+import { ChatMessage, Icon, Banner, type EmptyProps } from '@agent2live/ui-kit'
 import {
   AgentChat,
   AgentModelSelect,
@@ -54,7 +54,7 @@ const PetChatView: React.FC<PetChatViewProps> = ({ id, state }) => {
           </Icon>
         }
       />
-      {error === null ? null : <InlineNotice tone="danger">{error}</InlineNotice>}
+      {error === null ? null : <Banner tone="danger">{error}</Banner>}
       <div className={styles.meta}>
         <span>{pet.name}</span>
         <span>{personaName ?? '人格未读取'}</span>

@@ -1,6 +1,6 @@
 import React from 'react'
 import type { PromptSpecV2 } from '@studio/api'
-import { Button, Modal, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Modal, Banner } from '@agent2live/ui-kit'
 import { PromptReferenceEditor } from '../../PromptReferenceEditor'
 import styles from './ReferenceGalleryModal.module.scss'
 
@@ -44,7 +44,7 @@ export const ReferenceGalleryModal: React.FC<ReferenceGalleryModalProps> = ({
       {spec ? (
         <PromptReferenceEditor references={spec.materialRefs} disabled={readOnly} onChange={onChange} />
       ) : (
-        <InlineNotice tone="info">正在载入参考图…</InlineNotice>
+        <Banner tone="info">正在载入参考图…</Banner>
       )}
     </Modal>
   )

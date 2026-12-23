@@ -1,7 +1,7 @@
 import React from 'react'
 import type { ArtVersionDto } from '@studio/api'
 import { formatDateTime } from '@studio/format'
-import { Button, Modal, InlineNotice } from '@agent2live/ui-kit'
+import { Button, Modal, Banner } from '@agent2live/ui-kit'
 import type { Live2DProjectVersionDto } from '../../../api/types'
 import { resolveSourceSwitch, sourceSwitchRequest, type SourceSwitchDecision } from './source-switch'
 import styles from './SourceVersionModal.module.scss'
@@ -173,7 +173,7 @@ export const SourceVersionModal: React.FC<SourceVersionModalProps> = ({
         )}
         {error ? (
           <div>
-            <InlineNotice tone="danger">{error}</InlineNotice>
+            <Banner tone="danger">{error}</Banner>
           </div>
         ) : null}
       </div>

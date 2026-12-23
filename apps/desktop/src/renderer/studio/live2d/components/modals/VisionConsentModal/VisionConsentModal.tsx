@@ -1,5 +1,5 @@
 import React from 'react'
-import { Button, Modal, Field, InlineNotice, Select, Switch } from '@agent2live/ui-kit'
+import { Button, Modal, Field, Banner, Select, Switch } from '@agent2live/ui-kit'
 import type { ProviderConnectionDto } from '@studio/api'
 import styles from './VisionConsentModal.module.scss'
 
@@ -106,11 +106,11 @@ export const VisionConsentModal: React.FC<VisionConsentModalProps> = ({
       }
     >
       <div className={styles.modalBody}>
-        {error ? <InlineNotice tone="danger">{error}</InlineNotice> : null}
+        {error ? <Banner tone="danger">{error}</Banner> : null}
         {options.length === 0 ? (
-          <InlineNotice tone="warning">
+          <Banner tone="warning">
             没有启用的视觉模型。请先在设置中连接支持视觉的对话模型，或改用脚本审计。
-          </InlineNotice>
+          </Banner>
         ) : (
           <Field label="视觉模型">
             <Select

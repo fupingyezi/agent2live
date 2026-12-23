@@ -1,6 +1,6 @@
 import React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, InlineNotice, Select, Tag, useNotification } from '@agent2live/ui-kit'
+import { Button, Banner, Select, Tag, useNotification } from '@agent2live/ui-kit'
 import {
   FACIAL_PART_GROUP_IDS,
   type FacialPartGroupId,
@@ -142,9 +142,7 @@ export const FacialPartsEditor: React.FC<FacialPartsEditorProps> = ({
         {parts.saved ? <Tag tone="accent">已确认</Tag> : <Tag>自动识别</Tag>}
       </header>
       {parts.parts.blockers.length > 0 ? (
-        <InlineNotice tone="warning">
-          {parts.parts.blockers.map((blocker) => blocker.message).join('；')}
-        </InlineNotice>
+        <Banner tone="warning">{parts.parts.blockers.map((blocker) => blocker.message).join('；')}</Banner>
       ) : null}
       {FACIAL_PART_GROUP_IDS.map((groupId) => {
         const members = edits[groupId] ?? []

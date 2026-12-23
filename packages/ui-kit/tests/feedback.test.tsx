@@ -9,7 +9,6 @@ import {
   CountBadge,
   EmptyState,
   ErrorState,
-  InlineNotice,
   Loading,
   ProgressBar,
   Skeleton,
@@ -17,6 +16,7 @@ import {
   SurfaceCard,
   type EmptyProps
 } from '../src'
+import * as uiKit from '../src'
 
 const moduleUrl = import.meta.url
 
@@ -71,7 +71,7 @@ describe('feedback', () => {
     rerender(<Banner tone="danger">同步失败</Banner>)
     expect(screen.getByRole('alert')).toHaveTextContent('同步失败')
 
-    render(<InlineNotice tone="warning">素材尚未上传</InlineNotice>)
+    render(<Banner tone="warning">素材尚未上传</Banner>)
     expect(screen.getByRole('status')).toHaveTextContent('素材尚未上传')
   })
 
@@ -180,5 +180,11 @@ describe('feedback', () => {
       </SurfaceCard>
     )
     expect(screen.getByRole('link', { name: '角色卡片' })).toBeInTheDocument()
+  })
+})
+
+describe('retired exports', () => {
+  it('does not expose the inline notice wrapper', () => {
+    expect('InlineNotice' in uiKit).toBe(false)
   })
 })

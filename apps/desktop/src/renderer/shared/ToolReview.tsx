@@ -1,7 +1,7 @@
 import React from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import type { PendingToolReview } from '@agent2live/contracts'
-import { Modal, Button, InlineNotice } from '@agent2live/ui-kit'
+import { Modal, Button, Banner } from '@agent2live/ui-kit'
 import { ApiClient } from './http/client'
 import styles from './ToolReview.module.scss'
 
@@ -69,7 +69,7 @@ export const ToolReview: React.FC<{ petId?: string }> = ({ petId }) => {
       </p>
       <pre className={styles.preview}>{preview}</pre>
       {action.isError && action.variables?.id === id ? (
-        <InlineNotice tone="danger">审批未生效，请重试或检查运行状态。</InlineNotice>
+        <Banner tone="danger">审批未生效，请重试或检查运行状态。</Banner>
       ) : null}
     </Modal>
   )

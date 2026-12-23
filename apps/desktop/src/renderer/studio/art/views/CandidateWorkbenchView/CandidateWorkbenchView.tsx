@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import type { ArtVersionDto, GenerationDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { formatDateTime } from '@studio/format'
-import { Button, ConfirmModal, EmptyState, InlineNotice, ProgressBar } from '@agent2live/ui-kit'
+import { Button, ConfirmModal, EmptyState, Banner, ProgressBar } from '@agent2live/ui-kit'
 import { StudioLoading } from '@studio/components'
 import { CandidateGrid, GenerationParamsBar } from '../../components/generation'
 import { WorkbenchActionBar } from '../../components/WorkbenchActionBar'
@@ -112,7 +112,7 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
       <div className={styles['wb3-candidates-scroll']!}>
         {error ? (
           <div>
-            <InlineNotice tone="danger">{error}</InlineNotice>
+            <Banner tone="danger">{error}</Banner>
           </div>
         ) : null}
         {running ? (

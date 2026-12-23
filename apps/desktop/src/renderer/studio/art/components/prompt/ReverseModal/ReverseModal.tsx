@@ -4,16 +4,7 @@ import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import type { PromptDraftDto, PromptWorkspaceDto, ProviderConnectionDto } from '@studio/api'
 import { getPromptReverseResultByAgentRun, queryKeys, requestPromptReverse } from '@studio/api'
 import { connectionDisplayName, connectionModels, modelOptionLabel } from '@studio/providers'
-import {
-  Button,
-  Modal,
-  EmptyState,
-  Field,
-  InlineNotice,
-  ProgressBar,
-  Select,
-  StatusPill
-} from '@agent2live/ui-kit'
+import { Button, Modal, EmptyState, Field, Banner, ProgressBar, Select, StatusPill } from '@agent2live/ui-kit'
 import { ReverseReview } from '../../ReverseReview'
 import { runStreamHint } from '@studio/agent-run'
 import styles from './ReverseModal.module.scss'
@@ -209,9 +200,9 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
     >
       <div className={styles['wb3-modal-stack']!}>
         {providersError ? (
-          <InlineNotice tone="danger">{providersError}</InlineNotice>
+          <Banner tone="danger">{providersError}</Banner>
         ) : providersLoading ? (
-          <InlineNotice tone="info">正在加载模型连接…</InlineNotice>
+          <Banner tone="info">正在加载模型连接…</Banner>
         ) : available.length === 0 ? (
           <EmptyState
             title="没有可用的视觉聊天连接"
@@ -252,7 +243,7 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
           </>
         )}
 
-        {dirty ? <InlineNotice tone="warning">先保存或撤销未保存的提示词修改，再反推。</InlineNotice> : null}
+        {dirty ? <Banner tone="warning">先保存或撤销未保存的提示词修改，再反推。</Banner> : null}
 
         {activeJob ? (
           <ReverseRunBanner
@@ -266,13 +257,13 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
 
         {failed ? (
           <div>
-            <InlineNotice tone="danger">反推失败：{run?.errorCode ?? '未知错误'}</InlineNotice>
+            <Banner tone="danger">反推失败：{run?.errorCode ?? '未知错误'}</Banner>
           </div>
         ) : null}
 
         {noResult ? (
           <div>
-            <InlineNotice tone="danger">任务结束但没有返回反推结果，请重试。</InlineNotice>
+            <Banner tone="danger">任务结束但没有返回反推结果，请重试。</Banner>
           </div>
         ) : null}
 
@@ -292,12 +283,12 @@ export const ReverseModal: React.FC<ReverseModalProps> = ({
 
         {resultQuery.isError && !noResult ? (
           <div>
-            <InlineNotice tone="danger">反推结果加载失败，请关闭后重试。</InlineNotice>
+            <Banner tone="danger">反推结果加载失败，请关闭后重试。</Banner>
           </div>
         ) : null}
         {error ? (
           <div>
-            <InlineNotice tone="danger">{error}</InlineNotice>
+            <Banner tone="danger">{error}</Banner>
           </div>
         ) : null}
       </div>

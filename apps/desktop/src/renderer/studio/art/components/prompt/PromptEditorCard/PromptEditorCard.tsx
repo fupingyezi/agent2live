@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import type { PromptMaterialRef, PromptSpecV2 } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
-import { Button, ChipGroup, EmptyState, InlineNotice } from '@agent2live/ui-kit'
+import { Button, ChipGroup, EmptyState, Banner } from '@agent2live/ui-kit'
 import characterEmptyArt from '@studio/assets/empty-states/character-empty.png'
 import { MATERIAL_ROLE_LABELS } from '../../../prompt-labels'
 import {
@@ -164,10 +164,10 @@ export const PromptEditorCard: React.FC<PromptEditorCardProps> = ({
         {spec === null ? (
           promptVersionError ? (
             <div>
-              <InlineNotice tone="danger">{promptVersionError}</InlineNotice>
+              <Banner tone="danger">{promptVersionError}</Banner>
             </div>
           ) : (
-            <InlineNotice tone="info">正在载入提示词…</InlineNotice>
+            <Banner tone="info">正在载入提示词…</Banner>
           )
         ) : total === 0 ? (
           <EmptyState
@@ -204,7 +204,7 @@ export const PromptEditorCard: React.FC<PromptEditorCardProps> = ({
 
       {error ? (
         <div className={styles['wb3-card-error']!}>
-          <InlineNotice tone="danger">{error}</InlineNotice>
+          <Banner tone="danger">{error}</Banner>
         </div>
       ) : null}
 
