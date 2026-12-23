@@ -979,6 +979,7 @@ describe('live2d character board generation tool', () => {
         assetId: 'ast_board',
         width: 1024,
         height: 1536,
+        boardReferenceAssets: [],
         promptHash: PLAN_HASH,
         generationSeq: 4,
         providerVersion: 'mock-image/1'

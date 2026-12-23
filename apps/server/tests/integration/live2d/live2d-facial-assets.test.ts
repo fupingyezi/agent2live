@@ -320,7 +320,7 @@ function facialPrepareScript(input: {
 
 describe('facial part preparation reuse', () => {
   it('reuses a verified transparent part with zero image generation calls', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       const mainAsset = await uploadAsset(ctx, await solidPng(256, 256), 'main.png')
@@ -400,7 +400,7 @@ describe('facial part preparation reuse', () => {
   })
 
   it('extracts transparent line parts from an aligned full-face reference with zero image generation calls', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       const openContent = (assetId: string) => ctx.services.assets.openContent(assetId)
@@ -472,7 +472,7 @@ describe('facial part preparation reuse', () => {
   })
 
   it('blocks a repeated asset.generate call for an action with prepared parts before approval', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       const mainAsset = await uploadAsset(ctx, await solidPng(256, 256), 'main.png')
@@ -550,7 +550,7 @@ describe('facial part preparation reuse', () => {
 
 describe('facial part preparation validation', () => {
   it('rejects non-frozen, mismatched, wrong-size and stale references and invalid part assets', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       const mainAsset = await uploadAsset(ctx, await solidPng(256, 256), 'main.png')

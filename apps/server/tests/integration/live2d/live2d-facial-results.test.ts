@@ -111,7 +111,7 @@ async function waitForRunResults(
 
 describe('facial expression per-item results', () => {
   it('records each planned action outcome including missing, unauthorized and candidate results', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       await setFacialPreparation(ctx, fixture, {
@@ -208,7 +208,7 @@ describe('facial expression per-item results', () => {
   })
 
   it('marks duplicate model results for repair without writing candidates', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       await setFacialPreparation(ctx, fixture, { target: { expressions: [], mouthShapes: 'basic' } })
@@ -258,7 +258,7 @@ describe('facial expression per-item results', () => {
   })
 
   it('marks pending items failed when the run itself fails', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       await setFacialPreparation(ctx, fixture, { target: { expressions: [], mouthShapes: 'basic' } })
@@ -293,7 +293,7 @@ describe('facial expression per-item results', () => {
   })
 
   it('returns the same run for a repeated idempotency key with the same request', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       await setFacialPreparation(ctx, fixture, { target: { expressions: [], mouthShapes: 'basic' } })
@@ -386,7 +386,7 @@ describe('facial expression candidate dependencies', () => {
   }
 
   it('invalidates facial candidates when a base layer keeps its id but changes pixels', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const { fixture, closed, mouth } = await setupTwoCandidates(ctx)
       const current = ctx.services.live2dDocuments.get(fixture.documentId)
@@ -416,7 +416,7 @@ describe('facial expression candidate dependencies', () => {
   })
 
   it('accepts sibling facial candidates in reverse order', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const { fixture, closed, mouth } = await setupTwoCandidates(ctx)
       const before = ctx.services.live2dDocuments.get(fixture.documentId)
@@ -443,7 +443,7 @@ describe('facial expression candidate dependencies', () => {
   })
 
   it('keeps sibling candidates valid after one is accepted and invalidates them when groups are reconfirmed', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const { fixture, closed, mouth } = await setupTwoCandidates(ctx)
       const before = ctx.services.live2dDocuments.get(fixture.documentId)
@@ -502,7 +502,7 @@ describe('facial expression candidate dependencies', () => {
   })
 
   it('recovers a candidate linkage when the result row is missing and re-finalizes idempotently', async () => {
-    const ctx = await createTestApp({ facialFeatures: { workbench: true } })
+    const ctx = await createTestApp()
     try {
       const { fixture, runId, closed } = await setupTwoCandidates(ctx)
       await waitForRunResults(ctx, fixture.documentId, runId)

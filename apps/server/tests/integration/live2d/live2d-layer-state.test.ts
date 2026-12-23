@@ -1,12 +1,26 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA,
+  buildFacialExpressionPlan,
   isTerminalRunStatus,
   live2dLayerDocumentStateSchema,
+  sha256Hex,
   targetRequirementsSchema
 } from '@agent2live/contracts'
-import type { ChatProvider, ChatRequest, ChatResult, ChatToolCall } from '@agent2live/providers'
+import type {
+  ChatProvider,
+  ChatRequest,
+  ChatResult,
+  ChatToolCall,
+  ImageProvider
+} from '@agent2live/providers'
 import type { RequestIds } from '../../../src/platform/services/request-ids'
+import {
+  LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+  LIVE2D_LAYERS_STATE_ID
+} from '../../../src/domains/live2d/layers/agent-definitions'
+import { resolveChatSelection } from '../../../src/domains/live2d/preparation/planner'
+import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../../../src/domains/live2d/scope'
 import { createTestApp, type TestApp } from '../../helpers/app'
 import { png } from '../../helpers/files'
 import { seedLive2DM0, type Live2DM0Seed } from '../../helpers/seed-live2d-m0'
@@ -352,6 +366,304 @@ describe('live2d layer state run', () => {
       const afterAccept = ctx.services.live2dEditRuns.listForDocument(fixture.layersDocument.id)
       expect(afterAccept.find((candidate) => candidate.resultId === 'smile')).toBeUndefined()
       expect(afterAccept.find((candidate) => candidate.resultId === 'eyes.closed')?.status).toBe('accepted')
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+async function uploadLayerStateAsset(ctx: TestApp, name: string): Promise<string> {
+  const ingested = await ctx.services.assets.ingestUpload({
+    bytes: await png(64, 64, { r: 90, g: 100, b: 110 }),
+    declaredMime: 'image/png',
+    originalName: name,
+    requestId: IDS.requestId,
+    traceId: IDS.traceId
+  })
+  return ingested.asset.id
+}
+
+function createImageConnection(ctx: TestApp): void {
+  ctx.services.providerConnections.create(
+    {
+      label: 'Mock image',
+      kind: 'image',
+      adapter: 'mock',
+      enabled: true,
+      capabilities: {
+        schemaVersion: 'provider-capabilities/1',
+        image: {
+          maxReferenceImages: 4,
+          maxPromptChars: 20_000,
+          supportsNegativePrompt: false,
+          supportsWeightSyntax: false,
+          supportsSeed: true,
+          maxCount: 4,
+          sizes: ['512x512']
+        }
+      }
+    },
+    IDS
+  )
+}
+
+function allowNetworkPermission(ctx: TestApp): void {
+  ctx.db.prepare("update permission_policies set decision = 'allow' where capability = 'network'").run()
+}
+
+function installImageProvider(ctx: TestApp) {
+  const provider: ImageProvider = {
+    kind: 'image',
+    async generate() {
+      const bytes = await png(64, 64, { r: 20, g: 40, b: 60 })
+      return {
+        model: 'mock-image/1',
+        providerRequestId: null,
+        images: [{ data: bytes, mimeType: 'image/png', sha256: sha256Hex(bytes), width: 64, height: 64 }]
+      }
+    }
+  }
+  return vi.spyOn(ctx.services.providerRegistry, 'image').mockResolvedValue(provider)
+}
+
+/** 轮询运行终态，同时自动批准挂起的工具审批，便于验证审批之后的工具执行。 */
+async function settleRunWithApprovals(ctx: TestApp, runId: string) {
+  return waitFor(async () => {
+    const pending = ctx.db
+      .prepare(
+        "select id from agent_approvals where run_id = ? and status = 'pending' order by created_at asc, id asc limit 1"
+      )
+      .get(runId) as { id: string } | undefined
+    if (pending !== undefined) {
+      await ctx.services.agent.harness.decideApproval(pending.id, 'approved')
+    }
+    const run = await ctx.services.agent.harness.getRun(runId)
+    return run !== null && isTerminalRunStatus(run.status) ? run : null
+  })
+}
+
+function generateAssetScript(input: {
+  generateArgs: Record<string, unknown>
+  onToolResults?: (tools: Array<{ text: string; value: Record<string, unknown> | null }>) => void
+}): ChatGenerate {
+  return (request) => {
+    const tools = toolMessages(request)
+    if (tools.length === 0) {
+      return chatResult('', [toolCall('generate-1', 'asset.generate', input.generateArgs)])
+    }
+    input.onToolResults?.(tools)
+    return chatResult(JSON.stringify({ schemaVersion: LIVE2D_LAYER_STATE_PROPOSAL_SCHEMA, results: [] }))
+  }
+}
+
+async function seedAllowlistContext(
+  ctx: TestApp,
+  options: { clearReferences?: boolean } = {}
+): Promise<{
+  seed: Live2DM0Seed
+  fixture: Awaited<ReturnType<typeof seedStateFixture>>
+  foreignAssetId: string
+}> {
+  const seed = await seedLive2DM0(ctx)
+  const fixture = await seedStateFixture(ctx, seed)
+  if (options.clearReferences === true) {
+    const preparation = ctx.services.live2dDocuments.get(seed.documentIds.preparation)
+    ctx.services.live2dDocuments.patch(
+      preparation.id,
+      { state: { ...preparation.state, boardReferenceAssets: [] } },
+      preparation.rowVersion,
+      IDS
+    )
+  }
+  await createChatConnection(ctx)
+  createImageConnection(ctx)
+  allowNetworkPermission(ctx)
+  const foreignAssetId = await uploadLayerStateAsset(ctx, 'foreign.png')
+  return { seed, fixture, foreignAssetId }
+}
+
+function installGenerateToolProvider(
+  ctx: TestApp,
+  documentId: string,
+  referenceAssetIds: string[]
+): () => string {
+  let toolResults = ''
+  installProvider(
+    ctx,
+    generateAssetScript({
+      generateArgs: {
+        documentId,
+        prompt: '生成闭眼线稿',
+        width: 64,
+        height: 64,
+        actionKey: 'eyes.closed',
+        referenceAssetIds
+      },
+      onToolResults: (tools) => {
+        toolResults = JSON.stringify(tools)
+      }
+    })
+  )
+  return () => toolResults
+}
+
+async function startFacialRun(
+  ctx: TestApp,
+  documentId: string,
+  rowVersion: number,
+  key: string
+): Promise<string> {
+  const response = await ctx.app.inject({
+    method: 'POST',
+    url: `/api/v1/live2d-documents/${documentId}/layer-state-runs`,
+    headers: { ...ctx.auth, 'idempotency-key': key },
+    payload: {
+      intent: '生成闭眼表情',
+      mode: 'facial_expressions',
+      basePose: { eyes: 'open', mouth: 'closed' },
+      expectedDocumentRowVersion: rowVersion
+    }
+  })
+  expect(response.statusCode).toBe(202)
+  return response.json<{ agentRunId: string }>().agentRunId
+}
+
+describe('layer state reference allowlist', () => {
+  it('rejects out-of-bounds asset.generate references before the image provider', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { fixture, foreignAssetId } = await seedAllowlistContext(ctx)
+      const toolResults = installGenerateToolProvider(ctx, fixture.layersDocument.id, [foreignAssetId])
+      const imageSpy = installImageProvider(ctx)
+      const runId = await startFacialRun(
+        ctx,
+        fixture.layersDocument.id,
+        fixture.layersDocument.rowVersion,
+        'allowlist-out-of-bounds'
+      )
+      const run = await settleRunWithApprovals(ctx, runId)
+      expect(run.status).toBe('completed')
+      expect(toolResults()).toContain('ASSET_INVALID')
+      expect(imageSpy).not.toHaveBeenCalled()
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('treats an empty frozen allowlist as no references allowed', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { fixture, foreignAssetId } = await seedAllowlistContext(ctx, { clearReferences: true })
+      const toolResults = installGenerateToolProvider(ctx, fixture.layersDocument.id, [foreignAssetId])
+      const imageSpy = installImageProvider(ctx)
+      const runId = await startFacialRun(
+        ctx,
+        fixture.layersDocument.id,
+        fixture.layersDocument.rowVersion,
+        'allowlist-empty'
+      )
+      const run = await settleRunWithApprovals(ctx, runId)
+      expect(run.status).toBe('completed')
+      expect(toolResults()).toContain('ASSET_INVALID')
+      expect(imageSpy).not.toHaveBeenCalled()
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('accepts an asset.generate reference listed in the frozen allowlist', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { fixture } = await seedAllowlistContext(ctx)
+      const toolResults = installGenerateToolProvider(ctx, fixture.layersDocument.id, [fixture.boardAsset.id])
+      const imageSpy = installImageProvider(ctx)
+      const runId = await startFacialRun(
+        ctx,
+        fixture.layersDocument.id,
+        fixture.layersDocument.rowVersion,
+        'allowlist-listed'
+      )
+      const run = await settleRunWithApprovals(ctx, runId)
+      expect(run.status).toBe('completed')
+      expect(toolResults()).not.toContain('ASSET_INVALID')
+      expect(imageSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      await ctx.close()
+    }
+  })
+})
+
+describe('layer state reference allowlist scope', () => {
+  it('rejects a facial plan run whose snapshot has no frozen allowlist', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { seed, fixture, foreignAssetId } = await seedAllowlistContext(ctx)
+      const toolResults = installGenerateToolProvider(ctx, fixture.layersDocument.id, [foreignAssetId])
+      const imageSpy = installImageProvider(ctx)
+      const selection = resolveChatSelection(ctx.services.providerConnections)
+      if (selection === null) throw new Error('chat selection is missing')
+      const facialPlan = buildFacialExpressionPlan({
+        entry: 'layers',
+        basePose: { eyes: 'open', mouth: 'closed' }
+      })
+      const run = await ctx.services.agent.harness.createRun({
+        definitionId: LIVE2D_LAYERS_STATE_ID,
+        definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+        scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: fixture.layersDocument.id },
+        context: {
+          projectVersionId: seed.live2dProjectVersionId,
+          documentId: fixture.layersDocument.id,
+          documentKind: 'layers',
+          intent: '生成闭眼表情',
+          source: 'agent',
+          boardReferenceAssets: [
+            {
+              assetId: fixture.boardAsset.id,
+              role: 'expression',
+              label: '闭眼参考',
+              expressionKey: 'eyes.closed'
+            }
+          ],
+          facialPlan,
+          facialPlanVersion: facialPlan.planVersion,
+          baseRowVersion: fixture.layersDocument.rowVersion,
+          baseContentHash: fixture.layersDocument.contentHash
+        },
+        provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
+        idempotencyKey: 'allowlist-missing'
+      })
+      const settled = await settleRunWithApprovals(ctx, run.id)
+      expect(settled.status).toBe('completed')
+      expect(toolResults()).toContain('ASSET_INVALID')
+      expect(imageSpy).not.toHaveBeenCalled()
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('rejects malformed frozen allowlist contexts before the run starts', async () => {
+    const ctx = await createTestApp()
+    try {
+      const { seed, fixture } = await seedAllowlistContext(ctx)
+      const selection = resolveChatSelection(ctx.services.providerConnections)
+      if (selection === null) throw new Error('chat selection is missing')
+      await expect(
+        ctx.services.agent.harness.createRun({
+          definitionId: LIVE2D_LAYERS_STATE_ID,
+          definitionVersion: LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
+          scope: { kind: LIVE2D_DOCUMENT_AGENT_SCOPE, id: fixture.layersDocument.id },
+          context: {
+            projectVersionId: seed.live2dProjectVersionId,
+            documentId: fixture.layersDocument.id,
+            documentKind: 'layers',
+            intent: '生成闭眼表情',
+            source: 'agent',
+            layerStateReferenceAssetIds: 'broken'
+          },
+          provider: { connectionId: selection.providerConnectionId, modelId: selection.modelId },
+          idempotencyKey: 'allowlist-malformed'
+        })
+      ).rejects.toMatchObject({ code: 'REQUEST_INVALID' })
     } finally {
       await ctx.close()
     }

@@ -103,7 +103,7 @@ describe('facial expression fixture', () => {
     expect(layers.filter((layer) => layer.role === 'mouth')).toHaveLength(3)
     expect(layers.find((layer) => layer.id === 'decoration')?.visible).toBe(false)
 
-    const ctx = await createTestApp({ facialFeatures: { board: true, workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       const previews = new LayerPreviewService({ assets: ctx.services.assets })
@@ -160,7 +160,7 @@ describe('board reference prompt actions', () => {
 
 describe('board generation main-driven references', () => {
   it('sends the main image to every expression request and the source artwork to other references', async () => {
-    const ctx = await createTestApp({ facialFeatures: { board: true, workbench: true } })
+    const ctx = await createTestApp()
     try {
       const seed = await seedLive2DM0(ctx)
       const prompt = [
@@ -337,7 +337,7 @@ describe('board generation main-driven references', () => {
 
 describe('layer state run baseline', () => {
   it('keeps the model hide list, drops missing-plan items and leaves failed results unrecorded', async () => {
-    const ctx = await createTestApp({ facialFeatures: { board: true, workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       await setFacialPreparation(ctx, fixture, {
@@ -433,7 +433,7 @@ describe('layer state run baseline', () => {
 
 describe('facial expression plan freezing', () => {
   it('freezes a server computed plan in the run context and projects it to the model', async () => {
-    const ctx = await createTestApp({ facialFeatures: { board: true, workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       await setFacialPreparation(ctx, fixture, {
@@ -509,7 +509,7 @@ describe('facial expression plan freezing', () => {
   })
 
   it('rejects a facial plan that exceeds the result limit instead of truncating it', async () => {
-    const ctx = await createTestApp({ facialFeatures: { board: true, workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       const expressions = Array.from({ length: 20 }, (_, index) => `目标表情${String(index)}`)
@@ -546,7 +546,7 @@ describe('facial expression plan freezing', () => {
 
 describe('legacy layer state runs', () => {
   it('still finalizes runs created by the previous definition version without a facial plan', async () => {
-    const ctx = await createTestApp({ facialFeatures: { board: true, workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       const legacyVersion = LIVE2D_LAYERS_AGENT_LEGACY_DEFINITION_VERSIONS[0]
@@ -634,7 +634,7 @@ describe('legacy layer state runs', () => {
 
 describe('facial expression state candidates', () => {
   it('completes hide sets, orders new layers and restores the exact default frame after cycling states', async () => {
-    const ctx = await createTestApp({ facialFeatures: { board: true, workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       await setFacialPreparation(ctx, fixture, { target: { expressions: [], mouthShapes: 'basic' } })
@@ -872,7 +872,7 @@ describe('facial expression state candidates', () => {
   })
 
   it('rejects model requests that hide protected layers instead of writing a candidate', async () => {
-    const ctx = await createTestApp({ facialFeatures: { board: true, workbench: true } })
+    const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
       await setFacialPreparation(ctx, fixture, { target: { expressions: [], mouthShapes: 'basic' } })

@@ -80,7 +80,7 @@ export const BOARD_EXPRESSION_QUALITY_STATUSES = [
 
 export type BoardExpressionQualityStatus = (typeof BOARD_EXPRESSION_QUALITY_STATUSES)[number]
 
-/** 表情参考图相对主图的坐标变换；首版默认同画布恒等变换，旧参考缺失时仅作参考。 */
+/** 表情参考图相对主图的坐标变换；缺少有效配准信息时参考只能作为视觉素材，不参与动作对齐。 */
 export const boardExpressionTransformSchema = z
   .object({
     scale: z.number().positive(),
@@ -156,7 +156,7 @@ export const boardReferenceAssetSchema = z
     role: z.enum(BOARD_REFERENCE_ASSET_ROLES),
     label: z.string().min(1).max(100),
     expressionKey: z.string().min(1).max(64).optional(),
-    /** 表情参考的动作元数据；旧参考没有该字段，只能作为视觉参考待重新验证。 */
+    /** 表情参考的动作元数据；内部生成统一写入，外部参考可缺省，缺少元数据的参考只作视觉参考。 */
     expressionMeta: boardExpressionReferenceMetaSchema.optional()
   })
   .strict()
@@ -387,8 +387,8 @@ export const live2dBoardGenerationSchema = z
     assetId: entityIdSchema,
     width: z.number().int().positive(),
     height: z.number().int().positive(),
-    /** 主视图之外的角色板参考图；旧运行没有该字段时按空列表处理。 */
-    boardReferenceAssets: boardReferenceAssetsSchema.optional(),
+    /** 主视图之外的角色板参考图；新结果显式写入（可为空数组），缺少该字段的旧记录按空列表读取。 */
+    boardReferenceAssets: boardReferenceAssetsSchema.default([]),
     /** 单项表情生成失败时保留主图与其他成功项，逐项记录原因。 */
     expressionFailures: boardExpressionFailuresSchema.optional(),
     /** 主图实际内容的 sha256，供表情参考与单项重试绑定当前主图。 */

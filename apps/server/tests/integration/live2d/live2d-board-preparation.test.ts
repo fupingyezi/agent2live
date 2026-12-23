@@ -118,7 +118,7 @@ function fakeAgent(
 }
 
 async function fixture(): Promise<{ ctx: TestApp; seed: Live2DM0Seed }> {
-  const ctx = await createTestApp({ facialFeatures: { board: true } })
+  const ctx = await createTestApp()
   cleanups.push(() => ctx.close())
   const seed = await seedLive2DM0(ctx)
   return { ctx, seed }

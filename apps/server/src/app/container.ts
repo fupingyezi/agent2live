@@ -239,8 +239,6 @@ export interface ServiceDeps {
   rigPreview?: RigPreviewAdapter
   /** 来源观测状态变化通知；Electron 内运行时用于提醒主进程刷新状态。 */
   notifyHookSourceChanged?: ((source: 'claude' | 'codex') => void) | undefined
-  /** 脸部表情新流程开关：独立控制角色板与图层工作台入口；缺省读取环境变量。 */
-  facialFeatures?: { board?: boolean; workbench?: boolean } | undefined
 }
 
 export interface Services {
@@ -390,10 +388,6 @@ function createExternalTasks(deps: ExternalTaskServiceDeps): ExternalTaskService
 
 export function createServices(deps: ServiceDeps): Services {
   const { db, clock, events, secrets } = deps
-  const facialFeatures = {
-    board: deps.facialFeatures?.board ?? process.env.AGENT2LIVE_LIVE2D_FACIAL_BOARD === '1',
-    workbench: deps.facialFeatures?.workbench ?? process.env.AGENT2LIVE_LIVE2D_FACIAL_WORKBENCH === '1'
-  }
   // 伪 Binder 与伪预览共享同一开关：两者都在构建/绑定执行时读取黄金模型与本地图片。
   const fakeBinderConfig = resolveFakeBinderConfig(
     deps.fakeBinder === true ? { ...process.env, AGENT2LIVE_FAKE_BINDER: '1' } : process.env
@@ -521,8 +515,7 @@ export function createServices(deps: ServiceDeps): Services {
     assets,
     connections: providerConnections,
     registry: providerRegistry,
-    sourceArtworkAssetId,
-    facialBoardEnabled: facialFeatures.board
+    sourceArtworkAssetId
   })
   const live2dBoardTools = createPreparationBoardToolHandles({
     documents: live2dDocuments,
@@ -879,8 +872,7 @@ export function createServices(deps: ServiceDeps): Services {
     documents: live2dDocuments,
     editRuns: live2dEditRuns,
     connections: providerConnections,
-    agent: agent.harness,
-    facialBoardEnabled: facialFeatures.board
+    agent: agent.harness
   })
   // 图层助手运行只经共享 Harness 执行；候选由适配器校验提案后写入编辑运行。
   const live2dLayerAgentAdapter = new LayerAgentAdapter({
@@ -912,8 +904,7 @@ export function createServices(deps: ServiceDeps): Services {
     agent: agent.harness,
     adapter: live2dLayerAgentAdapter,
     stateAdapter: live2dLayerStateAdapter,
-    facialResults: live2dFacialResults,
-    facialWorkbenchEnabled: facialFeatures.workbench
+    facialResults: live2dFacialResults
   })
   // 已完成但候选未落库的助手运行在启动后补齐；失败只记录，不阻断服务启动。
   void live2dLayerAgent.reconcile().catch((error: unknown) => {

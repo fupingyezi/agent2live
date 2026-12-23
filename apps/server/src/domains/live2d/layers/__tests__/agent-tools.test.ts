@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import sharp from 'sharp'
-import { live2dLayerDocumentStateSchema, sha256Hex } from '@agent2live/contracts'
+import { buildFacialExpressionPlan, live2dLayerDocumentStateSchema, sha256Hex } from '@agent2live/contracts'
 import {
   createLayerAssetGenerateCallback,
   cropLayerImage,
   cutPathFromSnapshot,
+  enforceGenerateReferenceAllowlist,
   inspectSelectionMask,
   layerSelectionInspectInputSchema,
   readLayerDocumentSummary,
@@ -642,5 +643,81 @@ describe('layer.split_by_path tool input', () => {
       { runId: 'arun_path' }
     )
     expect(result.fragments.map((fragment) => fragment.slot)).toEqual(['a', 'b'])
+  })
+})
+
+function thrownBy(run: () => void): unknown {
+  try {
+    run()
+    return null
+  } catch (error) {
+    return error
+  }
+}
+
+describe('asset.generate reference allowlist', () => {
+  const facialPlan = buildFacialExpressionPlan({
+    entry: 'layers',
+    basePose: { eyes: 'open', mouth: 'closed' }
+  })
+
+  it('rejects facial plan runs whose frozen allowlist is missing', () => {
+    expect(thrownBy(() => enforceGenerateReferenceAllowlist({ facialPlan }, ['ast_ref']))).toMatchObject({
+      code: 'ASSET_INVALID'
+    })
+    expect(thrownBy(() => enforceGenerateReferenceAllowlist({ facialPlan }, undefined))).toMatchObject({
+      code: 'ASSET_INVALID'
+    })
+    expect(
+      thrownBy(() =>
+        enforceGenerateReferenceAllowlist({ facialPlan, layerStateReferenceAssetIds: null }, ['ast_ref'])
+      )
+    ).toMatchObject({ code: 'ASSET_INVALID' })
+  })
+
+  it('rejects facial plan runs whose frozen allowlist is malformed', () => {
+    for (const malformed of ['ast_ref', [42], ['']]) {
+      expect(
+        thrownBy(() =>
+          enforceGenerateReferenceAllowlist({ facialPlan, layerStateReferenceAssetIds: malformed }, [
+            'ast_ref'
+          ])
+        )
+      ).toMatchObject({ code: 'ASSET_INVALID' })
+    }
+  })
+
+  it('allows only calls without references when the frozen allowlist is empty', () => {
+    const snapshot = { facialPlan, layerStateReferenceAssetIds: [] }
+    expect(thrownBy(() => enforceGenerateReferenceAllowlist(snapshot, undefined))).toBeNull()
+    expect(thrownBy(() => enforceGenerateReferenceAllowlist(snapshot, []))).toBeNull()
+    expect(thrownBy(() => enforceGenerateReferenceAllowlist(snapshot, ['ast_ref']))).toMatchObject({
+      code: 'ASSET_INVALID'
+    })
+  })
+
+  it('accepts listed references and rejects out-of-bounds references', () => {
+    const snapshot = { facialPlan, layerStateReferenceAssetIds: ['ast_allowed'] }
+    expect(thrownBy(() => enforceGenerateReferenceAllowlist(snapshot, ['ast_allowed']))).toBeNull()
+    expect(thrownBy(() => enforceGenerateReferenceAllowlist(snapshot, ['ast_other']))).toMatchObject({
+      code: 'ASSET_INVALID'
+    })
+  })
+
+  it('keeps the existing authorization scope for ordinary layer-state complements', () => {
+    expect(thrownBy(() => enforceGenerateReferenceAllowlist({}, ['ast_any']))).toBeNull()
+    expect(
+      thrownBy(() =>
+        enforceGenerateReferenceAllowlist({ layerStateReferenceAssetIds: 'broken' }, ['ast_any'])
+      )
+    ).toBeNull()
+    expect(
+      thrownBy(() =>
+        enforceGenerateReferenceAllowlist({ layerStateReferenceAssetIds: ['ast_allowed'] }, ['ast_other'])
+      )
+    ).toMatchObject({ code: 'ASSET_INVALID' })
+    expect(
+      thrownBy(() => enforceGenerateReferenceAllowlist({ layerStateReferenceAssetIds: [] }, ['ast_other']))
+    ).toMatchObject({ code: 'ASSET_INVALID' })
   })
 })

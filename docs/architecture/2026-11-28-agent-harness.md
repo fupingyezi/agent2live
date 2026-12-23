@@ -917,13 +917,15 @@ adapter：安全应用校验 + 基底 hash + 证据校验 + 预览渲染 → Liv
 
 ### 9.2 图层状态与补层单 Agent 工具循环
 
-`live2d.layers.state` 是 `kind: 'single'` 单 Agent 定义（与图层区共用定义版本 `7.0.0`），由 PSD 内
+`live2d.layers.state` 是 `kind: 'single'` 单 Agent 定义（与图层区共用定义版本 `7.4.0`），由 PSD 内
 「一键生成脸部表情」按钮手动发起，用于生成表情状态与补层。冻结上下文包含当前图层文档、准备文档的角色板参考资产
-`boardReferenceAssets`、目标要求与允许参考资产白名单；不要求目标层或选区。工具与流程：
+`boardReferenceAssets`、目标要求与允许参考资产白名单；不要求目标层或选区。脸部计划运行必须携带宿主冻结的参考
+名单（可为空数组，表示不允许引用），名单缺失或损坏时在调用 Provider 前拒绝生图；普通状态补层的名单有效时按名单
+授权，未声明时保持原有授权范围。工具与流程：
 
 ```text
 document.read（含 layerStates 与 source.kind）/ board.list / board.view（冻结参考裁剪，输出绑定本次运行）
-asset.generate（每次 ask 审批，referenceAssetIds 只能来自冻结参考资产白名单）
+asset.generate（每次 ask 审批，referenceAssetIds 只能来自冻结参考资产白名单；脸部计划运行要求名单合法）
 layer.preview（可指定 activeLayerStateId）/ layer.validate（校验 add_layer/add_layer_state）
   ↓
 最终 proposal（live2d-layer-state/1：schemaVersion + results[]）

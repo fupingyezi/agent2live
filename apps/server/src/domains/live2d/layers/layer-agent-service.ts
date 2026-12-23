@@ -138,8 +138,6 @@ export interface LayerAgentServiceDeps {
     FacialExpressionResultService,
     'initializeRunResults' | 'markRunTerminal' | 'pendingRunsForTerminalReconcile'
   >
-  /** 脸部表情工作台开关；关闭时一键入口按原通用状态补层逻辑运行。 */
-  facialWorkbenchEnabled?: boolean | undefined
 }
 
 interface LayerStatePreparationContext {
@@ -341,7 +339,7 @@ export class LayerAgentService {
       throw new AppError('PROVIDER_NOT_CONFIGURED', {})
     }
     const facialPlan =
-      input.mode === 'facial_expressions' && this.deps.facialWorkbenchEnabled === true
+      input.mode === 'facial_expressions'
         ? facialPlanForRun(
             parsedState.data,
             layerStatePreparationContext(this.deps.documents, version.id),

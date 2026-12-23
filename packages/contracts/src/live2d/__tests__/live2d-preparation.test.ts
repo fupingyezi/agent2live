@@ -7,6 +7,7 @@ import {
   SUITABILITY_CHECK_IDS,
   SUITABILITY_CHECK_STATUSES,
   SUITABILITY_OVERALL,
+  boardReferenceAssetsSchema,
   decisionLive2DAuditInputSchema,
   generateReadyArtInputSchema,
   live2dBoardGenerateInputSchema,
@@ -442,7 +443,7 @@ describe('Live2D character board contracts', () => {
         generationSeq: 3,
         providerVersion: 'image-model-1'
       })
-    ).toMatchObject({ assetId: 'ast_board', generationSeq: 3 })
+    ).toMatchObject({ assetId: 'ast_board', generationSeq: 3, boardReferenceAssets: [] })
     expect(() =>
       live2dBoardGenerationSchema.parse({
         schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
@@ -475,5 +476,31 @@ describe('Live2D character board contracts', () => {
     })
     expect(() => live2dBoardPromptReplaceInputSchema.parse({ prompt: '  ' })).toThrow()
     expect(() => live2dBoardGenerateInputSchema.parse({ boardPromptHash: 'B'.repeat(64) })).toThrow()
+  })
+})
+
+describe('Live2D board reference contracts', () => {
+  it('accepts explicit empty references and external references without action metadata', () => {
+    expect(
+      live2dBoardGenerationSchema.parse({
+        schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
+        assetId: 'ast_board',
+        width: 2048,
+        height: 3072,
+        boardReferenceAssets: [],
+        promptHash: 'a'.repeat(64),
+        generationSeq: 3,
+        providerVersion: 'image-model-1'
+      }).boardReferenceAssets
+    ).toEqual([])
+    expect(
+      boardReferenceAssetsSchema.parse([
+        { assetId: 'ast_ref', role: 'expression', label: '表情参考 · 闭眼', expressionKey: 'eyes.closed' },
+        { assetId: 'ast_palette', role: 'palette', label: '配色参考' }
+      ])
+    ).toEqual([
+      { assetId: 'ast_ref', role: 'expression', label: '表情参考 · 闭眼', expressionKey: 'eyes.closed' },
+      { assetId: 'ast_palette', role: 'palette', label: '配色参考' }
+    ])
   })
 })

@@ -35,7 +35,6 @@ import type { Live2DProjectService } from '../projects'
 import { requireImageSelection, portraitImageSize } from '../image-selection'
 import { live2dBoardPromptHash } from './board-prompt'
 import {
-  parseBoardPromptSections,
   type BoardExpressionActionPlanItem,
   type BoardOtherReferenceRole,
   type BoardReferencePrompt
@@ -94,8 +93,6 @@ export interface BoardGenerationServiceDeps {
   editRuns: Pick<Live2DEditRunService, 'recordCandidate'>
   connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
   agent: Pick<AgentHarness, 'createRun' | 'getRun'>
-  /** 脸部表情主图驱动流程开关；关闭时拒绝单项重试入口。 */
-  facialBoardEnabled?: boolean | undefined
 }
 
 /** 每个运行产出一组角色板候选（主图与参考图），接受后才替换当前角色板。 */
@@ -138,9 +135,6 @@ export class BoardGenerationService {
       throw new AppError('REQUEST_INVALID', { reason: 'image size requires an explicit image model' })
     }
     const retry = input.expressionRetry ?? null
-    if (retry !== null && this.deps.facialBoardEnabled === false) {
-      throw new AppError('REQUEST_INVALID', { reason: 'expression retry is disabled' })
-    }
     let retryContext: {
       retryMainAssetId: string
       retryMainHash: string
@@ -299,13 +293,13 @@ export class BoardGenerationService {
     }
     const references =
       retryKeys === null
-        ? (output.boardReferenceAssets ?? [])
+        ? output.boardReferenceAssets
         : [
             ...previousReferenceList.filter((reference) => {
               const key = actionKeyOfReference(reference)
               return key === null || !retryKeys.has(key)
             }),
-            ...(output.boardReferenceAssets ?? [])
+            ...output.boardReferenceAssets
           ]
     const failures =
       retryKeys === null
@@ -331,9 +325,7 @@ export class BoardGenerationService {
       ...document.state,
       boardArtAssetId: nextArtAssetId,
       ...(nextArtContentHash === null ? {} : { boardArtContentHash: nextArtContentHash }),
-      ...(retry === null || output.boardReferenceAssets !== undefined
-        ? { boardReferenceAssets: references }
-        : {}),
+      boardReferenceAssets: references,
       boardExpressionFailures: failures.length === 0 ? undefined : failures,
       boardPromptHashAtGeneration: output.promptHash,
       boardGenerationCount: output.generationSeq,
@@ -409,7 +401,7 @@ const BOARD_NEGATIVE_TERMS = ['多角色', '多视图', '多格拼版', '文字'
  * 目标约束由准备文档生成，和固定构图要求一起组成最终生图提示词；
  * 表情与口型只描述同一主视图里的部件语义，不要求多张参考图。
  */
-export function boardGenerationConstraints(state: Record<string, unknown>, legacy = false): string[] {
+export function boardGenerationConstraints(state: Record<string, unknown>): string[] {
   const parsed = targetRequirementsSchema.safeParse(state.target)
   if (!parsed.success) {
     return ['取景：目标未设置，按来源立绘可见身体范围取景，不补造缺失肢体。']
@@ -419,16 +411,10 @@ export function boardGenerationConstraints(state: Record<string, unknown>, legac
     `取景与身体范围：${BODY_RANGE_TEXT[target.bodyRange]}；${
       target.requireHands ? '双手完整可见' : '不强制露出双手'
     }；${target.requireFeet ? '双脚完整可见' : '不强制露出双脚'}。`,
-    legacy
-      ? `表情语义（同一主视图的面部部件变化）：${
-          target.expressions.length > 0 ? target.expressions.join('、') : '保持来源立绘的中性表情'
-        }；不要拆成多张参考图。`
-      : `表情语义：主视图保持中性基础表情；表情差异（${
-          target.expressions.length > 0 ? target.expressions.join('、') : '默认闭眼与张嘴'
-        }）分别作为独立表情参考图生成，不画进主视图。`,
-    legacy
-      ? `口型语义（同一主视图的嘴部部件开合）：${MOUTH_SHAPE_TEXT[target.mouthShapes]}；不要拆成多张参考图。`
-      : `口型语义（每个口型动作单独生成参考图）：${MOUTH_SHAPE_TEXT[target.mouthShapes]}。`,
+    `表情语义：主视图保持中性基础表情；表情差异（${
+      target.expressions.length > 0 ? target.expressions.join('、') : '默认闭眼与张嘴'
+    }）分别作为独立表情参考图生成，不画进主视图。`,
+    `口型语义（每个口型动作单独生成参考图）：${MOUTH_SHAPE_TEXT[target.mouthShapes]}。`,
     `动作范围：${MOTION_RANGE_TEXT[target.motionRange]}，四肢与躯干边界清晰。`,
     `背景：${
       target.background === 'transparent'
@@ -441,14 +427,10 @@ export function boardGenerationConstraints(state: Record<string, unknown>, legac
   return lines
 }
 
-export function boardGenerationPrompt(
-  prompt: string,
-  state: Record<string, unknown>,
-  legacy = false
-): string {
+export function boardGenerationPrompt(prompt: string, state: Record<string, unknown>): string {
   return [
     prompt,
-    ...boardGenerationConstraints(state, legacy),
+    ...boardGenerationConstraints(state),
     '输出单张单角色正面主视图，角色完整不出画，不裁切身体与服饰。'
   ].join('\n')
 }
@@ -585,8 +567,6 @@ export interface BoardGenerateCallbackDeps {
   connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
   registry: Pick<ProviderRegistry, 'image'>
   sourceArtworkAssetId(projectVersionId: string): string
-  /** 为 false 时回退到以前由来源立绘驱动的角色板生成流程。 */
-  facialBoardEnabled?: boolean | undefined
 }
 
 /** 工具层只暴露稳定错误码，Provider 的 HTTP 状态和上游 code 随诊断信息保留。 */
@@ -777,53 +757,6 @@ async function prepareBoardGeneration(
   }
 }
 
-function legacyDefaultBoardReferencePrompts(state: Record<string, unknown>): BoardReferencePrompt[] {
-  const target = targetRequirementsSchema.safeParse(state.target)
-  const expressions = target.success
-    ? [...new Set(target.data.expressions.map((item) => item.trim()).filter((item) => item.length > 0))]
-    : []
-  const expressionPrompts: BoardReferencePrompt[] =
-    expressions.length > 0
-      ? expressions.map((expression) => ({
-          role: 'expression' as const,
-          label: `表情参考 · ${expression}`,
-          expressionKey: expression,
-          prompt: boardReferencePrompt(
-            `本图是参考图：忽略角色设定中只保留单一基础表情的限制；保持正面构图、服装、发型、姿势与画风不变，只将该角色的表情调整为「${expression}」，清晰呈现该表情的面部变化。`
-          )
-        }))
-      : [
-          {
-            role: 'expression' as const,
-            label: '表情参考',
-            prompt: boardReferencePrompt(
-              '本图是参考图：忽略角色设定中只保留单一基础表情的限制；保持正面构图、服装、发型与画风不变，展示该角色闭眼、张嘴、微笑等表情变化，便于 Live2D 表情分层参考。'
-            )
-          }
-        ]
-  return [...expressionPrompts, ...DEFAULT_OTHER_REFERENCES]
-}
-
-function legacyBoardPromptParts(
-  prompt: string,
-  state: Record<string, unknown>
-): { mainPrompt: string; references: BoardReferencePrompt[] } {
-  const sections = parseBoardPromptSectionsLegacy(prompt)
-  const suppliedRoles = new Set(sections.references.map((reference) => reference.role))
-  return {
-    mainPrompt: sections.mainPrompt ?? prompt,
-    references: [
-      ...sections.references,
-      ...legacyDefaultBoardReferencePrompts(state).filter((reference) => !suppliedRoles.has(reference.role))
-    ]
-  }
-}
-
-function parseBoardPromptSectionsLegacy(prompt: string) {
-  const sections = parseBoardPromptSections(prompt)
-  return sections
-}
-
 export function createBoardGenerateCallback(input: BoardGenerateCallbackDeps) {
   return async (
     value: BoardGenerateValue,
@@ -835,34 +768,6 @@ export function createBoardGenerateCallback(input: BoardGenerateCallbackDeps) {
       const sourceReference: BoardImageReference = {
         mimeType: referenceMimeTypeOf(prepared.imageContext.source.asset.mediaType),
         data: prepared.imageContext.source.bytes
-      }
-      if (input.facialBoardEnabled === false) {
-        const legacyParts = legacyBoardPromptParts(prepared.prompt, prepared.state)
-        const legacyMain = await generateBoardImage(
-          prepared.imageContext,
-          boardGenerationPrompt(legacyParts.mainPrompt, prepared.state, true),
-          sourceReference
-        )
-        const legacyReferences: BoardReferenceAsset[] = []
-        for (const reference of legacyParts.references) {
-          const generated = await generateBoardImage(prepared.imageContext, reference.prompt, sourceReference)
-          legacyReferences.push({
-            assetId: generated.assetId,
-            role: reference.role,
-            label: reference.label,
-            ...(reference.expressionKey === undefined ? {} : { expressionKey: reference.expressionKey })
-          })
-        }
-        return {
-          schemaVersion: LIVE2D_BOARD_GENERATION_SCHEMA,
-          assetId: legacyMain.assetId,
-          width: legacyMain.width,
-          height: legacyMain.height,
-          boardReferenceAssets: legacyReferences,
-          promptHash: prepared.promptHash,
-          generationSeq: value.generationSeq,
-          providerVersion: legacyMain.providerVersion
-        }
       }
       const parts = boardPromptParts(prepared.prompt, prepared.state)
       const useRetry =

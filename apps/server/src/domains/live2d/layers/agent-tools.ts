@@ -9,7 +9,8 @@ import {
   facialExpressionPlanSchema,
   layerFacialPrepareInputSchema,
   layerFacialPrepareResultSchema,
-  normalizeFacialActionName,
+  type BoardExpressionReferenceMeta,
+  type BoardExpressionTransform,
   type BoardReferenceAsset,
   type FacialPartConfirmation,
   type LayerFacialPrepareInput,
@@ -806,22 +807,35 @@ function boardReferencesFromSnapshot(snapshot: unknown): BoardReferenceAsset[] {
   return parsed.success ? parsed.data : []
 }
 
-/** 图层状态运行的参考资产白名单；未声明的运行不受限，保持旧图层助手行为。 */
-function referenceAllowlistFromSnapshot(snapshot: unknown): string[] | null {
+/** 脸部计划运行必须携带宿主冻结的参考名单；普通状态补层在名单有效时按名单授权，未声明时不受限。 */
+function referenceAllowlistFromSnapshot(snapshot: unknown): {
+  required: boolean
+  allowlist: string[] | null
+} {
   const record = recordValue(snapshot)
-  if (record === null) return null
+  if (record === null) return { required: false, allowlist: null }
+  const required = record['facialPlan'] !== undefined && record['facialPlan'] !== null
   const value = record['layerStateReferenceAssetIds']
-  if (!Array.isArray(value)) return null
-  if (value.some((entry) => typeof entry !== 'string' || entry.length === 0)) return null
-  return value as string[]
+  if (!Array.isArray(value)) return { required, allowlist: null }
+  if (value.some((entry) => typeof entry !== 'string' || entry.length === 0)) {
+    return { required, allowlist: null }
+  }
+  return { required, allowlist: value as string[] }
 }
 
-function enforceGenerateReferenceAllowlist(
+/** 生图请求在调用 Provider 前核对参考资产名单；声明需要名单的运行名单缺失或损坏时直接拒绝。 */
+export function enforceGenerateReferenceAllowlist(
   snapshot: unknown,
   referenceAssetIds: readonly string[] | undefined
 ): void {
-  const allowlist = referenceAllowlistFromSnapshot(snapshot)
-  if (allowlist === null || referenceAssetIds === undefined) return
+  const { required, allowlist } = referenceAllowlistFromSnapshot(snapshot)
+  if (allowlist === null) {
+    if (required) {
+      invalidLayerAsset('asset.generate requires the frozen board reference allowlist')
+    }
+    return
+  }
+  if (referenceAssetIds === undefined) return
   const allowed = new Set(allowlist)
   const rejected = referenceAssetIds.filter((assetId) => !allowed.has(assetId))
   if (rejected.length > 0) {
@@ -1299,11 +1313,33 @@ function facialRuntimeError(code: string, detail: string): never {
   throw new AgentRuntimeError(code, { detail })
 }
 
-function referenceActionKeyOf(reference: BoardReferenceAsset): string | null {
-  if (reference.expressionMeta !== undefined) return reference.expressionMeta.actionKey
-  const raw = reference.expressionKey ?? reference.label.replace(/^表情参考(?:\s*[·：:\-]\s*)?/u, '').trim()
-  const normalized = normalizeFacialActionName(raw)
-  return normalized === null || normalized.custom ? null : normalized.actionKey
+/** 缺少动作元数据或配准信息的参考只作视觉参考，不产出可对齐部件。 */
+function hasVerifiedExpressionMeta(
+  meta: BoardExpressionReferenceMeta | null
+): meta is BoardExpressionReferenceMeta & { transform: BoardExpressionTransform } {
+  return meta !== null && meta.transform !== null
+}
+
+function unverifiedReferenceResult(input: {
+  base: Pick<LayerFacialPrepareResult, 'schemaVersion' | 'documentId' | 'actionKey' | 'referenceAssetId'>
+  state: Live2DLayerDocumentState
+  meta: BoardExpressionReferenceMeta | null
+}): LayerFacialPrepareResult {
+  const meta = input.meta
+  return {
+    ...input.base,
+    quality: 'reference_only',
+    parts: [],
+    transform: null,
+    reason: meta === null ? '参考缺少动作元数据，只能作为视觉参考' : '参考缺少有效配准信息，只能作为视觉参考',
+    cacheKey: facialAssetCacheKey({
+      mainContentHash: meta?.mainContentHash ?? null,
+      actionKey: input.base.actionKey,
+      transform: null,
+      maskAssetId: meta?.maskAssetId ?? null,
+      baseFingerprint: facialBaseLayersFingerprint(input.state)
+    })
+  }
 }
 
 /** 受限的部件准备入口：宿主核验冻结归属、主图哈希、坐标与尺寸后登记本次运行合法资产。 */
@@ -1339,22 +1375,10 @@ export async function prepareFacialPart(
     facialRuntimeError('FACIAL_REFERENCE_NOT_FROZEN', 'reference is not in the frozen board references')
   }
   const meta = reference.expressionMeta ?? null
-  if (meta === null) {
-    return {
-      ...base,
-      quality: 'reference_only',
-      parts: [],
-      transform: null,
-      reason: '参考缺少动作元数据，只能作为视觉参考',
-      cacheKey: facialAssetCacheKey({
-        mainContentHash: null,
-        actionKey: value.actionKey,
-        transform: null,
-        maskAssetId: null,
-        baseFingerprint: facialBaseLayersFingerprint(state)
-      })
-    }
+  if (!hasVerifiedExpressionMeta(meta)) {
+    return unverifiedReferenceResult({ base, state, meta })
   }
+
   if (meta.actionKey !== value.actionKey) {
     facialRuntimeError('FACIAL_REFERENCE_MISMATCH', 'reference action does not match the requested action')
   }

@@ -76,7 +76,9 @@ Agent 运行循环。
   `assetId`、`role`（`expression/palette/detail/occlusion/view`）、`label` 与可选 `expressionKey`。
   主视图仍由 `boardArtAssetId` 承载，参考图只供状态/补层 Agent 只读查看与裁剪，不进入自动分层输入。
   表情参考可带可选 `expressionMeta`（版本 `board-expression-reference/1`）：动作键、主图资产与内容
-  哈希、原画布尺寸、裁切与变换、蒙版资产、透明部件资产和质检结论；旧参考缺元数据时只作视觉参考。
+  哈希、原画布尺寸、裁切与变换、蒙版资产、透明部件资产和质检结论。内部生成的表情参考统一写入元数据；
+  外部参考可缺省元数据或配准信息，只能作为视觉参考，缺少有效配准信息的参考不参与动作对齐。
+  角色板生成结果始终显式写入参考列表（可为空数组），缺少该字段的历史记录按空列表读取。
 - 主图内容哈希 `boardArtContentHash` 与可选 `boardExpressionFailures`：单张表情参考生成失败时保留
   主图与成功项，逐项记录动作键、中文名与原因；单项重试绑定当前主图哈希并只合并指定动作。
 - 适用性检测、用户风险决策和本页验收。

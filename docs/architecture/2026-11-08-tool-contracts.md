@@ -333,10 +333,12 @@ issues 回到同一上下文，模型自行修正后输出 `live2d-layer-agent-p
 
 `facial.prepare`（输入 `documentId`、`actionKey`、`referenceAssetId`）只在脸部计划模式可用：宿主核对
 参考必须来自本次运行冻结列表、动作键匹配、画布尺寸与图层文档一致、主图资产与哈希仍对应当前角色板主图，
-再验证合格透明部件或从对齐参考提取线稿。派生 PNG 以 `live2d-layer-asset:<runId>` 来源登记，返回
+再验证合格透明部件或从对齐参考提取线稿；外部参考缺少 `expressionMeta` 或有效配准信息时只返回
+`reference_only`，内部生成的表情参考统一写入元数据。派生 PNG 以 `live2d-layer-asset:<runId>` 来源登记，返回
 `live2d-facial-prepare/1`（质量、部件列表、变换、原因与缓存键）；质量不合格时返回 `reference_only`
 原因，不产出可直接贴层的矩形或肤色块。`asset.generate` 在计划模式下必须携带 `actionKey`，对已准备
-出部件的动作在审批前即被拒绝，要求复用已有部件。
+出部件的动作在审批前即被拒绝，要求复用已有部件；脸部计划运行冻结的参考名单缺失或损坏时也在调用
+Provider 前拒绝。
 
 ## 7. Binding / Model 工具
 
