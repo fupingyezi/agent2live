@@ -21,17 +21,8 @@ const BASELINE_VIEWPORT = { width: 1440, height: 900 }
 
 const NARROW_VIEWPORT = { width: 1280, height: 800 }
 
-const ALL_STATE_IDS: readonly Live2DUIStateId[] = [
-  'layer-preview',
-  'layer-failed',
-  'psd-normal',
-  'psd-candidate',
-  'rig-acceptance',
-  'rig-rebind'
-]
-
-/** 默认视觉门覆盖分层、PSD 与绑定六个状态。 */
-const DEFAULT_STATE_IDS: readonly Live2DUIStateId[] = [
+/** 默认视觉门覆盖分层、PSD 与绑定六个状态；视觉核对可按阶段筛选。 */
+const STATE_IDS: readonly Live2DUIStateId[] = [
   'layer-preview',
   'layer-failed',
   'psd-normal',
@@ -47,7 +38,7 @@ function requestedStateIds(): Live2DUIStateId[] {
   return raw
     .split(',')
     .map((value) => value.trim())
-    .filter((value): value is Live2DUIStateId => (ALL_STATE_IDS as readonly string[]).includes(value))
+    .filter((value): value is Live2DUIStateId => (STATE_IDS as readonly string[]).includes(value))
 }
 
 async function expectSingleChrome(page: Page, state: Live2DUIState): Promise<void> {
@@ -163,12 +154,9 @@ test.describe('Live2D UI acceptance', () => {
       const page = studio.page
       page.setDefaultTimeout(20_000)
       const api = new ApiClient(studio.endpoint)
-      const states = await seedLive2DUIStates(
-        api,
-        requestedStates.length === 0 ? DEFAULT_STATE_IDS : requestedStates
-      )
+      const states = await seedLive2DUIStates(api, requestedStates.length === 0 ? STATE_IDS : requestedStates)
       if (requestedStates.length === 0) {
-        expect(states.map((state) => state.id)).toEqual(DEFAULT_STATE_IDS)
+        expect(states.map((state) => state.id)).toEqual(STATE_IDS)
       } else {
         expect(states.map((state) => state.id).sort()).toEqual([...requestedStates].sort())
       }

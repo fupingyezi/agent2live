@@ -222,10 +222,6 @@ export type {
   Live2DPreparationViewV2
 } from './views/PreparationView/preparation-view'
 
-/** 视觉审计授权对话框：披露服务、模型、主机与图像数量后取得明确同意。 */
-export { VisionConsentModal } from './components'
-export type { VisionConsentModalProps, VisionConsentInput, VisionModelOption } from './components'
-
 /** PSD 导入控件：本机校验、取消上传与解析运行提示；取消不改动图层文档。 */
 export { PSD_IMPORT_MAX_BYTES, PsdImportControl, validatePsdFile } from './components'
 export type { PsdImportControlProps } from './components'

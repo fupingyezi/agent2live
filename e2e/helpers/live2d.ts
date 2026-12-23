@@ -10,10 +10,7 @@ import type {
   Live2DStage,
   ModelBuildDto
 } from '../../packages/contracts/src/live2d/live2d'
-import type {
-  Live2DBoardSourceUploadResult,
-  TargetRequirements
-} from '../../packages/contracts/src/live2d/live2d-preparation'
+import type { Live2DBoardSourceUploadResult } from '../../packages/contracts/src/live2d/live2d-preparation'
 import { createLive2DRigDocumentState } from '../../packages/contracts/src/live2d/live2d-rig'
 import type { AgentRunDto } from '../../packages/contracts/src/agent/agent'
 import { ApiClient, uniqueKey } from './api'
@@ -44,18 +41,6 @@ export interface RunEventDto {
   seq: number
   kind: string
   payload: Record<string, unknown>
-}
-
-/** 角色板测试目标；必须与准备页 seed 的默认目标一致。 */
-export const LIVE2D_TEST_TARGET: TargetRequirements = {
-  schemaVersion: 'live2d-target-requirements/1',
-  bodyRange: 'full_body',
-  requireHands: true,
-  requireFeet: true,
-  expressions: [],
-  mouthShapes: 'basic',
-  motionRange: 'medium',
-  background: 'transparent'
 }
 
 export const LIVE2D_TEST_BOARD_PROMPT = [

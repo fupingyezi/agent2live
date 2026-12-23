@@ -34,7 +34,7 @@ export {
   stageGatePresentation
 } from './layout'
 
-/** 来源立绘与视觉审计的授权对话框，以及来源切换决策。 */
+/** 来源立绘切换的确认对话框与来源切换决策。 */
 export {
   cancelSourceSwitch,
   duplicateSourceVersionId,
@@ -43,8 +43,7 @@ export {
   sourceSwitchErrorMessage,
   sourceSwitchRequest,
   sourceSwitchTarget,
-  sourceVersionCreatePayload,
-  VisionConsentModal
+  sourceVersionCreatePayload
 } from './modals'
 
 /** 版本历史列表。 */
@@ -68,10 +67,5 @@ export type {
   SourceSwitchRequest,
   SourceSwitchTarget
 } from './modals'
-export type {
-  SourceVersionModalProps,
-  VisionConsentModalProps,
-  VisionConsentInput,
-  VisionModelOption
-} from './modals'
+export type { SourceVersionModalProps } from './modals'
 export type { VersionHistoryProps, VersionHistoryRow } from './history'

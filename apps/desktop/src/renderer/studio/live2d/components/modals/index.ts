@@ -12,9 +12,6 @@ export {
 /** 来源立绘切换的确认对话框。 */
 export { SourceVersionModal } from './SourceVersionModal'
 
-/** 视觉审计授权对话框。 */
-export { VisionConsentModal } from './VisionConsentModal'
-
 /** 提示词提案对话框：分节展示 AI 改动，过期时提供重新生成入口。 */
 export { ProposalModal } from './ProposalModal'
 
@@ -35,7 +32,6 @@ export type {
   SourceSwitchTarget
 } from './SourceVersionModal/source-switch'
 export type { SourceVersionModalProps } from './SourceVersionModal'
-export type { VisionConsentModalProps, VisionConsentInput, VisionModelOption } from './VisionConsentModal'
 export type { ProposalModalProps } from './ProposalModal'
 export type { FullPromptModalProps } from './FullPromptModal'
 export type { BoardCompareModalProps } from './BoardCompareModal'

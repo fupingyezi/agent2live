@@ -67,7 +67,7 @@ export function layerDrawOrigin(state: Live2DLayerDocumentState, item: Live2DLay
   return { left: item.bbox[0], top: item.bbox[1], ...layerSizeOf(item) }
 }
 
-/** 选区始终使用原图层包围盒原点，像素资产与缩略图共享同一局部坐标系。 */
+/** 魔棒逐层读取像素时的局部原点：始终使用原图层包围盒原点，与文档坐标的选区类型无关。 */
 export function layerSelectionOrigin(item: Live2DLayerDocumentItem): LayerOrigin {
   return { left: item.bbox[0], top: item.bbox[1], ...layerSizeOf(item) }
 }

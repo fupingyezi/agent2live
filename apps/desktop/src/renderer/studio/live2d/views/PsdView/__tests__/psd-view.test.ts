@@ -157,7 +157,7 @@ describe('layer origins', () => {
     expect(layerDrawOrigin(layerState, layerPreview)).toEqual({ left: 10, top: 20, width: 8, height: 4 })
   })
 
-  it('keeps selection masks in the original layer bbox even for canvas-sized previews', () => {
+  it('returns the original layer bbox as the wand pixel read origin', () => {
     expect(layerSelectionOrigin(item('face', [10, 20, 18, 24]))).toEqual({
       left: 10,
       top: 20,
@@ -411,7 +411,7 @@ describe('layer candidate diff', () => {
 })
 
 describe('selection summary', () => {
-  it('counts selected pixels and reports an inclusive layer-local bbox', () => {
+  it('counts selected pixels and reports an inclusive document-coordinate bbox', () => {
     const mask = Uint8Array.from([0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0])
     expect(selectionSummary(selection(Array.from(mask), 4, 3))).toEqual({
       pixels: 3,
@@ -514,7 +514,7 @@ describe('layer candidate diff counts', () => {
 })
 
 describe('selection intersections', () => {
-  it('counts other layers whose document bbox overlaps the selection bbox', () => {
+  it('counts every layer whose document bbox overlaps the selection bbox', () => {
     const selectionMask = new Uint8Array(8 * 4).fill(1)
     expect(layerSelectionIntersectionCount(state(), selection(Array.from(selectionMask), 8, 4))).toBe(4)
   })

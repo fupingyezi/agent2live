@@ -118,6 +118,7 @@ describe('PetWindowController flip layout', () => {
     controller.open()
     controller.setBounds({ width: 320, height: 480, config: { ...config, x: 900, y: 200 } })
     controller.moveBy(0, -1000)
+    expect(controller.getState().flipped.vertical).toBe(true)
 
     const state = controller.setBounds({
       width: 320,
