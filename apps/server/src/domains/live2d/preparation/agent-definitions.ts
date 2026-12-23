@@ -1,8 +1,7 @@
 /**
- * 准备阶段的六个定义：计划、审计、立绘生成与角色板提示词。
+ * 准备阶段的角色板定义：提示词全文生成与角色板生图工作流。
  * 定义就近放在业务目录，agent/definitions 只保留与具体领域无关的核心定义。
  */
-import { z } from 'zod'
 import {
   BOARD_REFERENCE_ASSET_ROLES,
   LIVE2D_BOARD_GENERATION_SCHEMA,
@@ -11,12 +10,10 @@ import {
   live2dBoardGenerationSchema,
   live2dBoardPromptSchema,
   targetRequirementsSchema,
-  visionObservationSchema,
   type Live2DDocumentDto,
   type TargetRequirements
 } from '@agent2live/contracts'
 import {
-  USER_FACING_CONCLUSION_GUIDELINES,
   type AgentDefinition,
   type AgentOutputGuardInput,
   type AgentOutputGuardResult,
@@ -26,34 +23,13 @@ import {
 } from '@agent2live/agent-runtime'
 import { normalizeText } from '../../prompt'
 import { parseBoardPromptSections, type BoardReferencePrompt } from '@agent2live/contracts'
-import {
-  LIVE2D_BOARD_GENERATE_TOOL_ID,
-  IMAGE_GENERATE_TOOL_ID,
-  IMAGE_INSPECT_TOOL_ID,
-  IMAGE_OBSERVE_TOOL_ID,
-  readyArtGenerationResultSchema,
-  scriptAuditResultSchema
-} from './agent-tools'
-
-export const LIVE2D_PREPARATION_AUDIT_SCRIPT_ID = 'live2d.preparation.audit.script'
-
-export const LIVE2D_PREPARATION_AUDIT_MODEL_ID = 'live2d.preparation.audit.model'
-
-export const LIVE2D_PREPARATION_PLAN_ID = 'live2d.preparation.plan'
-
-export const LIVE2D_PREPARATION_READY_ART_ID = 'live2d.preparation.ready_art'
+import { LIVE2D_BOARD_GENERATE_TOOL_ID } from './agent-tools'
 
 export const LIVE2D_BOARD_PROMPT_AGENT_ID = 'live2d.preparation.board_prompt'
 
 export const LIVE2D_BOARD_GENERATE_AGENT_ID = 'live2d.preparation.board_generate'
 
 export const LIVE2D_PREPARATION_DEFINITION_VERSION = '1.0.0'
-
-export const LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA = 'live2d-preparation-audit/1'
-
-export const LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA = 'live2d-preparation-plan/1'
-
-export const LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA = 'live2d-preparation-ready-art/1'
 
 /** 准备阶段统一授权产物回读与联网查证；文件读写不开放。 */
 const PREPARATION_EXTRA_TOOLS = ['artifact.read', 'web.search', 'web.fetch'] as const
@@ -65,15 +41,13 @@ const RESEARCH_APPROVAL_OVERRIDES = {
 
 const NOT_AVAILABLE = '(none)'
 
-const NOT_FROZEN = '(unfrozen)'
-
 /** 领域快照固定同一版本的三份文档；工具输入只从准备文档派生。 */
 export interface Live2DPreparationSnapshot {
   schemaVersion: string
   projectVersionId: string
   documentId: string
   documentKind: string
-  /** 运行创建时冻结的审计主体；生成运行没有主体，因此允许为 null。 */
+  /** 运行创建时冻结的来源资产；角色板提示词与生成运行都可携带。 */
   subjectAssetId: string | null
   sourcePromptText?: string | null
   feedback?: string | null
@@ -86,51 +60,6 @@ export interface Live2DPreparationSnapshot {
   }
 }
 
-/** prompt block 由 id 引用，重复 id 会让锁定约束与候选合并指向不确定的文本。 */
-function refineUniquePromptBlockIds(blocks: readonly { id: string }[], ctx: z.RefinementCtx): void {
-  const seen = new Set<string>()
-  for (const [index, block] of blocks.entries()) {
-    if (seen.has(block.id)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'duplicate prompt block id',
-        path: ['promptBlocks', index, 'id']
-      })
-    }
-    seen.add(block.id)
-  }
-}
-
-export const preparationPlanOutputSchema = z
-  .object({
-    schemaVersion: z.literal('live2d-preparation-plan/1'),
-    target: targetRequirementsSchema,
-    identityAnchors: z.array(z.string().min(1).max(200)).max(20),
-    promptBlocks: z
-      .array(
-        z
-          .object({
-            id: z.string().min(1).max(64),
-            category: z.string().min(1).max(40),
-            text: z.string().min(1).max(4000),
-            locked: z.boolean()
-          })
-          .strict()
-      )
-      .max(64),
-    negativeRules: z.array(z.string().min(1).max(500)).max(32),
-    summary: z.string().max(2000)
-  })
-  .strict()
-  .superRefine((value, ctx) => refineUniquePromptBlockIds(value.promptBlocks, ctx))
-
-export type PreparationPlanOutput = z.infer<typeof preparationPlanOutputSchema>
-
-export interface PreparationAuditScriptInput {
-  projectVersionId: string
-  subjectAssetId: string
-}
-
 function recordOf(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -139,11 +68,6 @@ function recordOf(value: unknown): Record<string, unknown> | null {
 
 function stringOf(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
-}
-
-function stringsOf(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return value.filter((item): item is string => typeof item === 'string' && item.length > 0)
 }
 
 function snapshotOf(value: unknown): Live2DPreparationSnapshot {
@@ -155,58 +79,13 @@ function snapshotOf(value: unknown): Live2DPreparationSnapshot {
   return record as unknown as Live2DPreparationSnapshot
 }
 
-function projectVersionIdOf(snapshot: Live2DPreparationSnapshot): string {
-  const projectVersionId = stringOf(snapshot.projectVersionId)
-  if (projectVersionId === null) {
-    throw new Error('live2d preparation snapshot is missing projectVersionId')
-  }
-  return projectVersionId
-}
-
 function preparationStateOf(snapshot: unknown): Record<string, unknown> {
   return recordOf(snapshotOf(snapshot).documents.preparation.state) ?? {}
-}
-
-/**
- * 工作流输入只取运行创建时冻结的主体，定义本身不携带任何动态资产 id。
- * 文档状态在运行开始后仍可被编辑，因此不能作为审计主体的来源。
- */
-export function preparationSubjectAssetId(snapshot: unknown): string {
-  const view = snapshotOf(snapshot)
-  const subjectAssetId = stringOf(view.subjectAssetId)
-  if (subjectAssetId === null) {
-    throw new Error('live2d preparation snapshot is missing subjectAssetId')
-  }
-  return subjectAssetId
-}
-
-export function preparationAuditScriptInput(snapshot: unknown): PreparationAuditScriptInput {
-  const view = snapshotOf(snapshot)
-  return {
-    projectVersionId: projectVersionIdOf(view),
-    subjectAssetId: preparationSubjectAssetId(view)
-  }
 }
 
 function targetOf(state: Record<string, unknown>): TargetRequirements | null {
   const parsed = targetRequirementsSchema.safeParse(state.target)
   return parsed.success ? parsed.data : null
-}
-
-interface PreparationPlanView {
-  planHash: string | null
-  identityAnchors: string[]
-  summary: string | null
-}
-
-function planOf(state: Record<string, unknown>): PreparationPlanView {
-  const plan = recordOf(state.plan)
-  const anchors = stringsOf(plan?.identityAnchors)
-  return {
-    planHash: stringOf(plan?.planHash) ?? stringOf(state.planHash),
-    identityAnchors: anchors.length > 0 ? anchors : stringsOf(state.identityAnchors),
-    summary: stringOf(plan?.summary)
-  }
 }
 
 function targetLines(target: TargetRequirements): string[] {
@@ -248,21 +127,6 @@ function preparationSection(view: Live2DPreparationSnapshot, state: Record<strin
   }
 }
 
-function planSection(state: Record<string, unknown>): ContextSection {
-  const plan = planOf(state)
-  return {
-    id: 'plan',
-    kind: 'summary',
-    text: [
-      `planHash=${plan.planHash ?? NOT_FROZEN}`,
-      `identityAnchors=${
-        plan.identityAnchors.length > 0 ? plan.identityAnchors.map(normalizeText).join(', ') : NOT_AVAILABLE
-      }`,
-      `planSummary=${plan.summary === null ? NOT_AVAILABLE : normalizeText(plan.summary)}`
-    ].join('\n')
-  }
-}
-
 function subjectSection(assetId: string | null, id = 'subject'): ContextSection {
   if (assetId === null) {
     return { id, kind: 'sampled', text: NOT_AVAILABLE }
@@ -273,28 +137,6 @@ function subjectSection(assetId: string | null, id = 'subject'): ContextSection 
     text: `- assetId=${assetId} role=subject`,
     media: [{ assetId, mimeType: 'image/png' }]
   }
-}
-
-function auditProjection(snapshot: unknown): ContextSection[] {
-  const view = snapshotOf(snapshot)
-  const state = preparationStateOf(view)
-  return [
-    targetSection(state),
-    preparationSection(view, state),
-    subjectSection(stringOf(view.subjectAssetId))
-  ]
-}
-
-function planProjection(snapshot: unknown): ContextSection[] {
-  const view = snapshotOf(snapshot)
-  const state = preparationStateOf(view)
-  return [targetSection(state), preparationSection(view, state)]
-}
-
-function readyArtProjection(snapshot: unknown): ContextSection[] {
-  const view = snapshotOf(snapshot)
-  const state = preparationStateOf(view)
-  return [planSection(state), preparationSection(view, state), subjectSection(stringOf(state.subjectAssetId))]
 }
 
 function textSection(id: string, text: string | null): ContextSection {
@@ -354,42 +196,6 @@ function boardGenerationProjection(snapshot: unknown): ContextSection[] {
     subjectSection(boardSourceAssetId(view, state))
   ]
 }
-
-const AUDIT_SCRIPT_SYSTEM_PROMPT = '在冻结的 Live2D 准备文档上运行确定性适用性检查，不生成额外文本。'
-
-const AUDIT_MODEL_SYSTEM_PROMPT = [
-  'You review the frozen Live2D preparation artwork and report visual evidence the deterministic checks cannot decide.',
-  'Call image.inspect once for the deterministic report.',
-  'Call image.observe with the fixed head, hands and feet crops when local visual evidence is needed.',
-  'Report only the visual checks you can verify from the single supplied subject image.',
-  'Return ONLY a JSON object: {"schemaVersion":"live2d-vision-observation/1","checks":[...],"identityAnchors":[...],"summary":"..."}.',
-  'Each check uses exactly these keys: id, status, message, confidence, and optional evidence. Status is pass, warning, blocker, or needs_user.',
-  'Report checks using only the twelve fixed ids: canvas.bounds, resolution.min, background.separability, color.separation, subject.count, layout.montage, pose.occlusion, body.range, expression.info, text.presence, props.risk, identity.anchors.',
-  'Do not repeat an id, and do not report checks absent from the image.',
-  'identityAnchors are short visual traits that must survive layer preparation. Never invent traits absent from the image.',
-  'Write every check message and the summary in Simplified Chinese (zh-CN) for the user, following the user-facing conclusion rules below. Describe the visible evidence and what the user should check or fix next; keep ids and status values only in their structured fields.',
-  '',
-  USER_FACING_CONCLUSION_GUIDELINES
-].join('\n')
-
-const PLAN_SYSTEM_PROMPT = [
-  'You write a strict production specification for a Live2D layer-ready artwork.',
-  'Write summary in Simplified Chinese (zh-CN) for the user following the user-facing conclusion rules below: one or two complete sentences that state the plan first, then any constraint that changes the outcome. Do not mention schemas, ids, tool names or internal steps.',
-  'Return ONLY a JSON object: {"schemaVersion":"live2d-preparation-plan/1","target":{...},"identityAnchors":[...],"promptBlocks":[{"id":"...","category":"...","text":"...","locked":true}],"negativeRules":[...],"summary":"..."}.',
-  'Keep the requested target exactly as supplied. Identity anchors and prompt blocks must come from the preparation document and audit evidence.',
-  'Negative rules must forbid cropping, merged subjects, occluded limbs, low-contrast color merges, text, montage layouts, and complex props.',
-  'Never include markdown fences or commentary outside the JSON object.',
-  '',
-  USER_FACING_CONCLUSION_GUIDELINES
-].join('\n')
-
-const READY_ART_SYSTEM_PROMPT = [
-  'You generate one layer-ready Live2D artwork candidate from a frozen preparation plan.',
-  'Call image.generate exactly once with the plan hash from the plan section and count 1. Never request more than one candidate.',
-  'Return ONLY a JSON object: {"schemaVersion":"live2d-ready-art-generation/1","candidates":[{"assetId":"...","width":0,"height":0}],"providerVersion":"..."}.',
-  'The candidates array must contain exactly the single image returned by the tool.',
-  'Do not describe the image in prose and do not call any other tool.'
-].join('\n')
 
 const BOARD_PROMPT_SYSTEM_PROMPT = [
   'You write one complete production prompt package for a single-character Live2D reference board.',
@@ -549,7 +355,7 @@ async function boardPromptGuard({ value }: AgentOutputGuardInput): Promise<Agent
     ...sections.unknownTitles.map((title) =>
       promptIssue('BOARD_PROMPT_UNKNOWN_SECTION', `Unknown board prompt section: ${title}.`)
     ),
-    ...(!sections.hasHeadings || mainPrompt.length === 0
+    ...(mainPrompt.length === 0 || sections.references.length === 0
       ? [
           promptIssue(
             'BOARD_PROMPT_MISSING_SECTIONS',
@@ -561,84 +367,6 @@ async function boardPromptGuard({ value }: AgentOutputGuardInput): Promise<Agent
     ...duplicateReferenceIssues(sections.references, mainPrompt)
   ]
   return { ok: issues.length === 0, issues }
-}
-
-/** 脚本审计把来源资产从冻结快照注入唯一的工作流步骤，定义本身不保存动态资产 id。 */
-export const live2dPreparationAuditScriptDefinition: WorkflowAgentDefinition = {
-  id: LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
-  version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  kind: 'workflow',
-  systemPrompt: AUDIT_SCRIPT_SYSTEM_PROMPT,
-  allowedTools: [IMAGE_INSPECT_TOOL_ID, ...PREPARATION_EXTRA_TOOLS],
-  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
-  outputSchema: scriptAuditResultSchema,
-  proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
-  ambiguityHandling: 'fail_with_questions',
-  projection: null,
-  limits: {},
-  toolWorkflow: [
-    {
-      toolId: IMAGE_INSPECT_TOOL_ID,
-      inputFromSnapshot: (snapshot) => preparationAuditScriptInput(snapshot)
-    }
-  ]
-}
-
-/** 视觉审计可读取确定性报告与固定身体区域裁剪；生成能力不在白名单内。 */
-export const live2dPreparationAuditModelDefinition: SingleAgentDefinition = {
-  id: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
-  version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  kind: 'single',
-  systemPrompt: AUDIT_MODEL_SYSTEM_PROMPT,
-  allowedTools: [IMAGE_INSPECT_TOOL_ID, IMAGE_OBSERVE_TOOL_ID, ...PREPARATION_EXTRA_TOOLS],
-  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
-  outputSchema: visionObservationSchema,
-  proposalSchema: LIVE2D_PREPARATION_AUDIT_PROPOSAL_SCHEMA,
-  ambiguityHandling: 'fail_with_questions',
-  projection: {
-    id: LIVE2D_PREPARATION_AUDIT_MODEL_ID,
-    version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-    project: ({ snapshot }) => auditProjection(snapshot)
-  },
-  limits: {}
-}
-
-/** 规划只输出结构化规格，读取的是目标、准备文档摘要和最近一次审计摘要。 */
-export const live2dPreparationPlanDefinition: SingleAgentDefinition = {
-  id: LIVE2D_PREPARATION_PLAN_ID,
-  version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  kind: 'single',
-  systemPrompt: PLAN_SYSTEM_PROMPT,
-  allowedTools: [...PREPARATION_EXTRA_TOOLS],
-  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
-  outputSchema: preparationPlanOutputSchema,
-  proposalSchema: LIVE2D_PREPARATION_PLAN_PROPOSAL_SCHEMA,
-  ambiguityHandling: 'fail_with_questions',
-  projection: {
-    id: LIVE2D_PREPARATION_PLAN_ID,
-    version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-    project: ({ snapshot }) => planProjection(snapshot)
-  },
-  limits: {}
-}
-
-/** 生成运行只暴露外部生成工具；候选数量与计划 hash 由工具输入约束。 */
-export const live2dPreparationReadyArtDefinition: SingleAgentDefinition = {
-  id: LIVE2D_PREPARATION_READY_ART_ID,
-  version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-  kind: 'single',
-  systemPrompt: READY_ART_SYSTEM_PROMPT,
-  allowedTools: [IMAGE_GENERATE_TOOL_ID, ...PREPARATION_EXTRA_TOOLS],
-  toolApprovalOverrides: RESEARCH_APPROVAL_OVERRIDES,
-  outputSchema: readyArtGenerationResultSchema,
-  proposalSchema: LIVE2D_PREPARATION_READY_ART_PROPOSAL_SCHEMA,
-  ambiguityHandling: 'fail_with_questions',
-  projection: {
-    id: LIVE2D_PREPARATION_READY_ART_ID,
-    version: LIVE2D_PREPARATION_DEFINITION_VERSION,
-    project: ({ snapshot }) => readyArtProjection(snapshot)
-  },
-  limits: {}
 }
 
 /** 提示词 Agent 只返回整段全文，角色板与原提示词都作为身份证据读取。 */
@@ -727,10 +455,6 @@ export const live2dBoardGenerateDefinition: WorkflowAgentDefinition = {
 }
 
 export const live2dPreparationAgentDefinitions: readonly AgentDefinition[] = [
-  live2dPreparationAuditScriptDefinition,
-  live2dPreparationAuditModelDefinition,
-  live2dPreparationPlanDefinition,
-  live2dPreparationReadyArtDefinition,
   live2dBoardPromptDefinition,
   live2dBoardGenerateDefinition
 ]

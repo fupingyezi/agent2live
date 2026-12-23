@@ -37,7 +37,7 @@ beforeEach(() => {
 function makeRun(status: AgentRunDto['status']): AgentRunDto {
   return {
     id: 'run_1',
-    definitionId: 'live2d.preparation.audit.model',
+    definitionId: 'live2d.preparation.board_prompt',
     definitionVersion: '1.0.0',
     scope: { kind: 'live2dDocument', id: 'doc_1' },
     status,

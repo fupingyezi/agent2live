@@ -4,21 +4,11 @@ export { Live2DDocumentService } from './documents'
 export { Live2DEditRunService } from './edit-runs'
 export { Live2DProjectService } from './projects'
 
-/** 准备阶段的审计、规划、立绘生成与看板生成。 */
-export {
-  createPreparationBoardToolHandles,
-  createPreparationObserveCallback,
-  createPreparationToolHandles,
-  type InspectCallback
-} from './preparation/agent-tools'
-export { runScriptAudit, toScriptAuditToolResult } from './preparation/audit-script'
-export { Live2DPreparationService } from './preparation/audit-service'
+/** 准备阶段的角色板提示词、生成与参考资产读取。 */
+export { createPreparationBoardToolHandles } from './preparation/agent-tools'
 export { BoardGenerationService, createBoardGenerateCallback } from './preparation/board-generation'
 export { BoardPromptService } from './preparation/board-prompt'
 export { preparationLayerArtAssetId } from './preparation/layer-art'
-export { PreparationPlannerService } from './preparation/planner'
-export { ReadyArtService } from './preparation/ready-art'
-export { createReadyArtGenerateCallback } from './preparation/ready-art-provider'
 
 /** 图层导入、PSD 解析、图层助手与 see-through 分解。 */
 export { createLayerAgentToolHandles, createLayerAssetGenerateCallback } from './layers/agent-tools'

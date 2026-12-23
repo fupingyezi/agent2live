@@ -771,8 +771,7 @@ interface ToolSpecification<Input, Output> {
 
 - 提示词与立绘：`prompt-reverse-proposal/1`、`prompt-suggestion-proposal/1`、
   `prompt-sync-proposal/1`、`artwork-generation-result/1`
-- 立绘准备：`live2d-preparation-audit/1`、`live2d-preparation-plan/1`、
-  `live2d-preparation-ready-art/1`、`live2d-board-prompt/1`、`live2d-board-generation/1`
+- 立绘准备：`live2d-board-prompt/1`、`live2d-board-generation/1`
 - 图层：`live2d-layer-agent-proposal/2`、`live2d-layer-state/1`、`live2d-layer-validation/1`
   （`layer.validate` 工具结果）、`live2d-board-list/1` / `live2d-board-view/1`（角色板参考工具结果），
   以及导入与分解使用的图层文档 / 分解 schema

@@ -273,7 +273,7 @@ describe('live2d rig agent registration', () => {
     try {
       const harness = fixture.ctx.services.agent.harness
       for (const definition of [
-        ['live2d.preparation.audit.model', '1.0.0'],
+        ['live2d.preparation.board_prompt', '1.0.0'],
         ['live2d.layers.optimize', LIVE2D_LAYERS_AGENT_DEFINITION_VERSION],
         [LIVE2D_RIG_OPTIMIZE_ID, LIVE2D_RIG_AGENT_DEFINITION_VERSION]
       ] as const) {

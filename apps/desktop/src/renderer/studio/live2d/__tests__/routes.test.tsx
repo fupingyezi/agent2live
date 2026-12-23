@@ -28,11 +28,9 @@ const queryApi = vi.hoisted(() => ({
   getLive2DVersion: vi.fn(),
   getLive2DDocument: vi.fn(),
   getAgentRun: vi.fn(),
-  getLive2DAudit: vi.fn(),
   listLive2DProjects: vi.fn(),
   listLive2DVersions: vi.fn(),
   listLive2DDocuments: vi.fn(),
-  listLive2DAudits: vi.fn(),
   listLive2DEditRuns: vi.fn(),
   listLive2DOperations: vi.fn(),
   listModelBuilds: vi.fn()
@@ -47,12 +45,6 @@ const mutationApi = vi.hoisted(() => ({
   patchLive2DDocument: vi.fn(),
   undoLive2DDocument: vi.fn(),
   redoLive2DDocument: vi.fn(),
-  startLive2DAudit: vi.fn(),
-  decideLive2DAudit: vi.fn(),
-  markLive2DPreparationReady: vi.fn(),
-  startPreparationPlan: vi.fn(),
-  startReadyArtRuns: vi.fn(),
-  uploadReadyArt: vi.fn(),
   acceptEditRun: vi.fn(),
   rejectEditRun: vi.fn()
 }))
@@ -164,7 +156,6 @@ function resetMocks(): void {
   queryApi.getLive2DProject.mockReset().mockResolvedValue(project)
   queryApi.getLive2DVersion.mockReset().mockResolvedValue(version)
   queryApi.listLive2DDocuments.mockReset().mockResolvedValue([])
-  queryApi.listLive2DAudits.mockReset().mockResolvedValue([])
   queryApi.listLive2DEditRuns.mockReset().mockResolvedValue([])
   queryApi.listLive2DOperations.mockReset().mockResolvedValue([])
   queryApi.listModelBuilds.mockReset().mockResolvedValue([])

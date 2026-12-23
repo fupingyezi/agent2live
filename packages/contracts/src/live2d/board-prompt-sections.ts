@@ -8,7 +8,6 @@ export interface BoardReferencePrompt {
 }
 
 export interface ParsedBoardPrompt {
-  hasHeadings: boolean
   mainPrompt: string | null
   references: BoardReferencePrompt[]
   unknownTitles: string[]
@@ -66,36 +65,29 @@ function referenceOf(text: string, title: string): BoardReferencePrompt | null {
 
 /**
  * 角色板提示词用【】分节：主视图节进入分层主图，其余节各自作为一张参考图的生图提示词。
- * 没有分节标题的旧提示词整段作为主视图提示词，参考图由默认补充。
+ * 没有分节标题的手写提示词整段作为主视图描述；分节与未知标题都保留用户书写顺序。
  */
 export function parseBoardPromptSections(prompt: string): ParsedBoardPrompt {
   const sections = rawSectionsOf(prompt)
-  const hasHeadings = sections.some((section) => section.title !== null)
-  if (!hasHeadings) {
-    const mainPrompt = prompt.trim()
-    return {
-      hasHeadings: false,
-      mainPrompt: mainPrompt.length === 0 ? null : mainPrompt,
-      references: [],
-      unknownTitles: []
-    }
-  }
-  let mainPrompt: string | null = null
-  const references: BoardReferencePrompt[] = []
-  const unknownTitles: string[] = []
+  const sectioned = sections.some((section) => section.title !== null)
+  const parsed: ParsedBoardPrompt = { mainPrompt: null, references: [], unknownTitles: [] }
   for (const section of sections) {
-    if (section.title === null) continue
+    if (section.title === null) {
+      if (!sectioned && parsed.mainPrompt === null && section.text.length > 0)
+        parsed.mainPrompt = section.text
+      continue
+    }
     if (section.title === '主视图') {
-      if (mainPrompt === null && section.text.length > 0) mainPrompt = section.text
+      if (parsed.mainPrompt === null && section.text.length > 0) parsed.mainPrompt = section.text
       continue
     }
     const reference =
       expressionReferenceOf(section.text, section.title) ?? referenceOf(section.text, section.title)
     if (reference !== null) {
-      references.push(reference)
+      parsed.references.push(reference)
       continue
     }
-    unknownTitles.push(section.title)
+    parsed.unknownTitles.push(section.title)
   }
-  return { hasHeadings: true, mainPrompt, references, unknownTitles }
+  return parsed
 }

@@ -473,12 +473,12 @@ describe('reference metadata defaults', () => {
   })
 })
 
-describe('legacy client metadata projection', () => {
-  it('projects expressionMeta out of responses for clients without the current version header', async () => {
+describe('response metadata without client version negotiation', () => {
+  it('keeps expressionMeta for missing, current and future client versions including nested objects', async () => {
     const ctx = await createTestApp()
     try {
       const fixture = await seedFacialFixture(ctx)
-      await setFacialPreparation(ctx, fixture, {
+      const updated = await setFacialPreparation(ctx, fixture, {
         target: { expressions: [], mouthShapes: 'basic' },
         references: [
           {
@@ -501,26 +501,41 @@ describe('legacy client metadata projection', () => {
           }
         ]
       })
-      const legacyResponse = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/live2d-documents/${fixture.seed.documentIds.preparation}`,
-        headers: ctx.auth
-      })
-      const legacyState = legacyResponse.json<{
-        state: { boardReferenceAssets: Array<Record<string, unknown>> }
-      }>().state
-      expect(legacyState.boardReferenceAssets[0]?.expressionMeta).toBeUndefined()
-      const modernResponse = await ctx.app.inject({
-        method: 'GET',
-        url: `/api/v1/live2d-documents/${fixture.seed.documentIds.preparation}`,
-        headers: { ...ctx.auth, 'x-agent2live-client-version': '2' }
-      })
-      const modernState = modernResponse.json<{
-        state: { boardReferenceAssets: Array<Record<string, unknown>> }
-      }>().state
-      expect(modernState.boardReferenceAssets[0]?.expressionMeta).toMatchObject({
-        actionKey: 'eyes.closed'
-      })
+      ctx.services.live2dDocuments.patch(
+        updated.id,
+        {
+          state: {
+            ...updated.state,
+            nested: { deeper: { expressionMeta: { keep: true } } }
+          }
+        },
+        updated.rowVersion,
+        IDS
+      )
+      const headers: Array<Record<string, string>> = [
+        {},
+        { 'x-agent2live-client-version': '1' },
+        { 'x-agent2live-client-version': '2' },
+        { 'x-agent2live-client-version': '999' }
+      ]
+      for (const extra of headers) {
+        const response = await ctx.app.inject({
+          method: 'GET',
+          url: `/api/v1/live2d-documents/${fixture.seed.documentIds.preparation}`,
+          headers: { ...ctx.auth, ...extra }
+        })
+        expect(response.statusCode).toBe(200)
+        const state = response.json<{
+          state: {
+            boardReferenceAssets: Array<{ expressionMeta?: { actionKey?: string } }>
+            nested: { deeper: { expressionMeta?: unknown } }
+          }
+        }>().state
+        expect(state.boardReferenceAssets[0]?.expressionMeta).toMatchObject({
+          actionKey: 'eyes.closed'
+        })
+        expect(state.nested.deeper.expressionMeta).toEqual({ keep: true })
+      }
     } finally {
       await ctx.close()
     }

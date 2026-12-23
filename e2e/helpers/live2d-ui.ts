@@ -1,5 +1,4 @@
 import { expect, type Locator, type Page } from '@playwright/test'
-import sharp from 'sharp'
 import type {
   Live2DDocumentDto,
   Live2DProjectVersionDto,
@@ -14,36 +13,35 @@ import {
   type Live2DRigDocumentState
 } from '../../packages/contracts/src/live2d/live2d-rig'
 import { applyRigOperations } from '../../packages/contracts/src/live2d/live2d-rig-operations'
-import type { Live2DAuditDto } from '../../packages/contracts/src/live2d/live2d-preparation'
-import type { ApiClient, ProviderConnectionDto } from './api'
+import type { ApiClient } from './api'
 import {
   acceptEditRun,
   approvePendingTool,
   assertGoldenModelEnvironment,
   buildLive2DTestPsd,
-  decideAudit,
   getDocument,
   goldenModelParameterId,
   importPsd,
-  LIVE2D_TEST_TARGET,
+  LIVE2D_TEST_BOARD_PROMPT,
   listDocuments,
   listEditRuns,
   listLayerCandidates,
   listLayerRuns,
   listRigAgentRuns,
   listVersions,
-  markPreparationReady,
   patchDocument,
+  replaceBoardPrompt,
   seedLive2DChain,
   setVersionStage,
-  startAudit,
+  startBoardGeneration,
   startLayerAgentRun,
   startModelBuild,
   startRigAgentRun,
   startSeeThroughRun,
+  uploadPreparationSource,
   waitFor,
   waitForAgentRun,
-  waitForAudit,
+  waitForBoardCandidate,
   waitForBuild
 } from './live2d'
 import { makePng } from './seed'
@@ -51,8 +49,6 @@ import { makePng } from './seed'
 export type Live2DUIStage = 'prepare' | 'layers' | 'psd' | 'rig'
 
 export type Live2DUIStateId =
-  | 'preparation-preview'
-  | 'preparation-blocker'
   | 'layer-preview'
   | 'layer-failed'
   | 'psd-normal'
@@ -76,11 +72,6 @@ interface BaseSeed {
   versionId: string
 }
 
-interface PendingAuditCheck {
-  id: string
-  status: string
-}
-
 const STAGE_SEQUENCE: readonly Live2DUIStage[] = ['prepare', 'layers', 'psd', 'rig']
 
 const API_STAGE: Record<Live2DUIStage, Live2DStage> = {
@@ -93,13 +84,6 @@ const API_STAGE: Record<Live2DUIStage, Live2DStage> = {
 const SEE_THROUGH_CONSENT_HASH = 'a'.repeat(64)
 
 const LAYER_AGENT_PROPOSAL_SCHEMA = 'live2d-layer-agent-proposal/2'
-
-/** 纯色 PNG 让脚本审计得到稳定阻塞；立绘裁剪与像素噪声不参与状态构造。 */
-async function solidPng(width: number, height: number, color: string): Promise<Buffer> {
-  return sharp({ create: { width, height, channels: 4, background: color } })
-    .png({ compressionLevel: 9 })
-    .toBuffer()
-}
 
 async function currentVersion(
   api: ApiClient,
@@ -116,6 +100,13 @@ async function currentVersion(
 
 async function seedBase(api: ApiClient, sourceArtPng?: Uint8Array): Promise<BaseSeed> {
   const seed = await seedLive2DChain(api, sourceArtPng === undefined ? {} : { sourceArtPng })
+  const preparation = await documentOfKind(api, seed.firstVersionId, 'preparation')
+  await uploadPreparationSource(
+    api,
+    preparation.id,
+    sourceArtPng ?? (await makePng(512, 896, '#8fb8e8')),
+    preparation.rowVersion
+  )
   return {
     characterId: seed.characterId,
     artProjectId: seed.artProjectId,
@@ -135,76 +126,6 @@ function asState(seed: BaseSeed, id: Live2DUIStateId, stage: Live2DUIStage): Liv
   }
 }
 
-async function sourceArtAssetId(api: ApiClient, seed: BaseSeed): Promise<string> {
-  const version = await currentVersion(api, seed.live2dProjectId, seed.versionId)
-  const artVersions = await api.getArtVersions(seed.artProjectId)
-  const source = artVersions.items.find((item) => item.id === version.sourceArtVersionId)
-  if (source === undefined) throw new Error(`source art for version ${seed.versionId} is missing`)
-  return source.artworkAssetId
-}
-
-function pendingChecks(audit: Live2DAuditDto): PendingAuditCheck[] {
-  if (audit.report === null) return []
-  const covered = new Set<string>()
-  for (const decision of audit.decisions) {
-    for (const checkId of decision.checkIds) covered.add(`${decision.decision}:${checkId}`)
-  }
-  return audit.report.checks
-    .filter((check) => {
-      if (check.status === 'warning') return !covered.has(`acknowledge_warnings:${check.id}`)
-      if (check.status === 'blocker' || check.status === 'needs_user') {
-        return !covered.has(`accept_risk:${check.id}`)
-      }
-      return false
-    })
-    .map((check) => ({ id: check.id, status: check.status }))
-}
-
-async function startScriptAudit(api: ApiClient, seed: BaseSeed): Promise<Live2DAuditDto> {
-  const started = await startAudit(api, seed.versionId, {
-    subjectAssetId: await sourceArtAssetId(api, seed),
-    target: LIVE2D_TEST_TARGET
-  })
-  return waitForAudit(api, seed.versionId, started.auditId, 'preview_ready')
-}
-
-interface VisionProvider {
-  connectionId: string
-  modelId: string
-}
-
-async function visionProviderOf(api: ApiClient): Promise<VisionProvider> {
-  const providers = (await api.json<{ items: ProviderConnectionDto[] }>('GET', '/api/v1/providers')).body
-    .items
-  for (const provider of providers) {
-    if (!provider.enabled) continue
-    for (const model of provider.models) {
-      if (model.kind === 'chat' && model.capabilities.chat?.supportsVision === true) {
-        return { connectionId: provider.id, modelId: model.id }
-      }
-    }
-  }
-  throw new Error('preparation preview seed needs an enabled vision-capable chat provider')
-}
-
-/**
- * 视觉审计合并脚本与观察结果：关闭手部/脚部要求后只剩分辨率警告与遮挡确认，
- * 页面显示两条建议，与设计中的预览状态一致。
- */
-async function startVisionAudit(api: ApiClient, seed: BaseSeed): Promise<Live2DAuditDto> {
-  const vision = await visionProviderOf(api)
-  const started = await startAudit(api, seed.versionId, {
-    subjectAssetId: await sourceArtAssetId(api, seed),
-    target: { ...LIVE2D_TEST_TARGET, requireHands: false, requireFeet: false },
-    vision: {
-      connectionId: vision.connectionId,
-      modelId: vision.modelId,
-      consentToken: `live2d-vision-consent:${vision.connectionId}:${vision.modelId}:${String(Date.now())}`
-    }
-  })
-  return waitForAudit(api, seed.versionId, started.auditId, 'preview_ready')
-}
-
 async function documentOfKind(
   api: ApiClient,
   versionId: string,
@@ -217,31 +138,24 @@ async function documentOfKind(
 }
 
 async function completePreparation(api: ApiClient, seed: BaseSeed): Promise<void> {
-  const subjectAssetId = await sourceArtAssetId(api, seed)
-  const started = await startAudit(api, seed.versionId, {
-    subjectAssetId,
-    target: LIVE2D_TEST_TARGET
-  })
-  let audit = await waitForAudit(api, seed.versionId, started.auditId, 'preview_ready')
-  for (let guard = 0; guard < 20; guard += 1) {
-    const pending = pendingChecks(audit)
-    if (pending.length === 0) break
-    const check = pending[0]!
-    audit = await decideAudit(
-      api,
-      seed.versionId,
-      audit.id,
-      check.status === 'warning' ? 'acknowledge_warnings' : 'accept_risk',
-      [check.id],
-      `UI 状态准备确认 ${check.id}`
-    )
-  }
   const preparation = await documentOfKind(api, seed.versionId, 'preparation')
-  const patched = await patchDocument(api, preparation.id, preparation.rowVersion, {
-    ...preparation.state,
-    layerReadyArtAssetId: subjectAssetId
-  })
-  await markPreparationReady(api, seed.versionId, audit.id, patched.rowVersion)
+  const prepared =
+    typeof preparation.state['boardPromptHash'] === 'string'
+      ? preparation
+      : await replaceBoardPrompt(api, preparation.id, LIVE2D_TEST_BOARD_PROMPT, preparation.rowVersion)
+  const boardPromptHash = prepared.state['boardPromptHash']
+  if (typeof boardPromptHash !== 'string') {
+    throw new Error('preparation document has no board prompt hash')
+  }
+  await startBoardGeneration(api, prepared.id, boardPromptHash)
+  const candidate = await waitForBoardCandidate(api, prepared.id)
+  const current = await getDocument(api, prepared.id)
+  await acceptEditRun(api, current.id, candidate.id, current.rowVersion)
+  await waitFor(
+    () => getDocument(api, current.id),
+    (document) => document.state['ready'] === true,
+    { label: `preparation document ${current.id} ready`, timeoutMs: 60_000 }
+  )
 }
 
 async function advanceStage(api: ApiClient, seed: BaseSeed, target: Live2DUIStage): Promise<void> {
@@ -297,25 +211,6 @@ async function acceptPsdCandidate(api: ApiClient, versionId: string): Promise<Li
     },
     { label: `layers document ${layers.id} accepting PSD candidate`, timeoutMs: 60_000 }
   )
-}
-
-async function seedPreparationPreview(api: ApiClient): Promise<Live2DUIState> {
-  const seed = await seedBase(api)
-  const audit = await startVisionAudit(api, seed)
-  const suggestions =
-    audit.report?.checks.filter((check) => check.status === 'warning' || check.status === 'needs_user') ?? []
-  if (suggestions.length !== 2) {
-    throw new Error(`preparation preview seed expected 2 suggestions, got ${suggestions.length}`)
-  }
-  return asState(seed, 'preparation-preview', 'prepare')
-}
-
-async function seedPreparationBlocker(api: ApiClient): Promise<Live2DUIState> {
-  const seed = await seedBase(api, await solidPng(512, 896, '#4a6f68'))
-  const audit = await startScriptAudit(api, seed)
-  const blockers = audit.report?.checks.filter((check) => check.status === 'blocker') ?? []
-  if (blockers.length === 0) throw new Error('preparation blocker seed produced no blocker')
-  return asState(seed, 'preparation-blocker', 'prepare')
 }
 
 async function seedLayerPreview(api: ApiClient): Promise<Live2DUIState> {
@@ -502,8 +397,6 @@ export async function seedLive2DUIStates(
 ): Promise<Live2DUIState[]> {
   const wanted = new Set<Live2DUIStateId>(
     requested ?? [
-      'preparation-preview',
-      'preparation-blocker',
       'layer-preview',
       'layer-failed',
       'psd-normal',
@@ -513,8 +406,6 @@ export async function seedLive2DUIStates(
     ]
   )
   const states: Live2DUIState[] = []
-  if (wanted.has('preparation-preview')) states.push(await seedPreparationPreview(api))
-  if (wanted.has('preparation-blocker')) states.push(await seedPreparationBlocker(api))
   if (wanted.has('layer-preview')) states.push(await seedLayerPreview(api))
   if (wanted.has('layer-failed')) states.push(await seedLayerFailed(api))
   if (wanted.has('psd-normal')) states.push(await seedPsdNormal(api))
@@ -529,22 +420,6 @@ export async function seedLive2DUIStates(
 /** 每个状态用真实数据驱动页面，只有目标元素出现后才允许比较截图。 */
 export async function waitForLive2DUIState(page: Page, state: Live2DUIState): Promise<void> {
   switch (state.id) {
-    case 'preparation-preview':
-      await expect(page.getByTestId('preparation-page')).toBeVisible({ timeout: 30_000 })
-      await expect(page.getByTestId('suitability-report')).toContainText('审计报告就绪', {
-        timeout: 30_000
-      })
-      await expect(page.getByTestId('suggestion-row')).toHaveCount(2, { timeout: 30_000 })
-      return
-    case 'preparation-blocker':
-      await expect(page.getByTestId('preparation-page')).toBeVisible({ timeout: 30_000 })
-      await expect(page.getByTestId('suitability-report')).toContainText('审计报告就绪', {
-        timeout: 30_000
-      })
-      await expect(page.locator('[data-testid="suggestion-row"][data-status="blocker"]').first()).toBeVisible(
-        { timeout: 30_000 }
-      )
-      return
     case 'layer-preview':
       await expect(page.getByTestId('layer-page')).toHaveAttribute('data-state', 'preview_ready', {
         timeout: 30_000
@@ -652,10 +527,6 @@ export async function waitForLive2DUIReady(page: Page): Promise<void> {
 
 function volatileElements(page: Page, state: Live2DUIState): Locator[] {
   const elements: Locator[] = []
-  if (state.stage === 'prepare') {
-    elements.push(page.getByTestId('source-art-card').getByText(/^确认 /))
-    elements.push(page.getByTestId('suitability-report').getByText(/检测用时 \d+ 秒/))
-  }
   if (state.stage === 'rig') {
     elements.push(page.getByTestId('rig-canvas').locator('canvas'))
   }

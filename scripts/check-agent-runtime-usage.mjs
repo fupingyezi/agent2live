@@ -143,8 +143,6 @@ export const RULES = [
       'apps/server/src/application/agent/image-provider.ts',
       // 健康探针必须直接调用 provider，它们是 Provider 可用性的唯一观测点。
       'apps/server/src/domains/provider/services/provider-probes.ts',
-      // image.generate 工具的宿主实现只在共享运行的工具执行内调用图像 Provider。
-      'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
       // live2d 域的 asset.generate 工具实现只在共享运行的工具执行内调用图像 Provider。
       'apps/server/src/domains/live2d/layers/agent-tools.ts',
       // artwork 域的 image.generate 工具是立绘生成唯一的 Provider 调用边界。
@@ -194,9 +192,7 @@ export const RULES = [
       'apps/server/src/application/agent/gateway-provider.ts',
       'apps/server/src/application/agent/__tests__/adapter.test.ts',
       'apps/server/src/application/agent/__tests__/sweep.test.ts',
-      // image.generate 工具的宿主实现经共享运行执行，不构成第二套 Provider 调用循环。
-      'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
-      // live2d 域的 asset.generate 工具与 image.generate 同属宿主注入的生成回调。
+      // live2d 域的 asset.generate 工具由宿主注入生成回调。
       'apps/server/src/domains/live2d/layers/agent-tools.ts',
       // artwork 域的 image.generate 工具只从宿主取得已组装的 Provider 能力。
       'apps/server/src/domains/artwork/agent/agent-tools.ts',

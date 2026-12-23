@@ -49,7 +49,7 @@ it('applies capability policy and resource prerequisites without assistant switc
       permission: () => (deny ? 'deny' : 'ask')
     })
     const run = {
-      definitionId: 'live2d.preparation.plan',
+      definitionId: 'live2d.preparation.board_prompt',
       scope: { kind: 'live2dDocument', id: 'doc_a' },
       sessionId: 's'
     }

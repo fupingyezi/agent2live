@@ -22,8 +22,6 @@ const BASELINE_VIEWPORT = { width: 1440, height: 900 }
 const NARROW_VIEWPORT = { width: 1280, height: 800 }
 
 const ALL_STATE_IDS: readonly Live2DUIStateId[] = [
-  'preparation-preview',
-  'preparation-blocker',
   'layer-preview',
   'layer-failed',
   'psd-normal',
@@ -32,10 +30,7 @@ const ALL_STATE_IDS: readonly Live2DUIStateId[] = [
   'rig-rebind'
 ]
 
-/**
- * 准备页种子仍停留在旧审计流程，默认视觉门先覆盖已完成对齐的 02-04；
- * 准备状态保留在 ALL_STATE_IDS 中，可用 AGENT2LIVE_UI_STATES 显式运行。
- */
+/** 默认视觉门覆盖分层、PSD 与绑定六个状态。 */
 const DEFAULT_STATE_IDS: readonly Live2DUIStateId[] = [
   'layer-preview',
   'layer-failed',

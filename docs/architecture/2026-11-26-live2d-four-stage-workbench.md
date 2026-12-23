@@ -13,9 +13,8 @@
 
 > 当前实现边界（2026-12-20）：
 >
-> - 立绘准备页的新路径是角色板提示词（`live2d.preparation.board_prompt`）与角色板生成
->   （`live2d.preparation.board_generate`）；旧的 `preparation/audits`、`preparation-plan-runs`、
->   `ready-art-runs` 与对应定义保留为 legacy 兼容入口，仍可测试，但不再是新准备页的默认路径。
+> - 立绘准备页使用角色板提示词（`live2d.preparation.board_prompt`）与角色板生成
+>   （`live2d.preparation.board_generate`）两条准备链路；旧的审计、规划与分层用立绘入口已移除。
 > - 图层与绑定助手为单 Agent 工具循环定义，按工具反馈修正并输出 proposal；没有 verify 子运行
 >   或验证门禁，内部质量提示不阻断用户接受。
 > - 绑定助手在已保存的工程副本上使用内置 PSD2Live MCP 的全部已发布工具和操作目录生成候选。
@@ -216,8 +215,7 @@ Live2D 分层的立绘输入”。该阶段解决的是输入质量，不解决�
 
 ### 5.3 立绘准备提示词优化
 
-本节描述 legacy 的结构化规划/审计链路；新准备页使用
-`live2d.preparation.board_prompt` 输出带 `【】` 分节的完整中文角色板提示词，消费
+准备页使用 `live2d.preparation.board_prompt` 输出带 `【】` 分节的完整中文角色板提示词，消费
 `Live2DPreparationDocument` 的 `target`（bodyRange、手脚、表情、口型、动作范围、背景、备注）。
 提示词分为 `【主视图】` 与 `【表情参考】`（目标 expressions 逐项生成或一张通用表情参考）、
 `【配色参考】`、`【视角参考】`、`【局部细节参考】`、`【遮挡参考】`，在文档中仍作为单个
@@ -428,9 +426,7 @@ ArtPromptVersion。
   部件分组补全隐藏集合与插入顺序，越界隐藏保护层会被拦截；可用参考先调用 `facial.prepare` 复用合格
   透明部件或从对齐整脸参考提取线稿，已准备的动作禁止重复调用 `asset.generate`。缺像素仍需逐次审批，
   拒绝后该项失败且不自动循环。角色板与工作台的表情流程默认启用，无需环境变量配置；已产生的状态、
-  结果与候选继续可读与接受。新桌面客户端在请求头携带
-  `x-agent2live-client-version: 2`；缺少该头的旧客户端读取准备文档时，服务端响应会投影掉新增的
-  可选 `expressionMeta` 字段，保持旧严格 schema 可解析。
+  结果与候选继续可读与接受。桌面端与服务端同步交付，准备文档响应始终保留可选 `expressionMeta` 字段。
 
 它不负责：
 

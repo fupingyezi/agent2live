@@ -11,7 +11,7 @@ import type {
   ModelBuildDto
 } from '../../packages/contracts/src/live2d/live2d'
 import type {
-  Live2DAuditDto,
+  Live2DBoardSourceUploadResult,
   TargetRequirements
 } from '../../packages/contracts/src/live2d/live2d-preparation'
 import { createLive2DRigDocumentState } from '../../packages/contracts/src/live2d/live2d-rig'
@@ -27,27 +27,17 @@ export interface Live2DChainSeed {
   secondArtVersionId: string
   chatProviderId: string
   imageProviderId: string
-  planHash: string
+  boardPromptHash: string
   boardAssetId: string
 }
 
 export interface SeedLive2DChainOptions {
-  /** 来源立绘字节；准备页的审计状态由它决定，缺省使用固定 mock 立绘。 */
+  /** 来源立绘字节；准备页的提示词与参考生成以它为身份依据，缺省使用固定 mock 立绘。 */
   sourceArtPng?: Uint8Array
 }
 
-export interface PreparationPlanStartDto {
-  agentRunId: string | null
-  planHash: string
-}
-
-export interface AuditStartDto {
-  auditId: string
+export interface BoardGenerationStartDto {
   agentRunId: string
-}
-
-export interface ReadyArtRunsStartDto {
-  items: Array<{ candidateIndex: number; agentRunId: string; editRunId: string | null }>
 }
 
 export interface RunEventDto {
@@ -56,7 +46,7 @@ export interface RunEventDto {
   payload: Record<string, unknown>
 }
 
-/** 审计与规划共用的默认目标；必须与准备页 seed 的默认目标一致。 */
+/** 角色板测试目标；必须与准备页 seed 的默认目标一致。 */
 export const LIVE2D_TEST_TARGET: TargetRequirements = {
   schemaVersion: 'live2d-target-requirements/1',
   bodyRange: 'full_body',
@@ -66,6 +56,36 @@ export const LIVE2D_TEST_TARGET: TargetRequirements = {
   mouthShapes: 'basic',
   motionRange: 'medium',
   background: 'transparent'
+}
+
+export const LIVE2D_TEST_BOARD_PROMPT = [
+  '【主视图】',
+  '银发少女正面主视图，透明背景，双手完整可见，服装与发丝分层清晰。',
+  '',
+  '【配色参考】',
+  '银发少女配色色卡，展示头发、皮肤与服装色块。',
+  '',
+  '【视角参考】',
+  '银发少女四分之三侧面视角参考，展示发型与服装结构。',
+  '',
+  '【局部细节参考】',
+  '银发少女面部与发丝局部特写细节参考。',
+  '',
+  '【遮挡参考】',
+  '银发少女后发与衣摆遮挡关系示意。'
+].join('\n')
+
+/** 角色板生图工具声明 network 能力；测试种子的 mock 生图需要把全局网络策略改为允许。 */
+export async function allowNetworkCapability(api: ApiClient): Promise<void> {
+  const listed = await api.json<{
+    items: Array<{ capability: string; decision: string; rowVersion: number }>
+  }>('GET', '/api/v1/system/permission-policies')
+  const policy = listed.body.items.find((item) => item.capability === 'network')
+  if (policy === undefined || policy.decision === 'allow') return
+  await api.json<{ capability: string }>('PATCH', '/api/v1/system/permission-policies', {
+    headers: { 'if-match': `"${policy.rowVersion}"` },
+    body: { capability: 'network', decision: 'allow', options: {} }
+  })
 }
 
 export async function seedLive2DChain(
@@ -117,23 +137,19 @@ export async function seedLive2DChain(
   const documents = await listDocuments(api, firstVersionId)
   const preparation = documents.find((document) => document.kind === 'preparation')
   if (preparation === undefined) throw new Error('seed Live2D version has no preparation document')
-  const plan = await api.json<PreparationPlanStartDto>(
-    'POST',
-    `/api/v1/live2d-documents/${encodeURIComponent(preparation.id)}/preparation-plan-runs`,
-    {
-      headers: { 'idempotency-key': uniqueKey('live2d-plan') },
-      body: {
-        target: LIVE2D_TEST_TARGET,
-        identityAnchors: ['保持来源立绘的脸型、发型和服装配色']
-      }
-    }
+  const replaced = await replaceBoardPrompt(
+    api,
+    preparation.id,
+    LIVE2D_TEST_BOARD_PROMPT,
+    preparation.rowVersion
   )
-  const refreshedDocuments = await listDocuments(api, firstVersionId)
-  const refreshedPreparation = refreshedDocuments.find((document) => document.kind === 'preparation')
-  if (refreshedPreparation === undefined) throw new Error('seed preparation document disappeared')
+  const boardPromptHash = replaced.state['boardPromptHash']
+  if (typeof boardPromptHash !== 'string') {
+    throw new Error('seed preparation document has no board prompt hash')
+  }
   const board = await api.uploadAsset(await makePng(320, 320, '#c9d8f0'), 'image/png', 'character-board.png')
-  await patchDocument(api, refreshedPreparation.id, refreshedPreparation.rowVersion, {
-    ...refreshedPreparation.state,
+  await patchDocument(api, replaced.id, replaced.rowVersion, {
+    ...replaced.state,
     characterReferenceBoardAssetId: board.id
   })
   const afterBoard = await listDocuments(api, firstVersionId)
@@ -161,6 +177,7 @@ export async function seedLive2DChain(
 
   const chatProvider = await api.createMockChatProvider('集成 Mock 视觉')
   const imageProvider = await api.createMockImageProvider('集成 Mock 生图')
+  await allowNetworkCapability(api)
 
   return {
     characterId: character.id,
@@ -170,7 +187,7 @@ export async function seedLive2DChain(
     secondArtVersionId: secondArt.artVersion.id,
     chatProviderId: chatProvider.id,
     imageProviderId: imageProvider.id,
-    planHash: plan.body.planHash,
+    boardPromptHash,
     boardAssetId: board.id
   }
 }
@@ -527,103 +544,72 @@ export async function setVersionStage(
   ).body
 }
 
-export async function startAudit(
+export async function replaceBoardPrompt(
   api: ApiClient,
-  versionId: string,
-  input: {
-    subjectAssetId: string
-    target: TargetRequirements
-    vision?: { connectionId: string; modelId: string; consentToken: string }
-  }
-): Promise<AuditStartDto> {
-  return (
-    await api.json<AuditStartDto>(
-      'POST',
-      `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits`,
-      {
-        headers: { 'idempotency-key': uniqueKey('live2d-audit') },
-        body: input
-      }
-    )
-  ).body
-}
-
-export async function listAudits(api: ApiClient, versionId: string): Promise<Live2DAuditDto[]> {
-  return (
-    await api.json<{ items: Live2DAuditDto[] }>(
-      'GET',
-      `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits`
-    )
-  ).body.items
-}
-
-export async function waitForAudit(
-  api: ApiClient,
-  versionId: string,
-  auditId: string,
-  status: Live2DAuditDto['status']
-): Promise<Live2DAuditDto> {
-  return waitFor(
-    async () => {
-      const audits = await listAudits(api, versionId)
-      return audits.find((audit) => audit.id === auditId) ?? null
-    },
-    (audit) => audit?.status === status,
-    { label: `audit ${auditId} reaching ${status}`, timeoutMs: 120_000 }
-  ) as Promise<Live2DAuditDto>
-}
-
-export async function decideAudit(
-  api: ApiClient,
-  versionId: string,
-  auditId: string,
-  decision: 'acknowledge_warnings' | 'accept_risk',
-  checkIds: string[],
-  reason: string
-): Promise<Live2DAuditDto> {
-  return (
-    await api.json<Live2DAuditDto>(
-      'POST',
-      `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits/${encodeURIComponent(auditId)}/decisions`,
-      { body: { decision, checkIds, reason } }
-    )
-  ).body
-}
-
-export async function markPreparationReady(
-  api: ApiClient,
-  versionId: string,
-  auditId: string,
-  documentRowVersion: number
+  documentId: string,
+  prompt: string,
+  rowVersion: number
 ): Promise<Live2DDocumentDto> {
   return (
     await api.json<Live2DDocumentDto>(
-      'POST',
-      `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/ready`,
+      'PUT',
+      `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/preparation/board-prompt`,
       {
-        headers: { 'if-match': `"${documentRowVersion}"` },
-        body: { auditId }
+        headers: { 'if-match': `"${rowVersion}"` },
+        body: { prompt }
       }
     )
   ).body
 }
 
-export async function startReadyArtRuns(
+export async function startBoardGeneration(
   api: ApiClient,
   documentId: string,
-  planHash: string,
-  count: number
-): Promise<ReadyArtRunsStartDto> {
+  boardPromptHash: string
+): Promise<BoardGenerationStartDto> {
   return (
-    await api.json<ReadyArtRunsStartDto>(
+    await api.json<BoardGenerationStartDto>(
       'POST',
-      `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/ready-art-runs`,
+      `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/preparation/board-generations`,
       {
-        headers: { 'idempotency-key': uniqueKey('live2d-ready-art') },
-        body: { planHash, count }
+        headers: { 'idempotency-key': uniqueKey('live2d-board') },
+        body: { boardPromptHash }
       }
     )
   ).body
+}
+
+export async function uploadPreparationSource(
+  api: ApiClient,
+  documentId: string,
+  bytes: Uint8Array,
+  rowVersion: number,
+  mediaType = 'image/png',
+  filename = 'source.png'
+): Promise<Live2DBoardSourceUploadResult> {
+  return (
+    await api.uploadFile<Live2DBoardSourceUploadResult>(
+      `/api/v1/live2d-documents/${encodeURIComponent(documentId)}/preparation/source-uploads`,
+      bytes,
+      mediaType,
+      filename,
+      { 'if-match': `"${rowVersion}"` }
+    )
+  ).body
+}
+
+export async function waitForBoardCandidate(api: ApiClient, documentId: string): Promise<Live2DEditRunDto> {
+  const runs = await waitFor(
+    () => listEditRuns(api, documentId),
+    (items) =>
+      items.some(
+        (run) => run.proposalSchema === 'live2d-board-generation/1' && run.status === 'preview_ready'
+      ),
+    { label: 'board generation candidate', timeoutMs: 120_000 }
+  )
+  return runs.find(
+    (run) => run.proposalSchema === 'live2d-board-generation/1' && run.status === 'preview_ready'
+  )!
 }
 
 export async function listEditRuns(api: ApiClient, documentId: string): Promise<Live2DEditRunDto[]> {

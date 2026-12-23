@@ -10,7 +10,6 @@ import {
   buildLive2DTestPsd,
   getAgentRun,
   goldenModelParameterId,
-  listAudits,
   listBuilds,
   listDocuments,
   listEditRuns,
@@ -139,10 +138,6 @@ const DOMAIN_DEFINITIONS: Record<string, { definitionId: string; tool: string | 
   'live2d-board-generation/1': {
     definitionId: 'live2d.preparation.board_generate',
     tool: 'live2d.board.generate'
-  },
-  'live2d-preparation-ready-art/1': {
-    definitionId: 'live2d.preparation.ready_art',
-    tool: 'image.generate'
   },
   'live2d-layer-document/1': {
     definitionId: 'live2d.layers.import_psd',
@@ -447,8 +442,6 @@ test.describe('Live2D document workbench chain', () => {
       }
       expect(editRuns.length).toBeGreaterThanOrEqual(5)
       const allowedTools = new Set([
-        'image.inspect',
-        'image.generate',
         'live2d.board.generate',
         'layers.import_psd',
         'layer.validate',
@@ -471,22 +464,7 @@ test.describe('Live2D document workbench chain', () => {
         const tools = toolNamesFromEvents(events)
         if (domain.tool !== null) expect(tools).toContain(domain.tool)
         expect(tools.every((tool) => allowedTools.has(tool))).toBe(true)
-        if (editRun.proposalSchema === 'live2d-preparation-ready-art/1') {
-          const decided = events.find((event) => event.kind === 'tool.call.decided')
-          expect(['allow', 'require_approval']).toContain(decided?.payload['outcome'])
-        }
       }
-      const audits = await listAudits(api, v1)
-      let sawVisual = false
-      for (const audit of audits) {
-        const run = await expectCompletedProposal(api, audit.agentRunId)
-        expect(run.definitionId.startsWith(DOMAIN_DEFINITION_PREFIX)).toBe(true)
-        const events = await readAgentEvents(api, audit.agentRunId)
-        expect(events.some((event) => event.kind === 'proposal')).toBe(true)
-        expect(toolNamesFromEvents(events)).toContain('image.inspect')
-        if (run.definitionId === 'live2d.preparation.audit.model') sawVisual = true
-      }
-      expect(sawVisual).toBe(true)
     } finally {
       if (studio !== null) await studio.close()
     }

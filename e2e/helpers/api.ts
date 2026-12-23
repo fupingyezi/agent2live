@@ -289,7 +289,7 @@ export class ApiClient {
   }
 
   async json<T>(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     path: string,
     options: { body?: JsonBody; headers?: Record<string, string> } = {}
   ): Promise<JsonResponse<T>> {

@@ -26,6 +26,21 @@ export function requireImageSelection(connections: ImageConnections): ProviderMo
   throw new AppError('LIVE2D_AUDIT_PROVIDER_UNAVAILABLE', { reason: 'NO_IMAGE_PROVIDER' })
 }
 
+/** 第一个启用且带聊天模型的连接即聊天运行的默认选择。 */
+export function resolveChatSelection(
+  connections: Pick<ProviderConnectionService, 'list' | 'resolveModel'>
+): ProviderModelSelection | null {
+  for (const connection of connections.list()) {
+    if (!connection.enabled) continue
+    try {
+      return connections.resolveModel(connection.id, 'chat')
+    } catch {
+      // 没有聊天模型的连接不参与选择；继续尝试下一个启用连接。
+    }
+  }
+  return null
+}
+
 const FULL_BODY_SIZE_PREFERENCE = ['1584x2816', '1024x1792', '1024x1536', '1344x1792']
 
 const COMPACT_SIZE_PREFERENCE = ['512x896', '1024x1792', '1024x1536', '1344x1792']

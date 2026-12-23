@@ -19,7 +19,7 @@ import {
   LIVE2D_LAYERS_AGENT_DEFINITION_VERSION,
   LIVE2D_LAYERS_STATE_ID
 } from '../../../src/domains/live2d/layers/agent-definitions'
-import { resolveChatSelection } from '../../../src/domains/live2d/preparation/planner'
+import { resolveChatSelection } from '../../../src/domains/live2d/image-selection'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../../../src/domains/live2d/scope'
 import { createTestApp, type TestApp } from '../../helpers/app'
 import { png } from '../../helpers/files'

@@ -1,5 +1,4 @@
 import { problemDetailsSchema } from '@agent2live/contracts/errors'
-import { API_CLIENT_CONTRACT_HEADER, API_CLIENT_CONTRACT_VERSION } from '@agent2live/contracts'
 import type { FieldError, LocalServiceInfo, ProblemDetails, UserAction } from '@agent2live/contracts'
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>
@@ -134,7 +133,6 @@ export class ApiClient {
     const headers = new Headers(options.headers)
     headers.set('authorization', `Bearer ${info.token}`)
     headers.set('accept', options.accept ?? defaultAccept)
-    headers.set(API_CLIENT_CONTRACT_HEADER, API_CLIENT_CONTRACT_VERSION)
     if (options.ifMatch !== undefined) {
       const ifMatch = formatIfMatch(options.ifMatch)
       if (ifMatch !== null) headers.set('if-match', ifMatch)

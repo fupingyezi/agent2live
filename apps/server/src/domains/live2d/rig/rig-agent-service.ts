@@ -15,7 +15,7 @@ import {
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 import { AppError } from '../../../platform/errors'
 import type { ProviderConnectionService } from '../../provider'
-import { resolveChatSelection } from '../preparation/planner'
+import { resolveChatSelection } from '../image-selection'
 import type { Live2DDocumentService } from '../documents'
 import type { Live2DEditRunService } from '../edit-runs'
 import type { Live2DProjectService } from '../projects'

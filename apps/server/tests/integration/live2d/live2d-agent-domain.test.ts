@@ -6,10 +6,8 @@ import {
   LIVE2D_LAYERS_STATE_ID
 } from '../../../src/domains/live2d/layers/agent-definitions'
 import {
-  LIVE2D_PREPARATION_AUDIT_MODEL_ID,
-  LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
-  LIVE2D_PREPARATION_PLAN_ID,
-  LIVE2D_PREPARATION_READY_ART_ID
+  LIVE2D_BOARD_GENERATE_AGENT_ID,
+  LIVE2D_BOARD_PROMPT_AGENT_ID
 } from '../../../src/domains/live2d/preparation/agent-definitions'
 import { LIVE2D_RIG_OPTIMIZE_ID } from '../../../src/domains/live2d/rig/agent-definitions'
 import { createLive2DHostDomain, LIVE2D_DOCUMENT_AGENT_SCOPE } from '../../../src/domains/live2d/agent-domain'
@@ -73,12 +71,8 @@ describe('live2d agent domain', () => {
       const domain = createLive2DHostDomain({ documents: ctx.services.live2dDocuments })
       expect(domain.scopeKind).toBe(LIVE2D_DOCUMENT_AGENT_SCOPE)
       expect(domain.definitions.map((definition) => definition.id)).toEqual([
-        LIVE2D_PREPARATION_AUDIT_SCRIPT_ID,
-        LIVE2D_PREPARATION_AUDIT_MODEL_ID,
-        LIVE2D_PREPARATION_PLAN_ID,
-        LIVE2D_PREPARATION_READY_ART_ID,
-        'live2d.preparation.board_prompt',
-        'live2d.preparation.board_generate',
+        LIVE2D_BOARD_PROMPT_AGENT_ID,
+        LIVE2D_BOARD_GENERATE_AGENT_ID,
         LIVE2D_LAYERS_IMPORT_PSD_ID,
         LIVE2D_LAYERS_DECOMPOSE_ID,
         'live2d.layers.optimize',

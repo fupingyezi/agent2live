@@ -409,40 +409,6 @@ export interface Live2DEditRunDto {
   finishedAt: number | null
 }
 
-export type Live2DAuditStatus = 'queued' | 'running' | 'preview_ready' | 'failed' | 'stale'
-
-export type SuitabilityOverall = 'pass' | 'warning' | 'blocker' | 'incomplete'
-
-export interface Live2DAuditDecisionDto {
-  id: string
-  decision: 'acknowledge_warnings' | 'accept_risk'
-  checkIds: string[]
-  reason: string
-}
-
-export interface Live2DAuditDto {
-  id: string
-  agentRunId: string
-  live2dProjectVersionId: string
-  subjectAssetId: string
-  inputHash: string
-  status: Live2DAuditStatus
-  overall: SuitabilityOverall
-  report: unknown | null
-  decisions: Live2DAuditDecisionDto[]
-  createdAt: number
-  finishedAt: number | null
-}
-
-export interface Live2DAuditStartResult {
-  auditId: string
-  agentRunId: string
-}
-
-export interface Live2DAuditListResponse {
-  items: Live2DAuditDto[]
-}
-
 export interface Live2DEditRunListResponse {
   items: Live2DEditRunDto[]
 }
@@ -469,26 +435,6 @@ export interface Live2DBoardGenerationStartResult {
 export interface Live2DBoardSourceUploadResult {
   assetId: string
   document: Live2DDocumentDto
-}
-
-export interface Live2DPreparationPlanStartResult {
-  agentRunId: string | null
-  planHash: string
-}
-
-export interface Live2DReadyArtRunStartResult {
-  candidateIndex: number
-  agentRunId: string
-  editRunId: string | null
-}
-
-export interface Live2DReadyArtRunsStartResult {
-  items: Live2DReadyArtRunStartResult[]
-}
-
-export interface Live2DReadyArtUploadResult {
-  assetId: string
-  auditId: string
 }
 
 export interface Live2DLayerImportStartResult {
@@ -1302,14 +1248,6 @@ export const responseTypeNames = [
   'Live2DBoardPromptStartResult',
   'Live2DBoardGenerationStartResult',
   'Live2DBoardSourceUploadResult',
-  'Live2DAuditDecisionDto',
-  'Live2DAuditDto',
-  'Live2DAuditStartResult',
-  'Live2DAuditListResponse',
-  'Live2DPreparationPlanStartResult',
-  'Live2DReadyArtRunStartResult',
-  'Live2DReadyArtRunsStartResult',
-  'Live2DReadyArtUploadResult',
   'Live2DLayerImportStartResult',
   'Live2DSeeThroughRunStartResult',
   'Live2DSeeThroughModesResponse',

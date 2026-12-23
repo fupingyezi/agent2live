@@ -1,5 +1,4 @@
 import type {
-  Live2DAuditDto as ContractLive2DAuditDto,
   Live2DDocumentDto as ContractLive2DDocumentDto,
   Live2DEditOperationDto as ContractLive2DEditOperationDto,
   Live2DEditRunDto as ContractLive2DEditRunDto,
@@ -28,8 +27,6 @@ export type Live2DEditRunDto = WithIsoTimestamps<ContractLive2DEditRunDto>
 export type Live2DFacialExpressionResultDto = WithIsoTimestamps<ContractLive2DFacialExpressionResultDto>
 
 export type FacialPartsView = Live2DFacialPartsView
-
-export type Live2DAuditDto = WithIsoTimestamps<ContractLive2DAuditDto>
 
 export type Live2DLayerRunDto = WithIsoTimestamps<Live2DLayerRunSummary>
 

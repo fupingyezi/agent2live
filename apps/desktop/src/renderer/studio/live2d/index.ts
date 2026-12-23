@@ -75,15 +75,13 @@ export type { SourceVersionModalProps } from './components'
 /** Live2D 工作台查询缓存 key 工厂，所有条目共享 live2d 根。 */
 export { live2dKeys } from './api/keys'
 
-/** Live2D 项目、版本、文档和审计的只读端点。 */
+/** Live2D 项目、版本与文档的只读端点。 */
 export {
-  getLive2DAudit,
   getLive2DDocument,
   getLive2DProject,
   getLive2DVersion,
   getModelBuild,
   getModelPreview,
-  listLive2DAudits,
   listLive2DDocuments,
   listLayerCandidates,
   listLive2DEditRuns,
@@ -120,7 +118,6 @@ export type {
 
 /** 接口时间戳已序列化为 RFC 3339 的 Live2D 视图类型。 */
 export type {
-  Live2DAuditDto,
   Live2DDocumentDto,
   Live2DDocumentKind,
   Live2DEditOperationDto,
@@ -205,35 +202,24 @@ export type {
   RigProbeRow
 } from './views/RigView/rig-view'
 
-/** 准备页的审计排序、待决策、完成门禁、草稿脏标记与计划 hash 判定。 */
+/** 准备页的提示词展示、差异、主操作状态与文档视图。 */
 export {
-  auditChecks,
-  canCompletePreparation,
-  canonicalPreparationJson,
-  decisionsForCheck,
-  DEFAULT_PREPARATION_TARGET,
-  latestAudit,
-  pendingCheckIds,
-  planRefinementCandidates,
-  preparationAuditSubject,
-  preparationDecisionsComplete,
-  preparationDirty,
-  preparationDraftFromState,
-  preparationPlanHash,
-  preparationSubjectMatchesAudit,
-  PREPARATION_PLAN_SCHEMA,
-  PREPARATION_READY_ART_SCHEMA,
-  readPreparationDocumentView,
-  readPreparationPlan,
-  readPreparationTarget,
-  readyArtCandidates,
-  sourceIsLayerReadyInput
+  boardPromptDiff,
+  boardPromptSections,
+  boardPromptStats,
+  live2dPreparationCta,
+  live2dPreparationPromptIsStale,
+  readLive2DPreparationV2
 } from './views/PreparationView/preparation-view'
 export type {
-  PreparationDocumentView,
-  PreparationDraft,
-  PreparationPlan,
-  PreparationPromptBlock
+  BoardPromptDiff,
+  BoardPromptDiffBlock,
+  BoardPromptSection,
+  BoardPromptStats,
+  Live2DPreparationCta,
+  Live2DPreparationSourceView,
+  Live2DPreparationTransientState,
+  Live2DPreparationViewV2
 } from './views/PreparationView/preparation-view'
 
 /** 视觉审计授权对话框：披露服务、模型、主机与图像数量后取得明确同意。 */

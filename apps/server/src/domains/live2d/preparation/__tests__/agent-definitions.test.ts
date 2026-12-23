@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { validateAgentDefinition } from '@agent2live/agent-runtime'
-import {
-  live2dBoardPromptDefinition,
-  live2dPreparationAuditModelDefinition,
-  live2dPreparationPlanDefinition
-} from '../agent-definitions'
+import { live2dBoardPromptDefinition } from '../agent-definitions'
 
 const MAIN_PROMPT =
   '银白长发少女，正面全身主视图，人物居中，双臂自然下垂且双手完整可见，透明背景，不制作多格拼图，现代角色设定图风格，衣物与发丝分层清晰，表情与口型作为同一主视图内的部件变化单独描述。'
@@ -110,24 +106,5 @@ describe('live2dBoardPromptDefinition', () => {
     expect(missingRole.issues.some((issue) => issue.code === 'BOARD_PROMPT_MISSING_REFERENCE')).toBe(true)
     const short = await runBoardGuard('正面主视图，透明背景。')
     expect(short.ok).toBe(false)
-  })
-})
-
-describe('live2dPreparationPlanDefinition', () => {
-  it('requires a user-facing summary', () => {
-    expect(live2dPreparationPlanDefinition.systemPrompt).toContain('Simplified Chinese (zh-CN)')
-    expect(live2dPreparationPlanDefinition.systemPrompt).toContain('one or two complete sentences')
-    expect(live2dPreparationPlanDefinition.systemPrompt).toContain('User-facing fields')
-    expect(live2dPreparationPlanDefinition.systemPrompt).toContain('Lead with the outcome')
-  })
-
-  it('requires user-facing Chinese audit messages and summary', () => {
-    expect(live2dPreparationAuditModelDefinition.systemPrompt).toContain(
-      'Write every check message and the summary in Simplified Chinese (zh-CN)'
-    )
-    expect(live2dPreparationAuditModelDefinition.systemPrompt).toContain('User-facing fields')
-    expect(live2dPreparationAuditModelDefinition.systemPrompt).toContain(
-      'Never expose internal implementation details'
-    )
   })
 })

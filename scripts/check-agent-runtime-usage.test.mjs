@@ -578,7 +578,6 @@ test('provider-generate allows only the gateway, probes and Agent tool hosts', (
     'apps/server/src/application/agent/gateway-provider.ts',
     'apps/server/src/domains/provider/services/provider-probes.ts',
     'apps/server/src/domains/artwork/agent/agent-tools.ts',
-    'apps/server/src/domains/live2d/preparation/ready-art-provider.ts',
     'apps/server/src/domains/live2d/layers/agent-tools.ts'
   ]
 

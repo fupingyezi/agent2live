@@ -7,8 +7,7 @@ import {
   isId,
   live2dLayerDecompositionSchema,
   live2dLayerDocumentStateSchema,
-  newId,
-  targetRequirementsSchema
+  newId
 } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
@@ -107,11 +106,8 @@ import {
   createLive2DBuildJob,
   createLive2DHostDomain,
   createPreparationBoardToolHandles,
-  createPreparationObserveCallback,
-  createPreparationToolHandles,
   createLocalPsd2LiveBinder,
   createPsd2LiveRuntime,
-  createReadyArtGenerateCallback,
   createRigAgentToolHandles,
   createSeeThroughProvider,
   ExternalModelImportService,
@@ -127,31 +123,25 @@ import {
   Live2DDocumentService,
   Live2DEditRunService,
   Live2DLayerImportService,
-  Live2DPreparationService,
   LIVE2D_MODEL_BUILD_JOB_TYPE,
   Live2DProjectService,
   ModelBundleStore,
   ModelImportSessionService,
   ModelPreviewService,
   preparationLayerArtAssetId,
-  PreparationPlannerService,
   Psd2LiveWorkerManager,
   PsdAssetService,
-  ReadyArtService,
   resolveFakeBinderConfig,
   resolveSeeThroughParameters,
   resolveSeeThroughProviderConfig,
   RigAgentAdapter,
   RigAgentService,
-  runScriptAudit,
   seeThroughConfiguredModes,
   seeThroughProviderConfigFromEnv,
   SeeThroughService,
-  toScriptAuditToolResult,
   type BinderAdapter,
   type DecomposeCallback,
   type ImportPsdCallback,
-  type InspectCallback,
   type PsdParse,
   type RigPreviewAdapter,
   type SeeThroughProviderConfig,
@@ -302,9 +292,6 @@ export interface Services {
   live2dRigPreview: RigPreviewAdapter
   /** 绑定与预览共享的 PSD2Live 进程管理器；关闭时由宿主编排统一回收。 */
   live2dWorkers: Psd2LiveWorkerManager
-  live2dPreparation: Live2DPreparationService
-  live2dPreparationPlanner: PreparationPlannerService
-  live2dReadyArt: ReadyArtService
   live2dBoardPrompt: BoardPromptService
   live2dBoardGeneration: BoardGenerationService
   live2dPsdAssets: PsdAssetService
@@ -481,35 +468,6 @@ export function createServices(deps: ServiceDeps): Services {
     if (!row) throw new Error(`live2d project version ${projectVersionId} has no source artwork`)
     return row.artworkAssetId
   }
-  // 检查回调只负责装配冻结文档的目标与主体字节；文档、版本和资产一致性已由工具作用域校验。
-  const inspectPreparation: InspectCallback = async (input) => {
-    const preparation = live2dDocuments
-      .listVersionDocuments(input.projectVersionId)
-      .find((document) => document.kind === 'preparation')
-    const target = targetRequirementsSchema.safeParse(preparation?.state.target)
-    if (!target.success) {
-      throw new AppError('REQUEST_INVALID', { reason: 'preparation target missing' })
-    }
-    const { bytes } = assets.openContent(input.subjectAssetId)
-    return toScriptAuditToolResult(await runScriptAudit({ assetBytes: bytes, target: target.data }))
-  }
-  // 视觉裁剪只读取已上传主体并落有界局部图资产，不经过任何模型调用。
-  const observePreparation = createPreparationObserveCallback({ assets })
-  // 图像生成在运行内解析启用的图像连接，并以来源立绘作为身份参考入库。
-  const generatePreparation = createReadyArtGenerateCallback({
-    documents: live2dDocuments,
-    assets,
-    connections: providerConnections,
-    registry: providerRegistry,
-    sourceArtworkAssetId
-  })
-  const live2dPreparationTools = createPreparationToolHandles({
-    documents: live2dDocuments,
-    sourceArtworkAssetId,
-    inspect: inspectPreparation,
-    observe: observePreparation,
-    generate: generatePreparation
-  })
   const generateBoard = createBoardGenerateCallback({
     documents: live2dDocuments,
     assets,
@@ -693,7 +651,6 @@ export function createServices(deps: ServiceDeps): Services {
     previews: live2dRigPreview
   })
   const live2dDomain = createLive2DDomain(live2dDocuments, [
-    ...live2dPreparationTools,
     ...live2dBoardTools,
     ...live2dLayerTools,
     ...live2dLayerAgentTools,
@@ -952,50 +909,6 @@ export function createServices(deps: ServiceDeps): Services {
   void live2dSeeThrough.reconcile().catch((error: unknown) => {
     console.error('live2d see-through reconcile failed', error)
   })
-  // 审计服务只把运行创建交给共享 Harness，收尾与启动对账都在宿主侧完成。
-  const live2dPreparation = new Live2DPreparationService({
-    db,
-    clock,
-    audit,
-    events,
-    documents: live2dDocuments,
-    projects: live2dProjects,
-    assets,
-    connections: providerConnections,
-    agent: agent.harness,
-    runScriptAudit
-  })
-  // 上次进程可能在运行已结束后退出；对账在就绪前异步推进，失败不阻断服务启动。
-  void live2dPreparation.reconcile().catch((error: unknown) => {
-    console.error('live2d preparation reconcile failed', error)
-  })
-  // 规划与生成都只经共享 Harness 创建运行；服务本身不接触 Provider 调用循环。
-  const live2dPreparationPlanner = new PreparationPlannerService({
-    db,
-    clock,
-    audit,
-    events,
-    documents: live2dDocuments,
-    editRuns: live2dEditRuns,
-    projects: live2dProjects,
-    connections: providerConnections,
-    agent: agent.harness
-  })
-  const live2dReadyArt = new ReadyArtService({
-    db,
-    clock,
-    documents: live2dDocuments,
-    projects: live2dProjects,
-    editRuns: live2dEditRuns,
-    assets,
-    connections: providerConnections,
-    agent: agent.harness,
-    preparation: live2dPreparation
-  })
-  // 已完成但候选未落库的生成运行在启动后补齐；失败只记录，不阻断服务启动。
-  void live2dReadyArt.reconcile().catch((error: unknown) => {
-    console.error('live2d ready-art reconcile failed', error)
-  })
   const modelBundles = new ModelBundleStore(deps.dataDir)
   // 绑定构建只接受图层导入表登记的 PSD；assets 表只承载可渲染图片，不能作为构建输入。
   const validateLive2DPsdAsset = (assetId: string): void => {
@@ -1169,9 +1082,6 @@ export function createServices(deps: ServiceDeps): Services {
     live2dRigPreview,
     live2dWorkers: psd2LiveWorkers,
     live2dLayerImports,
-    live2dPreparation,
-    live2dPreparationPlanner,
-    live2dReadyArt,
     live2dBoardPrompt,
     live2dBoardGeneration,
     live2dPsdAssets,

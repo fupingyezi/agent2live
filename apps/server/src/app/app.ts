@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyRequest, type RouteOptions } from 'fastify'
 import cors from '@fastify/cors'
 import type Database from 'better-sqlite3'
-import { API_CLIENT_CONTRACT_HEADER, API_CLIENT_CONTRACT_VERSION, newId } from '@agent2live/contracts'
+import { newId } from '@agent2live/contracts'
 import { createLogger } from '@agent2live/logging'
 import { bearerToken, tokenMatches } from './auth'
 import { latestMigrationVersion } from '../platform/db/migrate'
@@ -115,17 +115,6 @@ function installRequestAuth(app: FastifyInstance, options: AppOptions): void {
   })
 }
 
-function stripLegacyIncompatibleFields(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(stripLegacyIncompatibleFields)
-  if (value === null || typeof value !== 'object') return value
-  const projected: Record<string, unknown> = {}
-  for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    if (key === 'expressionMeta') continue
-    projected[key] = stripLegacyIncompatibleFields(child)
-  }
-  return projected
-}
-
 export function buildApp(options: AppOptions): FastifyInstance {
   const app = Fastify({
     logger: false,
@@ -149,31 +138,11 @@ export function buildApp(options: AppOptions): FastifyInstance {
       }
     },
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: [
-      'authorization',
-      'content-type',
-      'if-match',
-      'idempotency-key',
-      'last-event-id',
-      API_CLIENT_CONTRACT_HEADER
-    ],
+    allowedHeaders: ['authorization', 'content-type', 'if-match', 'idempotency-key', 'last-event-id'],
     maxAge: 600
   })
 
   installRequestAuth(app, options)
-
-  // 旧桌面客户端按旧严格 schema 读取准备文档：缺少契约版本头时投影掉新增可选元数据。
-  app.addHook('onSend', async (request, reply, payload) => {
-    if (request.headers[API_CLIENT_CONTRACT_HEADER] === API_CLIENT_CONTRACT_VERSION) return payload
-    if (!request.url.startsWith('/api/v1/')) return payload
-    if (typeof payload !== 'string' || !payload.includes('"expressionMeta"')) return payload
-    if (!String(reply.getHeader('content-type') ?? '').includes('json')) return payload
-    try {
-      return JSON.stringify(stripLegacyIncompatibleFields(JSON.parse(payload) as unknown))
-    } catch {
-      return payload
-    }
-  })
 
   app.addHook('onResponse', async (request, reply) => {
     log.info(
@@ -346,9 +315,6 @@ export function registerDomainRoutes(
       idempotency: services.idempotency
     })
     registerLive2DPreparationRoutes(scope, {
-      live2dPreparation: services.live2dPreparation,
-      live2dPreparationPlanner: services.live2dPreparationPlanner,
-      live2dReadyArt: services.live2dReadyArt,
       live2dBoardPrompt: services.live2dBoardPrompt,
       live2dBoardGeneration: services.live2dBoardGeneration,
       live2dDocuments: services.live2dDocuments,

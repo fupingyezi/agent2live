@@ -1,6 +1,5 @@
 import { api as live2dApi, withSignal, type ItemsResponse } from '@studio/api'
 import type {
-  Live2DAuditDto,
   FacialPartsView,
   Live2DDocumentDto,
   Live2DEditOperationDto,
@@ -190,25 +189,6 @@ export async function listLayerRuns(versionId: string, signal?: AbortSignal): Pr
 export function getSeeThroughModes(versionId: string, signal?: AbortSignal): Promise<SeeThroughModesResult> {
   return live2dApi.request<SeeThroughModesResult>(
     `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/layers/see-through-modes`,
-    withSignal(signal)
-  )
-}
-
-export async function listLive2DAudits(versionId: string, signal?: AbortSignal): Promise<Live2DAuditDto[]> {
-  const response = await live2dApi.request<ItemsResponse<Live2DAuditDto>>(
-    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits`,
-    withSignal(signal)
-  )
-  return response.items
-}
-
-export function getLive2DAudit(
-  versionId: string,
-  auditId: string,
-  signal?: AbortSignal
-): Promise<Live2DAuditDto> {
-  return live2dApi.request<Live2DAuditDto>(
-    `/api/v1/live2d-project-versions/${encodeURIComponent(versionId)}/preparation/audits/${encodeURIComponent(auditId)}`,
     withSignal(signal)
   )
 }

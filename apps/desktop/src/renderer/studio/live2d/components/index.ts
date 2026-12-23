@@ -1,5 +1,5 @@
-/** 立绘准备阶段的素材画布与检测预览。 */
-export { AssetCanvas, DetectionPreview } from './preparation'
+/** 立绘准备阶段的素材画布。 */
+export { AssetCanvas } from './preparation'
 
 /** 图层阶段的审查画布、候选列表、PSD 导入与分解方式选择。 */
 export {
@@ -49,7 +49,7 @@ export {
 
 /** 版本历史列表。 */
 export { VersionHistory, versionHistoryRows } from './history'
-export type { AssetCanvasProps, DetectionPreviewProps } from './preparation'
+export type { AssetCanvasProps } from './preparation'
 export type { PsdImportControlProps } from './layers'
 export type { LayerPreviewMode, LayerReviewCanvasProps } from './layers'
 export type { LayerMethodModalProps, LayerMethodInput } from './layers'

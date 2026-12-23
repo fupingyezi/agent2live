@@ -58,12 +58,12 @@ const approvalExample = {
 
 const agentRunExample = {
   id: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
-  definitionId: 'live2d.preparation.audit',
+  definitionId: 'live2d.preparation.board_prompt',
   definitionVersion: '1.0.0',
   scope: { kind: 'project', id: 'artp_01M8Y3K2DZZ6P18C5MEX4ANNW3' },
   status: 'completed',
   inputHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-  output: { auditId: 'l2daud_01M8Y3K2E0969JCYDEA7S7TXXT' },
+  output: { kind: 'proposal', proposalSchema: 'live2d-board-prompt/1' },
   errorCode: null,
   createdAt: '2026-12-03T09:05:00.000Z',
   finishedAt: '2026-12-03T09:06:00.000Z',

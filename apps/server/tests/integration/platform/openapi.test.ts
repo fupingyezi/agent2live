@@ -207,7 +207,7 @@ describe('openapi manifest groups', () => {
 
   it('covers Live2D projects, versions, editable documents and candidate decisions', () => {
     const group = manifest.filter((operation) => operation.group === 'live2d')
-    expect(group).toHaveLength(51)
+    expect(group).toHaveLength(43)
     expect(group.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
       expect.arrayContaining([
         'POST /api/v1/art-projects/:id/live2d-projects',
@@ -226,19 +226,15 @@ describe('openapi manifest groups', () => {
         'GET /api/v1/live2d-documents/:id/operations',
         'POST /api/v1/live2d-documents/:id/edit-runs/:runId/accept',
         'POST /api/v1/live2d-documents/:id/edit-runs/:runId/reject',
-        'POST /api/v1/live2d-project-versions/:id/preparation/audits',
-        'GET /api/v1/live2d-project-versions/:id/preparation/audits',
-        'GET /api/v1/live2d-project-versions/:id/preparation/audits/:auditId',
-        'POST /api/v1/live2d-project-versions/:id/preparation/audits/:auditId/decisions',
-        'POST /api/v1/live2d-project-versions/:id/preparation/ready',
+        'POST /api/v1/live2d-documents/:id/preparation/prompt-proposals',
+        'PUT /api/v1/live2d-documents/:id/preparation/board-prompt',
+        'POST /api/v1/live2d-documents/:id/preparation/board-generations',
+        'POST /api/v1/live2d-documents/:id/preparation/source-uploads',
         'POST /api/v1/live2d-documents/:id/layer-agent-runs',
         'GET /api/v1/live2d-documents/:id/layer-agent-runs',
         'POST /api/v1/live2d-documents/:id/layer-state-runs',
         'POST /api/v1/live2d-documents/:id/rig-agent-runs',
         'GET /api/v1/live2d-documents/:id/rig-agent-runs',
-        'POST /api/v1/live2d-documents/:id/preparation-plan-runs',
-        'POST /api/v1/live2d-documents/:id/ready-art-runs',
-        'POST /api/v1/live2d-documents/:id/ready-art-uploads',
         'GET /api/v1/live2d-documents/:id/edit-runs',
         'POST /api/v1/live2d-project-versions/:id/layers/psd',
         'POST /api/v1/live2d-project-versions/:id/layers/see-through-runs',
@@ -255,6 +251,22 @@ describe('openapi manifest groups', () => {
       ])
     )
   })
+})
+
+it('does not declare removed legacy preparation operations', () => {
+  const paths = manifest.map((operation) => `${operation.method} ${operation.path}`)
+  expect(paths).not.toEqual(
+    expect.arrayContaining([
+      'POST /api/v1/live2d-project-versions/:id/preparation/audits',
+      'GET /api/v1/live2d-project-versions/:id/preparation/audits',
+      'GET /api/v1/live2d-project-versions/:id/preparation/audits/:auditId',
+      'POST /api/v1/live2d-project-versions/:id/preparation/audits/:auditId/decisions',
+      'POST /api/v1/live2d-project-versions/:id/preparation/ready',
+      'POST /api/v1/live2d-documents/:id/preparation-plan-runs',
+      'POST /api/v1/live2d-documents/:id/ready-art-runs',
+      'POST /api/v1/live2d-documents/:id/ready-art-uploads'
+    ])
+  )
 })
 
 describe('openapi agent operations', () => {

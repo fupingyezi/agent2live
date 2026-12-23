@@ -2,21 +2,16 @@ import { z } from 'zod'
 import {
   createLive2DProjectInputSchema,
   createLive2DProjectVersionInputSchema,
-  decisionLive2DAuditInputSchema,
-  generateReadyArtInputSchema,
   live2dBoardGenerateInputSchema,
   live2dBoardPromptInputSchema,
   live2dBoardPromptReplaceInputSchema,
-  markLive2DPreparationReadyInputSchema,
   markHandoffReadyInputSchema,
   openLive2DProjectVersionInputSchema,
   patchLive2DDocumentInputSchema,
-  planPreparationInputSchema,
   recordModelStageValidationInputSchema,
   saveFacialPartsInputSchema,
   setLive2DStageInputSchema,
   startModelBuildInputSchema,
-  startLive2DAuditInputSchema,
   startLive2DLayerAgentRunInputSchema,
   startLive2DLayerStateRunInputSchema,
   startLive2DRigAgentRunInputSchema,
@@ -265,111 +260,6 @@ export const live2dOperations: OperationSpec[] = [
     headers: ['if-match'],
     responseHeaders: ['etag'],
     responses: { 200: json('Live2DBoardSourceUploadResult') }
-  },
-  {
-    group: 'live2d',
-    method: 'POST',
-    path: '/api/v1/live2d-project-versions/:id/preparation/audits',
-    operationId: 'live2d.preparation.audits.create',
-    tag: 'Live2D',
-    summary: '启动准备文档适用性检查',
-    description:
-      '只创建共享 Agent 运行与本地审计行并立即返回 202；报告由宿主在请求之外收尾写入。视觉检查需要显式授权与支持视觉的聊天模型。',
-    params: params({ id: id('l2dpv') }),
-    request: { kind: 'json', schema: startLive2DAuditInputSchema },
-    headers: ['idempotency-key'],
-    responseHeaders: ['location'],
-    responses: { 202: json('Live2DAuditStartResult') }
-  },
-  {
-    group: 'live2d',
-    method: 'GET',
-    path: '/api/v1/live2d-project-versions/:id/preparation/audits',
-    operationId: 'live2d.preparation.audits.list',
-    tag: 'Live2D',
-    summary: '列出准备文档的适用性检查',
-    description: '按创建时间倒序返回，决策按决策类型归组。',
-    params: params({ id: id('l2dpv') }),
-    responses: { 200: json('Live2DAuditListResponse') }
-  },
-  {
-    group: 'live2d',
-    method: 'GET',
-    path: '/api/v1/live2d-project-versions/:id/preparation/audits/:auditId',
-    operationId: 'live2d.preparation.audits.get',
-    tag: 'Live2D',
-    summary: '获取准备文档的适用性检查',
-    params: params({ id: id('l2dpv'), auditId: id('l2daud') }),
-    responses: { 200: json('Live2DAuditDto') }
-  },
-  {
-    group: 'live2d',
-    method: 'POST',
-    path: '/api/v1/live2d-project-versions/:id/preparation/audits/:auditId/decisions',
-    operationId: 'live2d.preparation.audits.decide',
-    tag: 'Live2D',
-    summary: '记录适用性检查风险决策',
-    description: '决策不可修改；重复提交同一决策与检查按幂等处理。',
-    params: params({ id: id('l2dpv'), auditId: id('l2daud') }),
-    request: { kind: 'json', schema: decisionLive2DAuditInputSchema },
-    responses: { 200: json('Live2DAuditDto') }
-  },
-  {
-    group: 'live2d',
-    method: 'POST',
-    path: '/api/v1/live2d-project-versions/:id/preparation/ready',
-    operationId: 'live2d.preparation.ready',
-    tag: 'Live2D',
-    summary: '完成准备并进入图层阶段',
-    description:
-      '所有阻塞、待补充与警告检查都必须已有对应决策；写入一次文档编辑并把版本阶段推进到 layers。If-Match 是准备文档的当前 rowVersion。',
-    params: params({ id: id('l2dpv') }),
-    request: { kind: 'json', schema: markLive2DPreparationReadyInputSchema },
-    headers: ['if-match'],
-    responseHeaders: ['etag'],
-    responses: { 200: json('Live2DDocumentDto') }
-  },
-  {
-    group: 'live2d',
-    method: 'POST',
-    path: '/api/v1/live2d-documents/:id/preparation-plan-runs',
-    operationId: 'live2d.preparation.plan',
-    tag: 'Live2D',
-    summary: '写入准备规格并按需启动模型细化',
-    description:
-      '确定性规格总是同步写入文档；只有显式选择聊天模型时才创建规划运行。两种情况都立即返回 202；确定性模式与幂等重放的 agentRunId 为 null 或既有运行标识。规划运行不产生可审批候选。',
-    params: params({ id: id('l2ddoc') }),
-    request: { kind: 'json', schema: planPreparationInputSchema },
-    headers: ['idempotency-key'],
-    responses: { 202: json('Live2DPreparationPlanStartResult') }
-  },
-  {
-    group: 'live2d',
-    method: 'POST',
-    path: '/api/v1/live2d-documents/:id/ready-art-runs',
-    operationId: 'live2d.preparation.readyArt.generate',
-    tag: 'Live2D',
-    summary: '启动分层用立绘候选生成',
-    description:
-      '每个候选由独立的 ready_art 运行承载并立即返回 202；候选在运行收尾后写入编辑运行，图片生成不在请求内等待。',
-    params: params({ id: id('l2ddoc') }),
-    request: { kind: 'json', schema: generateReadyArtInputSchema },
-    headers: ['idempotency-key'],
-    responses: { 202: json('Live2DReadyArtRunsStartResult') }
-  },
-  {
-    group: 'live2d',
-    method: 'POST',
-    path: '/api/v1/live2d-documents/:id/ready-art-uploads',
-    operationId: 'live2d.preparation.readyArt.upload',
-    tag: 'Live2D',
-    summary: '上传分层用立绘并启动确定性审计',
-    description:
-      '上传只写一次手工文档编辑并启动脚本审计，不创建 AI 候选。If-Match 是准备文档的当前 rowVersion。',
-    params: params({ id: id('l2ddoc') }),
-    request: { kind: 'multipart', metadata: z.object({}), files: 'single' },
-    headers: ['if-match', 'idempotency-key'],
-    responses: { 202: json('Live2DReadyArtUploadResult') }
   },
   {
     group: 'live2d',

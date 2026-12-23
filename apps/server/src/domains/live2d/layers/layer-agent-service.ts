@@ -28,7 +28,7 @@ import {
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
 import type { ProviderConnectionService } from '../../provider'
-import { resolveChatSelection } from '../preparation/planner'
+import { resolveChatSelection } from '../image-selection'
 import type { Live2DDocumentService } from '../documents'
 import { sourceArtAssetIdOf } from '../preparation/layer-art'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'

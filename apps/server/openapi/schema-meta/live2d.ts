@@ -15,13 +15,6 @@ const documentExample = {
   rowVersion: 3
 }
 
-const auditDecisionExample = {
-  id: 'l2ddec_01M8Y3K2E0MACRY74Z5RTYGG2D',
-  decision: 'acknowledge_warnings',
-  checkIds: ['hair_edge_coverage'],
-  reason: '发丝边缘略超出画布，可接受'
-}
-
 const buildExample = {
   id: 'bld_01M8Y3K2E0XMQZHRGFSV8AHJE9',
   live2dProjectVersionId: 'l2dpv_01M8Y3K2E0P59ZDRQA9QQHEBNR',
@@ -84,7 +77,7 @@ const layerRunExample = {
   errorCode: null
 }
 
-/** Live2D 项目、文档、构建、编辑与审核模型的中文元数据。 */
+/** Live2D 项目、文档、构建、编辑与角色板模型的中文元数据。 */
 export const live2dSchemaMeta: Record<string, SchemaMeta> = {
   Live2DProjectDto: {
     title: 'Live2D 项目',
@@ -455,155 +448,6 @@ export const live2dSchemaMeta: Record<string, SchemaMeta> = {
     properties: {
       assetId: '上传的素材资产 ID',
       document: '更新后的立绘准备文档'
-    }
-  },
-  Live2DAuditDecisionDto: {
-    title: 'Live2D 审核决策',
-    description: '用户对审核警告或阻塞项的处理决定',
-    example: auditDecisionExample,
-    properties: {
-      id: '决策 ID',
-      decision: '决策类型',
-      checkIds: '适用的检查项 ID',
-      reason: '决策说明'
-    }
-  },
-  Live2DAuditStatus: {
-    title: 'Live2D 审核状态',
-    description: '立绘适合度审核的状态',
-    example: 'preview_ready'
-  },
-  SuitabilityOverall: {
-    title: '立绘适合度结论',
-    description: '审核得到的立绘适合度总体结论',
-    example: 'warning'
-  },
-  Live2DAuditDto: {
-    title: 'Live2D 适合度审核',
-    description: '对来源立绘是否适合制作 Live2D 的检查结果',
-    example: {
-      id: 'l2daud_01M8Y3K2E0969JCYDEA7S7TXXT',
-      agentRunId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
-      live2dProjectVersionId: 'l2dpv_01M8Y3K2E0P59ZDRQA9QQHEBNR',
-      subjectAssetId: 'av_01M8Y3K2E0AG2RTXGZ374G63Z1',
-      inputHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-      status: 'preview_ready',
-      overall: 'warning',
-      report: {
-        checks: [
-          {
-            id: 'hair_edge_coverage',
-            severity: 'warning',
-            summary: '发丝边缘略超出画布'
-          }
-        ]
-      },
-      decisions: [auditDecisionExample],
-      createdAt: '2026-12-03T09:05:00.000Z',
-      finishedAt: '2026-12-03T09:06:00.000Z'
-    },
-    properties: {
-      id: '审核 ID',
-      agentRunId: '执行审核的智能体运行 ID',
-      live2dProjectVersionId: '所属项目版本 ID',
-      subjectAssetId: '被检查的立绘资产 ID',
-      inputHash: '输入哈希',
-      status: '审核状态',
-      overall: '总体适合度结论',
-      report: '审核报告详情',
-      decisions: '用户的决策记录',
-      createdAt: '创建时间',
-      finishedAt: '完成时间'
-    }
-  },
-  Live2DAuditStartResult: {
-    title: 'Live2D 审核启动结果',
-    description: '发起适合度审核后返回的审核与智能体运行 ID',
-    example: {
-      auditId: 'l2daud_01M8Y3K2E0969JCYDEA7S7TXXT',
-      agentRunId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF'
-    },
-    properties: {
-      auditId: '审核 ID',
-      agentRunId: '智能体运行 ID'
-    }
-  },
-  Live2DAuditListResponse: {
-    title: 'Live2D 审核列表响应',
-    description: '项目版本下的全部适合度审核',
-    example: {
-      items: [
-        {
-          id: 'l2daud_01M8Y3K2E0969JCYDEA7S7TXXT',
-          agentRunId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
-          live2dProjectVersionId: 'l2dpv_01M8Y3K2E0P59ZDRQA9QQHEBNR',
-          subjectAssetId: 'av_01M8Y3K2E0AG2RTXGZ374G63Z1',
-          inputHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
-          status: 'preview_ready',
-          overall: 'warning',
-          report: null,
-          decisions: [],
-          createdAt: '2026-12-03T09:05:00.000Z',
-          finishedAt: '2026-12-03T09:06:00.000Z'
-        }
-      ]
-    },
-    properties: {
-      items: '审核条目'
-    }
-  },
-  Live2DPreparationPlanStartResult: {
-    title: '立绘准备计划启动结果',
-    description: '发起立绘准备计划后返回的智能体运行与计划哈希',
-    example: {
-      agentRunId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
-      planHash: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08'
-    },
-    properties: {
-      agentRunId: '智能体运行 ID；纯本地计划为 null',
-      planHash: '计划内容哈希'
-    }
-  },
-  Live2DReadyArtRunStartResult: {
-    title: '待机立绘生成启动结果',
-    description: '单个待机立绘候选的生成结果',
-    example: {
-      candidateIndex: 0,
-      agentRunId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
-      editRunId: 'l2drun_01M8Y3K2E0RQR50N2F60SW2MJY'
-    },
-    properties: {
-      candidateIndex: '候选序号',
-      agentRunId: '智能体运行 ID',
-      editRunId: '生成的编辑运行 ID'
-    }
-  },
-  Live2DReadyArtRunsStartResult: {
-    title: '待机立绘批量生成启动结果',
-    description: '多个待机立绘候选的生成结果',
-    example: {
-      items: [
-        {
-          candidateIndex: 0,
-          agentRunId: 'arun_01M8Y3K2E0JRZVGG3VK1XN77RF',
-          editRunId: null
-        }
-      ]
-    },
-    properties: {
-      items: '候选生成结果'
-    }
-  },
-  Live2DReadyArtUploadResult: {
-    title: '待机立绘上传结果',
-    description: '上传待机立绘后返回的资产与审核 ID',
-    example: {
-      assetId: 'ast_01M8Y3K2DZZSMHNDYMXWJMNT1S',
-      auditId: 'l2daud_01M8Y3K2E0969JCYDEA7S7TXXT'
-    },
-    properties: {
-      assetId: '上传的立绘资产 ID',
-      auditId: '针对该资产的审核 ID'
     }
   },
   Live2DLayerImportStartResult: {

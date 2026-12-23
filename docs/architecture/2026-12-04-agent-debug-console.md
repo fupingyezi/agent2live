@@ -155,10 +155,6 @@ GET  /__debug__/api/v1/live2d-projects/:id
 GET  /__debug__/api/v1/live2d-projects/:id/versions
 GET  /__debug__/api/v1/live2d-project-versions/:id/documents
 GET  /__debug__/api/v1/live2d-documents/:id
-GET  /__debug__/api/v1/live2d-project-versions/:id/preparation/audits
-GET  /__debug__/api/v1/live2d-project-versions/:id/preparation/audits/:auditId
-POST /__debug__/api/v1/live2d-project-versions/:id/preparation/audits
-POST /__debug__/api/v1/live2d-documents/:id/preparation-plan-runs
 POST /__debug__/api/v1/live2d-documents/:id/preparation/prompt-proposals
 POST /__debug__/api/v1/live2d-documents/:id/preparation/board-generations
 GET  /__debug__/api/v1/live2d-documents/:id/edit-runs

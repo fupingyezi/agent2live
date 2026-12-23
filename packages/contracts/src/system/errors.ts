@@ -1,6 +1,21 @@
 import { z } from 'zod'
 import { live2dDecomposeRunProviderModeSchema } from '../live2d/live2d-layers'
-import { SUITABILITY_CHECK_IDS } from '../live2d/live2d-preparation'
+
+/** 历史审计错误仍保留固定检查项集合，避免已有错误详情的校验口径漂移。 */
+const LEGACY_AUDIT_CHECK_IDS = [
+  'canvas.bounds',
+  'resolution.min',
+  'background.separability',
+  'color.separation',
+  'subject.count',
+  'layout.montage',
+  'pose.occlusion',
+  'body.range',
+  'expression.info',
+  'text.presence',
+  'props.risk',
+  'identity.anchors'
+] as const
 
 /**
  * 错误码注册表与 problem+json 响应契约。
@@ -2356,7 +2371,7 @@ export const ERROR_REGISTRY = {
     z
       .object({
         auditId: z.string().max(64),
-        pendingCheckIds: z.array(z.enum(SUITABILITY_CHECK_IDS)).max(SUITABILITY_CHECK_IDS.length)
+        pendingCheckIds: z.array(z.enum(LEGACY_AUDIT_CHECK_IDS)).max(LEGACY_AUDIT_CHECK_IDS.length)
       })
       .strict()
   ),

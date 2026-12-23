@@ -23,8 +23,8 @@
   `layer.crop`、`layer.reference`、`layer.intersect_mask`、`layer.split_by_color`、
   `layer.split_by_occlusion`、`layer.split_by_path`、`asset.generate`、
   `layers.import_psd`、`layers.decompose`、`sandbox.execute_script`、
-  `sandbox.append_script`、`rig.read_state`、`rig.preview_proposals`、`image.inspect`、
-  `image.observe`、`image.generate`、`live2d.board.generate`、`facial.prepare`。
+  `sandbox.append_script`、`rig.read_state`、`rig.preview_proposals`、`live2d.board.generate`、
+  `facial.prepare`。
 - 权限：definition 的 `allowedTools` 决定可见工具；runtime 再按 `sideEffect`、`approval`、
   `scope` 与 `permission_policies` 的能力判定 allow/deny/require_approval。
 - 结果：单条工具输出上限约 199 KB；单条 assistant 消息的工具结果共享 200 KB 模型可见预算，

@@ -3,27 +3,25 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Live2DDocumentDto, ModelBuildDto } from '../packages/contracts/src/live2d/live2d'
-import type { Live2DAuditDto } from '../packages/contracts/src/live2d/live2d-preparation'
 import { live2dRigDocumentStateSchema, markRigBound } from '../packages/contracts/src/live2d/live2d-rig'
 import { ApiClient } from './helpers/api'
 import { launchStudio, type StudioHandle } from './helpers/app'
 import {
   acceptEditRun,
-  decideAudit,
   importPsd,
-  LIVE2D_TEST_TARGET,
+  LIVE2D_TEST_BOARD_PROMPT,
   listBuilds,
   listDocuments,
   listLayerCandidates,
   listVersions,
-  markPreparationReady,
   patchDocument,
+  replaceBoardPrompt,
   seedLive2DChain,
   setVersionStage,
-  startAudit,
+  startBoardGeneration,
   startModelBuild,
   waitFor,
-  waitForAudit,
+  waitForBoardCandidate,
   type Live2DChainSeed
 } from './helpers/live2d'
 import {
@@ -42,32 +40,10 @@ import {
   type RealBinderPrerequisites
 } from './helpers/real-binder'
 
-interface PendingCheck {
-  id: string
-  status: string
-}
-
 const REAL_BUILD_TIMEOUT_MS = 20 * 60_000
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function pendingChecks(audit: Live2DAuditDto): PendingCheck[] {
-  if (audit.report === null) return []
-  const covered = new Set<string>()
-  for (const decision of audit.decisions) {
-    for (const checkId of decision.checkIds) covered.add(`${decision.decision}:${checkId}`)
-  }
-  return audit.report.checks
-    .filter((check) => {
-      if (check.status === 'warning') return !covered.has(`acknowledge_warnings:${check.id}`)
-      if (check.status === 'blocker' || check.status === 'needs_user') {
-        return !covered.has(`accept_risk:${check.id}`)
-      }
-      return false
-    })
-    .map((check) => ({ id: check.id, status: check.status }))
 }
 
 function canonicalParameterId(id: string): string {
@@ -146,41 +122,39 @@ async function currentVersion(api: ApiClient, projectId: string, versionId: stri
 }
 
 async function prepareVersion(api: ApiClient, seed: Live2DChainSeed, versionId: string): Promise<void> {
-  const version = await currentVersion(api, seed.live2dProjectId, versionId)
-  const artVersions = await api.getArtVersions(seed.artProjectId)
-  const source = artVersions.items.find((item) => item.id === version.sourceArtVersionId)
-  if (source === undefined) throw new Error('source ArtVersion is missing')
-  const started = await startAudit(api, versionId, {
-    subjectAssetId: source.artworkAssetId,
-    target: LIVE2D_TEST_TARGET
-  })
-  let audit = await waitForAudit(api, versionId, started.auditId, 'preview_ready')
-  for (let guard = 0; guard < 20; guard += 1) {
-    const pending = pendingChecks(audit)
-    if (pending.length === 0) break
-    const check = pending[0]!
-    audit = await decideAudit(
-      api,
-      versionId,
-      audit.id,
-      check.status === 'warning' ? 'acknowledge_warnings' : 'accept_risk',
-      [check.id],
-      `真实门禁确认 ${check.id}`
-    )
-  }
-  if (pendingChecks(audit).length > 0) throw new Error('audit decisions did not settle')
   const preparation = (await listDocuments(api, versionId)).find(
     (document) => document.kind === 'preparation'
   )
   if (preparation === undefined) throw new Error('preparation document is missing')
-  const ready = await patchDocument(api, preparation.id, preparation.rowVersion, {
-    ...preparation.state,
-    useSourceDirectly: true
-  })
-  await markPreparationReady(api, versionId, audit.id, ready.rowVersion)
-  const prepared = await currentVersion(api, seed.live2dProjectId, versionId)
-  if (prepared.stage !== 'layers') {
-    throw new Error(`preparation did not advance to layers: ${prepared.stage}`)
+  const prepared =
+    typeof preparation.state['boardPromptHash'] === 'string'
+      ? preparation
+      : await replaceBoardPrompt(api, preparation.id, LIVE2D_TEST_BOARD_PROMPT, preparation.rowVersion)
+  const boardPromptHash = prepared.state['boardPromptHash']
+  if (typeof boardPromptHash !== 'string') {
+    throw new Error('preparation document has no board prompt hash')
+  }
+  await startBoardGeneration(api, prepared.id, boardPromptHash)
+  const candidate = await waitForBoardCandidate(api, prepared.id)
+  const current = await waitFor(
+    async () => (await listDocuments(api, versionId)).find((document) => document.id === prepared.id) ?? null,
+    (document) => document !== null,
+    { label: 'preparation document refreshed', timeoutMs: 30_000 }
+  )
+  await acceptEditRun(api, prepared.id, candidate.id, current!.rowVersion)
+  await waitFor(
+    () => listDocuments(api, versionId),
+    (documents) =>
+      documents.some((document) => document.id === prepared.id && document.state['ready'] === true),
+    { label: 'preparation document ready', timeoutMs: 60_000 }
+  )
+  const version = await currentVersion(api, seed.live2dProjectId, versionId)
+  if (version.stage !== 'layers') {
+    await setVersionStage(api, versionId, 'layers', version.rowVersion)
+  }
+  const preparedVersion = await currentVersion(api, seed.live2dProjectId, versionId)
+  if (preparedVersion.stage !== 'layers') {
+    throw new Error(`preparation did not advance to layers: ${preparedVersion.stage}`)
   }
 }
 
