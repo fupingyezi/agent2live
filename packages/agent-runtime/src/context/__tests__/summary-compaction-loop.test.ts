@@ -197,7 +197,8 @@ function managerInput(
     contextHash: 'ctx',
     estimatedTokens: 1,
     truncations: []
-  })
+  }),
+  capabilities: AgentProviderCapabilities | null = null
 ) {
   const { emitter } = fakeEmitter()
   const assistant: AgentMessage = { role: 'assistant', text: 'old answer' }
@@ -219,7 +220,7 @@ function managerInput(
       kind: 'single',
       limits: {}
     } as never,
-    capabilities: null,
+    capabilities,
     messageBudgetTokens: 10,
     snapshot: {},
     assemble,
@@ -289,4 +290,26 @@ describe('summary compaction circuit breaker', () => {
     await manager.assembleStep({ steers: [], injected: [] })
     expect(budgetTokens).toEqual([5])
   })
+})
+
+it('seeds and reports calibration through the context manager for the selected model', async () => {
+  const ratios: number[] = []
+  const budgetTokens: number[] = []
+  const manager = managerInput(
+    {
+      async chat() {
+        return summaryResponse()
+      }
+    },
+    async (request) => {
+      budgetTokens.push(request.budgetTokens)
+      return { messages: [], contextHash: 'ctx', estimatedTokens: 1, truncations: [] }
+    },
+    { inputTokenEstimateRatio: 2, recordInputTokenEstimateRatio: (ratio) => ratios.push(ratio) }
+  )
+  await manager.assembleStep({ steers: [], injected: [] })
+  expect(budgetTokens).toEqual([5])
+  manager.observeUsage({ inputTokens: 600, outputTokens: 10 }, 200)
+  expect(ratios).toEqual([3])
+  expect(manager.calibrationRatio()).toBe(3)
 })

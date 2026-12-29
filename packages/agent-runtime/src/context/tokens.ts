@@ -86,14 +86,27 @@ export interface TokenCalibrator {
  * token 估算校准：provider 返回的 input usage 带真实分词结果，用它与启发式估算的比值
  * 调整压缩阈值。未收到 usage 时比例为 1，保持既有 CJK/字符估算行为不变。
  */
-export function createTokenCalibrator(): TokenCalibrator {
-  let ratio = 1
+function boundedCalibrationRatio(ratio: number): number {
+  return Math.min(MAX_CALIBRATION_RATIO, Math.max(MIN_CALIBRATION_RATIO, ratio))
+}
+
+export function createTokenCalibrator(
+  initialRatio = 1,
+  recordRatio?: (ratio: number) => void
+): TokenCalibrator {
+  let ratio = Number.isFinite(initialRatio) && initialRatio > 0 ? boundedCalibrationRatio(initialRatio) : 1
   return {
     observe(estimatedTokens, actualInputTokens) {
-      if (estimatedTokens <= 0) return
-      if (actualInputTokens === null || actualInputTokens === undefined || actualInputTokens <= 0) return
-      const next = actualInputTokens / estimatedTokens
-      ratio = Math.min(MAX_CALIBRATION_RATIO, Math.max(MIN_CALIBRATION_RATIO, next))
+      if (!Number.isFinite(estimatedTokens) || estimatedTokens <= 0) return
+      if (actualInputTokens == null || !Number.isFinite(actualInputTokens) || actualInputTokens <= 0) return
+      ratio = boundedCalibrationRatio(actualInputTokens / estimatedTokens)
+      if (estimatedTokens >= 128) {
+        try {
+          recordRatio?.(ratio)
+        } catch {
+          // A host-side calibration cache must not interrupt a successful provider response.
+        }
+      }
     },
     calibrate(tokens) {
       return Math.ceil(tokens * ratio)

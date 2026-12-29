@@ -18,3 +18,16 @@ describe('tool context budget', () => {
     expect(result[0]?.text.length).toBeLessThan(200)
   })
 })
+
+it('falls back to the complete generic envelope if a model estimate is invalid', () => {
+  const tools = [{ name: 'test', description: 'test', parametersJson: {} }]
+  for (const invalid of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(estimateToolTokens(tools, () => invalid)).toBe(estimateToolTokens(tools))
+  }
+  expect(
+    estimateToolTokens(tools, () => {
+      throw new Error('unknown model')
+    })
+  ).toBe(estimateToolTokens(tools))
+  expect(estimateToolTokens(tools, () => 123.4)).toBe(124)
+})

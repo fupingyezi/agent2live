@@ -37,7 +37,14 @@ export interface ProviderChatResult {
   finishReason?: ProviderFinishReason
 }
 
+/** Model-specific local estimate of the complete provider tool envelope; no network requests. */
+export type ToolTokenEstimator = (tools: readonly ProviderToolSpec[]) => number
+
 export interface AgentProviderCapabilities {
+  estimateToolTokens?: ToolTokenEstimator
+  /** Snapshot of the observed input estimate ratio for this connection/model. */
+  inputTokenEstimateRatio?: number
+  recordInputTokenEstimateRatio?: (ratio: number) => void
   maxOutputTokens?: number
   contextWindowTokens?: number
 }

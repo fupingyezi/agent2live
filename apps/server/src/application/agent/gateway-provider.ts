@@ -1,6 +1,7 @@
 import { hashCanonical } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
+  estimateTokens,
   serializableMessages,
   type AgentProviderCapabilities,
   type AgentProviderGateway,
@@ -10,6 +11,7 @@ import {
 } from '@agent2live/agent-runtime'
 import {
   ProviderError,
+  openAIWireTools,
   type ChatMessage,
   type ChatResult,
   type ChatToolSpec,
@@ -79,11 +81,43 @@ function toChatMessage(message: ProviderChatInput['messages'][number]): ChatMess
   }
 }
 
+function toChatTools(tools: readonly ProviderChatInput['tools'][number][]): ChatToolSpec[] {
+  return tools.map((tool) => ({
+    type: 'function',
+    function: { name: tool.name, description: tool.description, parameters: tool.parametersJson }
+  }))
+}
+
+function estimateOpenAITools(tools: readonly ProviderChatInput['tools'][number][]): number {
+  return tools.length === 0 ? 0 : estimateTokens(JSON.stringify(openAIWireTools(toChatTools(tools))))
+}
+
 /** 把持久化的 chat 能力投影为 Agent 运行时消费的能力字段。 */
 function chatCapabilitiesOf(chat: ProviderCapabilitiesChat | undefined): AgentProviderCapabilities {
   return {
     ...(chat?.maxOutputTokens === undefined ? {} : { maxOutputTokens: chat.maxOutputTokens }),
     ...(chat?.contextWindowTokens === undefined ? {} : { contextWindowTokens: chat.contextWindowTokens })
+  }
+}
+
+/** A bounded process-local model cache; active runs keep their own calibration snapshot. */
+function createToolCapabilities() {
+  const ratios = new Map<string, number>()
+  return (adapter: string, model: { connectionId: string; modelId: string }): AgentProviderCapabilities => {
+    if (adapter !== 'openai-compatible') return {}
+    const key = JSON.stringify([model.connectionId, model.modelId])
+    return {
+      estimateToolTokens: estimateOpenAITools,
+      inputTokenEstimateRatio: ratios.get(key) ?? 1,
+      recordInputTokenEstimateRatio(ratio) {
+        if (!Number.isFinite(ratio) || ratio <= 0) return
+        const previous = ratios.get(key)
+        const observed = Math.min(4, Math.max(0.25, ratio))
+        ratios.delete(key)
+        ratios.set(key, previous === undefined ? observed : previous * 0.75 + observed * 0.25)
+        if (ratios.size > 128) ratios.delete(ratios.keys().next().value!)
+      }
+    }
   }
 }
 
@@ -112,22 +146,20 @@ export function createServerProviderGateway(input: {
   clock: Clock
   onInvocation?: (input: { runId: string; invocationId: string }) => void
 }): AgentProviderGateway {
+  const toolCapabilitiesOf = createToolCapabilities()
   return {
     async capabilities(capabilityInput) {
-      const selection = input.connections.resolveModel(
-        capabilityInput.connectionId,
-        'chat',
-        capabilityInput.modelId
-      )
-      return chatCapabilitiesOf(selection.capabilities.chat)
+      const { connectionId, modelId } = capabilityInput
+      const selection = input.connections.resolveModel(connectionId, 'chat', modelId)
+      return {
+        ...chatCapabilitiesOf(selection.capabilities.chat),
+        ...toolCapabilitiesOf(selection.adapter, capabilityInput)
+      }
     },
     async chat(request: ProviderChatInput): Promise<ProviderChatResult> {
       const requireVision = request.messages.some((message) => (message.images?.length ?? 0) > 0)
       const messages = request.messages.map(toChatMessage)
-      const tools: ChatToolSpec[] = request.tools.map((tool) => ({
-        type: 'function',
-        function: { name: tool.name, description: tool.description, parameters: tool.parametersJson }
-      }))
+      const tools = toChatTools(request.tools)
       const startedAt = input.clock.now()
       // 模型解析也可能失败，且发生在归集行创建之前；解析与调用共用同一条错误映射。
       let invocationId: string | null = null

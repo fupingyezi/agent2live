@@ -1,9 +1,20 @@
-import type { ProviderToolSpec } from '../ports/provider'
+import type { ProviderToolSpec, ToolTokenEstimator } from '../ports/provider'
 import { estimateTokens } from './tokens'
 
 /** 按模型的 function 工具信封计量完整定义。 */
-export function estimateToolTokens(tools: readonly ProviderToolSpec[]): number {
+export function estimateToolTokens(
+  tools: readonly ProviderToolSpec[],
+  modelEstimate?: ToolTokenEstimator
+): number {
   if (tools.length === 0) return 0
+  if (modelEstimate) {
+    try {
+      const estimated = modelEstimate(tools)
+      if (Number.isFinite(estimated) && estimated > 0) return Math.ceil(estimated)
+    } catch {
+      // Unsupported model tokenizers fall back to the generic estimate.
+    }
+  }
   return estimateTokens(
     JSON.stringify(
       tools.map((tool) => ({

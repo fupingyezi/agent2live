@@ -280,7 +280,12 @@ async function compactAfterOverflowOf(
 export function createContextManager(options: ContextManagerOptions): ContextManager {
   const runtime: ManagerRuntime = {
     options,
-    calibrator: options.calibrator ?? createTokenCalibrator(),
+    calibrator:
+      options.calibrator ??
+      createTokenCalibrator(
+        options.capabilities?.inputTokenEstimateRatio,
+        options.capabilities?.recordInputTokenEstimateRatio
+      ),
     maxFailures: options.maxCompactionFailures ?? DEFAULT_MAX_COMPACTION_FAILURES,
     toolTokens: 0
   }

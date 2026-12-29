@@ -8,6 +8,7 @@ import {
   SESSION_TAIL_RATIO,
   autoCompactThresholdTokens,
   estimateHistoryTokens,
+  createTokenCalibrator,
   estimateTokens,
   mediaTokenEstimate
 } from '../tokens'
@@ -93,4 +94,30 @@ describe('estimateHistoryTokens', () => {
     ]
     expect(estimateHistoryTokens(mixed)).toBe(4)
   })
+})
+
+it('seeds an independent run from model calibration and reports only valid usage observations', () => {
+  const ratios: number[] = []
+  const calibrator = createTokenCalibrator(1.5, (ratio) => ratios.push(ratio))
+  expect(calibrator.effectiveBudget(3000)).toBe(2000)
+  calibrator.observe(100, Number.NaN)
+  calibrator.observe(Number.POSITIVE_INFINITY, 100)
+  expect(calibrator.ratio()).toBe(1.5)
+  calibrator.observe(200, 400)
+  expect(calibrator.ratio()).toBe(2)
+  expect(ratios).toEqual([2])
+})
+
+it('keeps small-sample and failing observer calibration isolated from other runs', () => {
+  const ratios: number[] = []
+  const calibrator = createTokenCalibrator(1, (ratio) => {
+    ratios.push(ratio)
+    throw new Error('cache unavailable')
+  })
+  calibrator.observe(10, 100)
+  expect(calibrator.ratio()).toBe(4)
+  expect(ratios).toEqual([])
+  expect(() => calibrator.observe(200, 400)).not.toThrow()
+  expect(calibrator.ratio()).toBe(2)
+  expect(ratios).toEqual([2])
 })

@@ -1327,13 +1327,7 @@ describe('runLoop', () => {
         concurrency: 'safe',
         execute: async () => {
           started.push(id)
-          await new Promise<void>((resolve) => {
-            if (controller.signal.aborted) {
-              resolve()
-              return
-            }
-            controller.signal.addEventListener('abort', () => resolve(), { once: true })
-          })
+          await waitForCancellation(controller.signal)
           return {}
         }
       })
@@ -3567,3 +3561,43 @@ it('records bounded structured workflow progress and ignores late reports after 
   expect(snapshots.map((snapshot) => snapshot.revision)).toEqual([0, 1, 2, 3])
   expect(JSON.stringify(snapshots)).not.toContain('late-unwanted')
 })
+
+it('uses the selected model tool estimator for exposure and mandatory tool budget', async () => {
+  const registry = createToolRegistry()
+  registry.register(
+    defineTool({
+      id: 'custom.model_cost',
+      version: '1',
+      description: 'Small generic description',
+      exposure: 'deferred',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      ui: staticToolUI('other', 'Model cost'),
+      execute: async () => ({})
+    })
+  )
+  const { gateway, calls } = gatewayOf([
+    { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+  ])
+  const { input } = baseInput({
+    registry,
+    gateway,
+    definition: definition({ allowedTools: ['custom.model_cost'], limits: { contextBudgetTokens: 4000 } })
+  })
+  const capabilities = {
+    estimateToolTokens: (tools: readonly { name: string }[]) =>
+      tools.some((tool) => tool.name === 'custom.model_cost') ? 5000 : 50
+  }
+  expect(await runLoop({ ...input, gateway, capabilities })).toMatchObject({ status: 'completed' })
+  expect(calls[0]?.tools.map((tool) => tool.name)).toEqual(['agent.tool_search'])
+})
+
+function waitForCancellation(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+}

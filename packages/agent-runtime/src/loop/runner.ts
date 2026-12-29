@@ -18,7 +18,6 @@ import {
   type ContextStepInput
 } from '../context/manager'
 import { compileOutputContract, type CompiledOutputContract } from '../output/contract'
-import { estimateToolTokens } from '../context/tool-budget'
 import { createToolExposure } from '../tools/exposure'
 import { estimateHistoryTokens, estimateTokens } from '../context/tokens'
 import { historyForNextStep } from '../context/history'
@@ -329,7 +328,8 @@ function createModelLoopState(
     toolExposure: createToolExposure(
       input.registry,
       input.allowedTools ?? input.definition.allowedTools,
-      input.initialToolExposure
+      input.initialToolExposure,
+      resources.capabilities?.estimateToolTokens
     ),
     catalogRecorded: input.initialToolExposure?.catalog != null,
     warningAnnounced: false,
@@ -372,7 +372,7 @@ async function prepareStep(
   const estimatedContext =
     estimateHistoryTokens(historyForNextStep(state.history)) + estimateTokens(input.definition.systemPrompt)
   let toolSpecs = state.toolExposure.select(effectiveBudget - estimatedContext)
-  let toolTokens = estimateToolTokens(toolSpecs)
+  let toolTokens = state.toolExposure.estimateTokens(toolSpecs)
   const compactedAtStep = await state.contextManager.compactAtStep(toolTokens)
   if (!compactedAtStep.ok) {
     await input.emitter.emit({ kind: 'error', code: compactedAtStep.code, retryable: false })
@@ -392,7 +392,7 @@ async function prepareStep(
   if (state.toolExposure.hasDeferred) {
     const capacity = await state.contextManager.availableToolTokens(assemblyInput)
     toolSpecs = state.toolExposure.select(capacity)
-    toolTokens = estimateToolTokens(toolSpecs)
+    toolTokens = state.toolExposure.estimateTokens(toolSpecs)
   }
   const assembledResult = await state.contextManager.assembleStep({ ...assemblyInput, toolTokens })
   if (!assembledResult.ok) {

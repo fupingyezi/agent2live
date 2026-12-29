@@ -44,6 +44,7 @@
 - `apps/server/src/application/sandbox` 保留脚本 DTO、脚本草稿、runner、输入资产授权、证据校验和入库。通用 `packages/sandbox-runtime` 只管理操作系统的隔离 profile、进程、环境和私有目录；Agent runtime 的 Bash 工具通过注入的 ShellExecutor 执行。
 - `ToolUI` 必填，声明 pending/success/failure 及可选 progress，内容由校验后的输入输出投影。详细审批由 `approvalReview` 与 `approvalPreview` 声明，预览失效时禁止批准；桌面主进程协调可见窗口对同一待审项的展示，但实际审批授权仍由 Server 决定。
 - Tool schema 计入上下文预算；1% 是延迟工具目录和 Skill 提示目录的软目标，而非所有常驻工具的硬限制。服务不可用时不构造相关运行期工具，模型只看到实际注册且授权的工具。
+- 模型能力端口支持 `estimateToolTokens`，选入、搜索和实际扣减复用同一估算函数。OpenAI 兼容 Provider 先复用实际发送的名称与 schema 归一化，再按本地字符启发式计量；缺少或无效估算时走通用完整信封。实际 usage 在 run 内校准，较大有效样本还按 connection/model 在进程内维护有界平滑倍率，并为新 run 提供独立快照。此为经验估算，不是精确 tokenizer 或供应商计费接口。
 
 ### 0.2 最小扩展示例
 

@@ -1,6 +1,6 @@
 import { hashCanonical } from '@agent2live/contracts'
 import { estimateToolTokens } from '../context/tool-budget'
-import type { ProviderToolSpec } from '../ports/provider'
+import type { ProviderToolSpec, ToolTokenEstimator } from '../ports/provider'
 import { toolSpecOf, type ToolSpecification } from './definition'
 import type { ToolRegistry } from './registry'
 import {
@@ -69,7 +69,8 @@ class ToolExposure {
   constructor(
     private readonly registry: ToolRegistry,
     allowed: readonly string[],
-    recovered?: RecoveredToolExposure
+    recovered?: RecoveredToolExposure,
+    private readonly modelEstimate?: ToolTokenEstimator
   ) {
     const entries = registry
       .listFor([...new Set(allowed)])
@@ -105,7 +106,7 @@ class ToolExposure {
     const unavailable: string[] = []
     const proposed = [...this.stepSpecs]
     for (const entry of candidates) {
-      if (estimateToolTokens([...proposed, entry.spec]) > this.capacity) {
+      if (this.estimateTokens([...proposed, entry.spec]) > this.capacity) {
         unavailable.push(entry.spec.name)
         continue
       }
@@ -136,12 +137,16 @@ class ToolExposure {
     return this.registry.listFor([TOOL_SEARCH_ID]).length > 0 ? this.searchSpec : null
   }
 
+  estimateTokens(tools: readonly ProviderToolSpec[]): number {
+    return estimateToolTokens(tools, this.modelEstimate)
+  }
+
   select(availableTokens: number): ProviderToolSpec[] {
     this.capacity = Math.max(0, availableTokens)
     const current = this.active()
     const full = current.map((entry) => entry.spec)
     this.pending = []
-    if (!current.some((entry) => entry.deferred) || estimateToolTokens(full) <= this.capacity) {
+    if (!current.some((entry) => entry.deferred) || this.estimateTokens(full) <= this.capacity) {
       this.stepSpecs = full
       return full
     }
@@ -155,7 +160,7 @@ class ToolExposure {
     for (const entry of current.filter((item) => item.deferred)) {
       if (
         this.selected.has(entry.spec.name) &&
-        estimateToolTokens([...this.stepSpecs, entry.spec]) <= this.capacity
+        this.estimateTokens([...this.stepSpecs, entry.spec]) <= this.capacity
       ) {
         this.stepSpecs.push(entry.spec)
       } else {
@@ -183,7 +188,8 @@ class ToolExposure {
 export function createToolExposure(
   registry: ToolRegistry,
   allowed: readonly string[],
-  recovered?: RecoveredToolExposure
+  recovered?: RecoveredToolExposure,
+  modelEstimate?: ToolTokenEstimator
 ) {
-  return new ToolExposure(registry, allowed, recovered)
+  return new ToolExposure(registry, allowed, recovered, modelEstimate)
 }

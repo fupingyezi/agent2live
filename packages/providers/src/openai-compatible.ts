@@ -119,6 +119,11 @@ function toolWireNames(tools: readonly ChatToolSpec[] | undefined): ToolWireName
   }
 }
 
+/** Reuse the actual outgoing tool transformation for context-budget estimation. */
+export function openAIWireTools(tools: readonly ChatToolSpec[]): ChatToolSpec[] {
+  return toolWireNames(tools).tools
+}
+
 function toOpenAIMessage(
   message: ChatMessage,
   wireToolName: (name: string) => string

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ProviderError } from '@agent2live/providers'
-import type { ProviderChatInput } from '@agent2live/agent-runtime'
+import { estimateTokens, type ProviderChatInput } from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
 import { createServerProviderGateway } from '../gateway-provider'
 
@@ -55,4 +55,67 @@ describe('createServerProviderGateway', () => {
       details: { runId: 'arun_1' }
     })
   })
+})
+
+it('counts the OpenAI wire schema selected for the model rather than the unnormalized tool', async () => {
+  const gateway = createServerProviderGateway({
+    registry: {} as never,
+    connections: {
+      resolveModel: () => ({
+        adapter: 'openai-compatible',
+        providerConnectionId: 'pconn_1',
+        capabilities: {}
+      })
+    } as never,
+    invocations: {} as never,
+    clock: { now: () => 1000 }
+  })
+  const capabilities = await gateway.capabilities!({ connectionId: 'conn_1', modelId: 'model_1' })
+  const tuple = {
+    name: 'test.tuple',
+    description: 'tuple',
+    parametersJson: {
+      type: 'array',
+      items: [{ type: 'string' }, { type: 'number' }],
+      additionalItems: false
+    }
+  }
+  const expected = estimateTokens(
+    JSON.stringify([
+      {
+        type: 'function',
+        function: {
+          name: 'test_tuple',
+          description: 'tuple',
+          parameters: {
+            type: 'array',
+            items: { anyOf: [{ type: 'string' }, { type: 'number' }] },
+            minItems: 2,
+            maxItems: 2
+          }
+        }
+      }
+    ])
+  )
+  expect(capabilities.estimateToolTokens?.([tuple])).toBe(expected)
+  expect(capabilities.estimateToolTokens?.([])).toBe(0)
+})
+
+it('retains observed ratios per connection and model without mutating another run snapshot', async () => {
+  const gateway = createServerProviderGateway({
+    registry: {} as never,
+    connections: {
+      resolveModel: () => ({ adapter: 'openai-compatible', capabilities: {} })
+    } as never,
+    invocations: {} as never,
+    clock: { now: () => 1000 }
+  })
+  const model = { connectionId: 'conn_1', modelId: 'model_1' }
+  const initial = await gateway.capabilities!(model)
+  expect(initial.inputTokenEstimateRatio).toBe(1)
+  initial.recordInputTokenEstimateRatio?.(2)
+  expect((await gateway.capabilities!(model)).inputTokenEstimateRatio).toBe(2)
+  expect(initial.inputTokenEstimateRatio).toBe(1)
+  expect((await gateway.capabilities!({ ...model, modelId: 'model_2' })).inputTokenEstimateRatio).toBe(1)
+  expect((await gateway.capabilities!({ ...model, connectionId: 'conn_2' })).inputTokenEstimateRatio).toBe(1)
 })
