@@ -117,7 +117,7 @@ async function resolveRunMessageBudget(
 /** Harness 需要的全部宿主能力；所有持久化与副作用都由这些接口经手。 */
 export interface HarnessDeps {
   definitions: AgentDefinition[]
-  toolFilter?: (run: AgentRunRecord) => Promise<(id: string) => boolean>
+  toolFilter?: (run: AgentRunRecord, allowedTools: readonly string[]) => Promise<(id: string) => boolean>
   approvalPreviews?: Map<string, string>
   toolGateway: AgentToolGateway
   providerGateways: AgentProviderGateway
@@ -917,7 +917,7 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   ): Promise<ToolRegistry> {
     const servers = new Set(allowedTools.filter((id) => id.startsWith('mcp.')).map((id) => id.split('.')[1]!))
     if (servers.size) await deps.toolGateway.ready?.([...servers])
-    const isEnabled = deps.toolFilter ? await deps.toolFilter(run) : undefined
+    const isEnabled = deps.toolFilter ? await deps.toolFilter(run, allowedTools) : undefined
     return assembleToolPool({
       handles: deps.toolGateway.list(),
       allowedTools,

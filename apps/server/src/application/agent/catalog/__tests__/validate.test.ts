@@ -5,6 +5,7 @@ import { live2dAgentDefinitions } from '../../../../domains/live2d'
 import { artworkAgentDefinitions } from '../../../../domains/artwork'
 import { petAgentDefinitions } from '../../../../domains/pet'
 import { coreAgentDefinitions } from '../index'
+import { createTestApp } from '../../../../../tests/helpers/app'
 import { assertValidAgentCatalog, formatAgentCatalogIssues, validateAgentCatalog } from '../validate'
 
 function definition(
@@ -52,70 +53,30 @@ function child(id: string): AgentDefinition {
   return definition(id, [], { kind: 'child' })
 }
 
-/** 生产环境真实注册的工具 id：宿主工具加运行时内置工具。 */
-const PRODUCTION_TOOL_IDS = [
-  ...HARNESS_BUILTIN_TOOL_IDS,
-  'files.list',
-  'files.search',
-  'files.read',
-  'web.search',
-  'web.fetch',
-  'memory.search',
-  'memory.get',
-  'memory.propose_update',
-  'task.create',
-  'task.list',
-  'task.update',
-  'task.schedule',
-  'task.cancel',
-  'calc.eval',
-  'clock.now',
-  'system.get_context',
-  'sandbox.append_script',
-  'sandbox.execute_script',
-  'bash.exec',
-  'artwork.image.generate',
-  'live2d.board.generate',
-  'layers.decompose',
-  'layers.import_psd',
-  'document.read',
-  'selection.inspect',
-  'layer.locate',
-  'layer.preview',
-  'layer.crop',
-  'layer.reference',
-  'layer.intersect_mask',
-  'layer.split_by_color',
-  'layer.split_by_occlusion',
-  'layer.split_by_path',
-  'layer.validate',
-  'board.list',
-  'board.view',
-  'facial.prepare',
-  'asset.generate',
-  'rig.preview_proposals',
-  'rig.read_state',
-  'rig.validate'
-]
-
-const PRODUCTION_DEFINITIONS = [
-  ...coreAgentDefinitions,
-  ...artworkAgentDefinitions,
-  ...live2dAgentDefinitions,
-  ...petAgentDefinitions
-]
+it('accepts the catalog that production actually registers', async () => {
+  const fixture = await createTestApp()
+  try {
+    const expected = [
+      ...coreAgentDefinitions,
+      ...artworkAgentDefinitions,
+      ...live2dAgentDefinitions,
+      ...petAgentDefinitions
+    ]
+      .map((item) => `${item.id}@${item.version}`)
+      .sort()
+    expect(
+      fixture.services.agent
+        .listAgentDefinitions()
+        .map((item) => `${item.id}@${item.version}`)
+        .sort()
+    ).toEqual(expected)
+    // createServices runs assertValidAgentCatalog against the actual registered handles before returning.
+  } finally {
+    await fixture.close()
+  }
+})
 
 describe('validateAgentCatalog', () => {
-  it('accepts the catalog that production actually registers', () => {
-    const issues = validateAgentCatalog({
-      definitions: PRODUCTION_DEFINITIONS,
-      toolIds: PRODUCTION_TOOL_IDS,
-      skillToolIds: SKILL_TOOL_IDS
-    })
-    expect(issues.filter((entry) => entry.severity === 'error')).toEqual([])
-    expect(issues).toEqual([])
-  })
-
   it('rejects the same id and version registered twice', () => {
     const issues = validateAgentCatalog({
       definitions: [definition('agent.one'), definition('agent.one')],
@@ -170,7 +131,9 @@ describe('validateAgentCatalog', () => {
     })
     expect(issues).toEqual([])
   })
+})
 
+describe('pipeline catalog validation', () => {
   it('rejects a pipeline child definition that is not registered at the exact version', () => {
     const issues = validateAgentCatalog({
       definitions: [pipeline('agent.pipeline', ['agent.missing'])],

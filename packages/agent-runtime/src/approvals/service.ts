@@ -39,6 +39,25 @@ interface WaitOutcome {
   aborted: boolean
 }
 
+function approvalRecord(
+  approvalId: string,
+  requestInput: ApprovalRequestInput,
+  now: number
+): PendingApproval {
+  return {
+    id: approvalId,
+    runId: requestInput.runId,
+    toolCallRecordId: requestInput.toolCallRecordId,
+    toolId: requestInput.toolId,
+    toolCallId: requestInput.toolCallId,
+    status: 'pending',
+    ...(requestInput.reviewKind ? { reviewKind: requestInput.reviewKind } : {}),
+    inputHash: requestInput.inputHash,
+    createdAt: now,
+    resolvedAt: null
+  }
+}
+
 /**
  * 审批服务：请求落库后挂起等待，决定只写库存值，超时与中断各自收敛。
  * 模型与客户端只能提交决定，不能修改审批绑定。
@@ -113,18 +132,7 @@ export function createApprovalService(input: {
     const approvalId = input.ids.next('agentApproval')
     const waiting = waitForDecision(approvalId, deadline, wallDeadline, requestInput.signal)
     try {
-      await input.store.createApproval({
-        id: approvalId,
-        runId: requestInput.runId,
-        toolCallRecordId: requestInput.toolCallRecordId,
-        toolId: requestInput.toolId,
-        toolCallId: requestInput.toolCallId,
-        status: 'pending',
-        ...(requestInput.reviewKind ? { reviewKind: requestInput.reviewKind } : {}),
-        inputHash: requestInput.inputHash,
-        createdAt: input.clock.now(),
-        resolvedAt: null
-      })
+      await input.store.createApproval(approvalRecord(approvalId, requestInput, input.clock.now()))
     } catch (error) {
       waiting.cancel()
       throw error

@@ -43,7 +43,7 @@ const zodOverrides: Record<string, z.ZodTypeAny> = {
     targets: z.array(z.object({ target: fileGrantTargetSchema, label: z.string() })),
     grants: z.array(fileRootSchema.extend({ target: fileGrantTargetSchema }))
   }),
-  AssistantToolStatuses: z.array(toolSettingSchema.innerType().extend({ reason: z.string().nullable() })),
+  AssistantToolStatuses: z.array(toolSettingSchema.extend({ reason: z.string().nullable() })),
   PendingToolReviews: z.array(
     z.object({
       id: z.string(),

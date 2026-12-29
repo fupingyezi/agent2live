@@ -38,7 +38,7 @@ import {
   type ContextSection,
   type SingleAgentDefinition
 } from '@agent2live/agent-runtime'
-import { CALCULATOR_ID } from '../../../platform/agent/tool-selection'
+import { CALCULATOR_ID, TOOL_IDS_BY_FEATURE } from '../../../platform/agent/tool-selection'
 import {
   LAYERS_DECOMPOSE_TOOL_ID,
   LAYERS_IMPORT_PSD_TOOL_ID,
@@ -99,8 +99,7 @@ export const LAYER_STATE_TOOL_IDS = [
 ] as const
 
 export const LAYER_OPTIMIZE_TOOL_IDS = [
-  'sandbox.append_script',
-  'sandbox.execute_script',
+  ...TOOL_IDS_BY_FEATURE.sandbox,
   CALCULATOR_ID,
   SKILL_READ_INSTRUCTIONS_TOOL_ID,
   SKILL_READ_REFERENCE_TOOL_ID,

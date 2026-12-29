@@ -161,16 +161,49 @@ function scanBarrel(file, sourceFile, violations) {
   }
 }
 
+// 共享契约和 OS 沙箱是底层包；Agent runtime 只能依赖契约与日志，不能认识业务宿主。
+function scanRuntimePackageDependency(file, line, specifier, relativeTarget, violations) {
+  const source = /^packages\/([^/]+)\//.exec(file.path)?.[1]
+  const target =
+    /^@agent2live\/([^/]+)/.exec(specifier)?.[1] ?? /^packages\/([^/]+)\//.exec(relativeTarget ?? '')?.[1]
+  const application = relativeTarget?.startsWith('apps/')
+  const independent = source === 'contracts' || source === 'sandbox-runtime'
+  const runtime = source === 'agent-runtime'
+  if (
+    (independent || runtime) &&
+    (application ||
+      (target && target !== source && (independent || !['contracts', 'logging'].includes(target))))
+  ) {
+    violations.push({ path: file.path, line, rule: 'runtime-package-dependency' })
+  }
+
+  const testFile = /\.test\.tsx?$|(?:^|\/)__tests__\//.test(file.path)
+  const deep =
+    specifier.startsWith('@agent2live/agent-runtime/') ||
+    relativeTarget?.startsWith('packages/agent-runtime/')
+  if (source !== 'agent-runtime' && !testFile && deep) {
+    violations.push({ path: file.path, line, rule: 'agent-runtime-deep-import' })
+  }
+}
+
 function scanImports(file, sourceFile, violations) {
   const isElectronBoundary =
     file.path.startsWith('apps/desktop/src/main/') || file.path.startsWith('apps/desktop/src/preload/')
 
   for (const statement of sourceFile.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
+    if (
+      !(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) ||
+      !statement.moduleSpecifier ||
+      !ts.isStringLiteral(statement.moduleSpecifier)
+    )
+      continue
     const specifier = statement.moduleSpecifier.text
     const line = lineNumber(sourceFile, statement.getStart(sourceFile))
     const relativeTarget = specifier.startsWith('.') ? resolvedImport(file, specifier) : null
 
+    scanRuntimePackageDependency(file, line, specifier, relativeTarget, violations)
+
+    if (!ts.isImportDeclaration(statement)) continue
     if (specifier === '@agent2live/design-system') {
       violations.push({ path: file.path, line, rule: 'legacy-ui-package' })
     }

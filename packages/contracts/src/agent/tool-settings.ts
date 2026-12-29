@@ -1,13 +1,6 @@
 import { z } from 'zod'
 import type { ApprovalReviewKind } from './agent'
 
-export const assistantTools = {
-  'pet.direct_chat': ['files', 'web', 'sandbox', 'task', 'memory'],
-  'agent.debug.chat': ['files', 'web', 'sandbox', 'task', 'bash'],
-  'artwork.prompt.suggestion': ['web'],
-  'live2d.layers.optimize': ['sandbox']
-} as const
-
 export const toolSettingSchema = z
   .object({
     assistant: z.enum([
@@ -21,7 +14,6 @@ export const toolSettingSchema = z
     version: z.number().int().nonnegative()
   })
   .strict()
-  .refine(({ assistant, feature }) => (assistantTools[assistant] as readonly string[]).includes(feature))
 
 export type ToolSetting = z.infer<typeof toolSettingSchema>
 

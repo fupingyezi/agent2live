@@ -23,6 +23,7 @@ import {
 } from '@agent2live/agent-runtime'
 import { normalizeText } from '../../prompt'
 import { parseBoardPromptSections, type BoardReferencePrompt } from '@agent2live/contracts'
+import { TOOL_IDS_BY_FEATURE } from '../../../platform/agent/tool-selection'
 import { LIVE2D_BOARD_GENERATE_TOOL_ID } from './agent-tools'
 
 export const LIVE2D_BOARD_PROMPT_AGENT_ID = 'live2d.preparation.board_prompt'
@@ -32,7 +33,7 @@ export const LIVE2D_BOARD_GENERATE_AGENT_ID = 'live2d.preparation.board_generate
 export const LIVE2D_PREPARATION_DEFINITION_VERSION = '1.0.0'
 
 /** 准备阶段统一授权产物回读与联网查证；文件读写不开放。 */
-const PREPARATION_EXTRA_TOOLS = ['artifact.read', 'web.search', 'web.fetch'] as const
+const PREPARATION_EXTRA_TOOLS = ['artifact.read', ...TOOL_IDS_BY_FEATURE.web] as const
 
 const RESEARCH_APPROVAL_OVERRIDES = {
   'web.search': 'never',

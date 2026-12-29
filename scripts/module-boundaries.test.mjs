@@ -145,3 +145,44 @@ test('rejects non-domain server code importing domain internals', () => {
     ['server-domain-boundary']
   )
 })
+
+test('keeps contracts and sandbox-runtime independent of the application and agent runtime', () => {
+  const files = [
+    {
+      path: 'packages/contracts/src/agent/example.ts',
+      content: "export { Tool } from '@agent2live/agent-runtime'"
+    },
+    {
+      path: 'packages/sandbox-runtime/src/example.ts',
+      content: "import { run } from '../../../apps/server/src/app/container'"
+    },
+    {
+      path: 'packages/agent-runtime/src/example.ts',
+      content: "import { Tool } from '@agent2live/sandbox-runtime'"
+    }
+  ]
+  assert.deepEqual(
+    scanModuleBoundaries(files).map(({ rule }) => rule),
+    ['runtime-package-dependency', 'runtime-package-dependency', 'runtime-package-dependency']
+  )
+})
+
+test('rejects production imports of agent-runtime internals while permitting explicit test coverage', () => {
+  const source = "import { createToolRegistry } from '../../../../packages/agent-runtime/src/tools/registry'"
+  assert.deepEqual(
+    scanModuleBoundaries([
+      {
+        path: 'apps/server/src/example.ts',
+        content: "import { createToolRegistry } from '@agent2live/agent-runtime/tools/registry'"
+      }
+    ]).map(({ rule }) => rule),
+    ['agent-runtime-deep-import']
+  )
+  // Relative paths are normalized against the importing file.
+  const relative = source.replace('../../../../packages', '../../../packages')
+  assert.deepEqual(
+    scanModuleBoundaries([{ path: 'apps/server/src/example.ts', content: relative }]).map(({ rule }) => rule),
+    ['agent-runtime-deep-import']
+  )
+  assert.deepEqual(scanModuleBoundaries([{ path: 'apps/server/src/example.test.ts', content: relative }]), [])
+})

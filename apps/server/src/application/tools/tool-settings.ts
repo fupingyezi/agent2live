@@ -1,7 +1,6 @@
 import type Database from 'better-sqlite3'
 import type { FastifyInstance } from 'fastify'
 import {
-  assistantTools,
   toolSettingSchema,
   type AssistantToolStatus,
   type PendingToolReview,
@@ -10,7 +9,8 @@ import {
   type ToolSetting
 } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
-import { toolFeatureOf } from '../../platform/agent/tool-selection'
+import { TOOL_IDS_BY_FEATURE, toolFeatureOf } from '../../platform/agent/tool-selection'
+import { assistantTools, declaredToolIds } from './assistant-selection'
 import type { FileGrantService } from '../../platform/services/file-grants'
 
 interface Dependencies {
@@ -142,13 +142,18 @@ export function createToolSettings(deps: Dependencies) {
     return rows
   }
   const enabled = (id: string, feature: Feature) => allowed(deps, read, id, feature)
-  async function filter(run: Run) {
+  async function filter(run: Run, allowedTools = declaredToolIds(run.definitionId)) {
+    const selected = (feature: Feature) =>
+      TOOL_IDS_BY_FEATURE[feature].some((id) => allowedTools.includes(id))
     const bashReady =
-      enabled(run.definitionId, 'bash') && deps.bash !== undefined && (await probe(deps.bash)) === null
+      selected('bash') &&
+      enabled(run.definitionId, 'bash') &&
+      deps.bash !== undefined &&
+      (await probe(deps.bash)) === null
     const canUseScript = Object.hasOwn(assistantTools, run.definitionId)
       ? enabled(run.definitionId, 'sandbox')
       : deps.permission('commands') !== 'deny'
-    const ready = canUseScript && (await probe(deps.sandbox)) === null
+    const ready = selected('sandbox') && canUseScript && (await probe(deps.sandbox)) === null
     return (id: string) =>
       toolFeatureOf(id) === 'bash'
         ? bashReady && enabled(run.definitionId, 'bash')
@@ -164,7 +169,11 @@ export function createToolSettings(deps: Dependencies) {
       (row): PendingToolReview => ({ ...row, surface: 'review', preview: previews.get(row.id) ?? '' })
     )
   }
-  return { enabled, filter, list, update, previews, pending }
+  function updateSetting(value: ToolSetting) {
+    if (!supported(value.assistant, value.feature)) throw new AppError('REQUEST_INVALID')
+    update(value)
+  }
+  return { enabled, filter, list, update: updateSetting, previews, pending }
 }
 
 export function registerToolSettings(app: FastifyInstance, settings: ReturnType<typeof createToolSettings>) {

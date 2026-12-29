@@ -1,4 +1,5 @@
-import { it, expect } from 'vitest'
+import { it, expect, vi } from 'vitest'
+import { toolSettingSchema } from '@agent2live/contracts'
 import { createTestDatabase } from '../../../../tests/helpers/app'
 import { FileGrantService } from '../../../platform/services/file-grants'
 import { createToolSettings } from '../tool-settings'
@@ -100,10 +101,60 @@ it('probes script and command sandbox independently and never exposes Bash outsi
     expect((await settings.filter(run))('bash.exec')).toBe(false)
     expect((await settings.filter(run))('sandbox.execute_script')).toBe(true)
     expect(
-      (await settings.filter({ ...run, definitionId: 'live2d.preparation.board_prompt' }))(
-        'sandbox.execute_script'
-      )
+      (
+        await settings.filter({ ...run, definitionId: 'live2d.preparation.board_prompt' }, [
+          'sandbox.execute_script'
+        ])
+      )('sandbox.execute_script')
     ).toBe(true)
+  } finally {
+    db.close()
+  }
+})
+
+it('keeps transport validation independent of assistant policy and rejects unsupported combinations in the service', () => {
+  const { db } = createTestDatabase()
+  try {
+    const settings = createToolSettings({
+      db,
+      files: new FileGrantService(),
+      web: { available: () => true, boundModelName: () => null },
+      sandbox: { availability: async () => ({ available: true }) },
+      permission: () => 'ask'
+    })
+    const shape = {
+      assistant: 'artwork.prompt.suggestion',
+      feature: 'bash',
+      enabled: true,
+      version: 0
+    } as const
+    expect(toolSettingSchema.safeParse(shape).success).toBe(true)
+    expect(() => settings.update(shape)).toThrow('REQUEST_INVALID')
+    expect(db.prepare('select count(*) as count from agent_tool_settings').get()).toEqual({ count: 0 })
+  } finally {
+    db.close()
+  }
+})
+
+it('does not probe a script sandbox for a workflow whose definition never selects scripts', async () => {
+  const { db } = createTestDatabase()
+  try {
+    const availability = vi.fn(async () => ({ available: true }))
+    const settings = createToolSettings({
+      db,
+      files: new FileGrantService(),
+      web: { available: () => true, boundModelName: () => null },
+      sandbox: { availability },
+      permission: () => 'ask'
+    })
+    const run = {
+      definitionId: 'artwork.image.generate',
+      scope: { kind: 'artProject', id: 'art' },
+      sessionId: 's'
+    }
+    const visible = await settings.filter(run)
+    expect(availability).not.toHaveBeenCalled()
+    expect(visible('sandbox.execute_script')).toBe(false)
   } finally {
     db.close()
   }

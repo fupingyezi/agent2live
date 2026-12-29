@@ -416,6 +416,25 @@ async function executePreparedTool(
   }
 }
 
+function prepareRegisteredTool(tool: RegisteredTool, argumentsJson: string): PrepareOutcome {
+  let parsedInput: unknown
+  try {
+    parsedInput = JSON.parse(argumentsJson)
+  } catch {
+    return { ok: false, code: 'TOOL_INPUT_INVALID', detail: 'arguments are not JSON' }
+  }
+  const validated = tool.spec.inputSchema.safeParse(parsedInput)
+  if (!validated.success) {
+    return { ok: false, code: 'TOOL_INPUT_INVALID', detail: validated.error.message.slice(0, 500) }
+  }
+  const inputHash = canonicalHashOrNull(validated.data)
+  if (inputHash === null) {
+    return { ok: false, code: 'TOOL_INPUT_INVALID', detail: 'arguments are not canonicalizable' }
+  }
+  const call = prepareCall(tool, validated.data, inputHash)
+  return { ok: true, call }
+}
+
 export function createToolRegistry(
   hostHooks: readonly ToolHook[] = [],
   options: ToolRegistryOptions = {}
@@ -472,23 +491,9 @@ export function createToolRegistry(
       if (options.isEnabled?.(input.toolId) === false || !input.allowedTools.includes(input.toolId)) {
         return { ok: false, code: 'AGENT_TOOL_NOT_ALLOWED' }
       }
-      let parsedInput: unknown
-      try {
-        parsedInput = JSON.parse(input.argumentsJson)
-      } catch {
-        return { ok: false, code: 'TOOL_INPUT_INVALID', detail: 'arguments are not JSON' }
-      }
-      const validated = tool.spec.inputSchema.safeParse(parsedInput)
-      if (!validated.success) {
-        return { ok: false, code: 'TOOL_INPUT_INVALID', detail: validated.error.message.slice(0, 500) }
-      }
-      const inputHash = canonicalHashOrNull(validated.data)
-      if (inputHash === null) {
-        return { ok: false, code: 'TOOL_INPUT_INVALID', detail: 'arguments are not canonicalizable' }
-      }
-      const call = prepareCall(tool, validated.data, inputHash)
-      prepared.set(call, tool)
-      return { ok: true, call }
+      const outcome = prepareRegisteredTool(tool, input.argumentsJson)
+      if (outcome.ok) prepared.set(outcome.call, tool)
+      return outcome
     },
     async executePrepared(call, context) {
       const tool = prepared.get(call)
