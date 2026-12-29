@@ -71,6 +71,7 @@ import {
   type ProviderConnectionFormFailure
 } from '../ProvidersPage/ProviderConnectionEditor'
 import styles from './ModelsAndAgentsPage.module.scss'
+import { AssistantToolSettings } from './AssistantToolSettings'
 
 type ManagementTab = 'models' | 'agents'
 
@@ -598,6 +599,7 @@ export const ModelsAndAgentsPage: React.FC<EmptyProps> = () => {
                     />
                   ))}
                 </ResourceCard>
+                <AssistantToolSettings />
                 <ResourceCard title="外部应用" empty="本机未检测到可接入的外部应用。">
                   {externalAgents.map((agent) => (
                     <AgentRow
