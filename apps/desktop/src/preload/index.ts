@@ -12,6 +12,7 @@ const bridge: Agent2LiveBridge = {
   openPet: (options) => ipcRenderer.invoke(IPC_CHANNELS.openPet, options),
   closePet: () => ipcRenderer.invoke(IPC_CHANNELS.closePet),
   showStudio: () => ipcRenderer.invoke(IPC_CHANNELS.showStudio),
+  claimToolReview: (candidates) => ipcRenderer.invoke(IPC_CHANNELS.claimToolReview, candidates),
   onPetLaunch: (listener) => {
     const handle = (_event: Electron.IpcRendererEvent, value: unknown): void => {
       listener(typeof value === 'string' ? value : null)

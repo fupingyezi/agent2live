@@ -10,6 +10,7 @@ import { secretRefSchema, secretStoreSchema } from './secrets/schema'
 import { getSecretVault } from './secrets/secret-vault'
 import { storeCubismCore } from './live2d/cubism-core'
 import { getPetWindowController } from './windows/pet-window'
+import { ToolReviewOwnership } from './windows/tool-review-ownership'
 import { installPetHook, refreshPetHookStatus, uninstallPetHook } from './pet/hook-monitor'
 
 function openPetOptions(value: unknown): { launchId?: string } {
@@ -61,7 +62,32 @@ function registerFilePicker(): void {
   })
 }
 
+const reviewOwnership = new ToolReviewOwnership()
+
+function registerToolReviewOwnership(): void {
+  ipcMain.handle(IPC_CHANNELS.claimToolReview, (event, candidates: unknown) => {
+    const studio = getStudioWindow()
+    const pet = getPetWindowController().getWindow()
+    const sender = event.sender.id
+    if (pet?.webContents.id !== sender) assertStudioSender(sender)
+    if (
+      !Array.isArray(candidates) ||
+      candidates.length > 128 ||
+      candidates.some((id) => typeof id !== 'string' || id.length === 0 || id.length > 128)
+    ) {
+      throw new Error('REQUEST_INVALID')
+    }
+    const visible = []
+    if (studio && !studio.isDestroyed() && studio.isVisible() && !studio.isMinimized()) {
+      visible.push(studio.webContents.id)
+    }
+    if (pet?.isVisible()) visible.push(pet.webContents.id)
+    return reviewOwnership.claim(sender, candidates, visible)
+  })
+}
+
 export function registerWindowIpc(): void {
+  registerToolReviewOwnership()
   ipcMain.handle(IPC_CHANNELS.openWebSource, async (event, runId: unknown, sourceId: unknown) => {
     assertStudioSender(event.sender.id)
     const url = await resolveWebSource(getSidecarInfo(), runId, sourceId)

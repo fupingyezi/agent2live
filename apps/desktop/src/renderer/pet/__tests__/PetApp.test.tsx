@@ -110,6 +110,7 @@ function bridge() {
     onPetLaunch: vi.fn((_listener: (launchId: string | null) => void) => () => undefined),
     onPetWindowChanged: vi.fn(() => () => undefined),
     showStudio: vi.fn().mockResolvedValue(undefined),
+    claimToolReview: vi.fn().mockResolvedValue(null),
     cubismCoreUrl: 'agent2live-core://core/live2dcubismcore.min.js',
     selectCubismCore: vi.fn(),
     getLocalServiceInfo: vi.fn(),

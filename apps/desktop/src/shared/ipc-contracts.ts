@@ -23,6 +23,7 @@ export const IPC_CHANNELS = {
   openPet: 'window:open-pet',
   closePet: 'window:close-pet',
   showStudio: 'window:show-studio',
+  claimToolReview: 'window:claim-tool-review',
   petLaunchChanged: 'window:pet-launch-changed',
   selectCubismCore: 'cubism:select-core',
   selectFileDirectory: 'files:select-directory',
@@ -124,6 +125,7 @@ export interface Agent2LiveBridge {
   openPet(options?: OpenPetOptions): Promise<PetWindowState>
   closePet(): Promise<void>
   showStudio(): Promise<void>
+  claimToolReview(candidates: string[]): Promise<string | null>
   onPetLaunch(listener: (launchId: string | null) => void): () => void
   onPetWindowChanged(listener: (config: PetWindowConfig) => void): () => void
   cubismCoreUrl: string

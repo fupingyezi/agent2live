@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import type { PendingToolReview } from '@agent2live/contracts'
 import { Modal, Button, Banner } from '@agent2live/ui-kit'
@@ -23,24 +23,38 @@ const reviewInstructions: Record<PendingToolReview['reviewKind'], string> = {
 
 export const ToolReview: React.FC<{ petId?: string }> = ({ petId }) => {
   const query = useQuery({
-    queryKey: ['agent-tool-reviews'],
-    queryFn: ({ signal }) => client.request<PendingToolReview[]>('/api/v1/agent-tool-reviews', { signal }),
+    queryKey: ['agent-tool-reviews', petId ?? 'studio'],
+    queryFn: async ({ signal }) => {
+      const rows = await client.request<PendingToolReview[]>('/api/v1/agent-tool-reviews', { signal })
+      const candidates = rows.filter(
+        (row) => !petId || (row.assistant === 'pet.direct_chat' && row.scopeId === petId)
+      )
+      if (signal.aborted) return null
+      const id = await window.agent2live.claimToolReview(candidates.slice(0, 128).map((row) => row.id))
+      return candidates.find((row) => row.id === id) ?? null
+    },
     refetchInterval: 2000,
+    refetchIntervalInBackground: true,
     retry: false
   })
   const action = useMutation({
-    mutationFn: ({ id, decision }: { id: string; decision: 'approved' | 'denied' }) =>
-      client.request('/api/v1/agent-approvals/' + encodeURIComponent(id) + '/decide', {
+    mutationFn: async ({ id, decision }: { id: string; decision: 'approved' | 'denied' }) => {
+      if ((await window.agent2live.claimToolReview([id])) !== id) throw new Error('APPROVAL_OWNER_CHANGED')
+      return client.request('/api/v1/agent-approvals/' + encodeURIComponent(id) + '/decide', {
         method: 'POST',
         body: { decision }
-      }),
+      })
+    },
     onSettled: async () => {
       await query.refetch()
     }
   })
-  const review = Array.isArray(query.data)
-    ? query.data.find((row) => !petId || (row.assistant === 'pet.direct_chat' && row.scopeId === petId))
-    : null
+  useEffect(() => {
+    return () => {
+      void window.agent2live.claimToolReview([]).catch(() => undefined)
+    }
+  }, [petId])
+  const review = query.isError ? null : query.data
   if (!review) return null
   const { id, assistant, toolId, preview, reviewKind } = review
   const canApprove = preview.trim().length > 0
