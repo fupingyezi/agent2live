@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -94,7 +94,11 @@ it('reports db, migration, wal, and vector metadata when a database is configure
   expect(body.data).toEqual({ db: true, events: true })
   expect(body.db).toEqual({
     schemaVersion: 'sqlite/1',
-    migration: '0050_generation_request_legacy_hash',
+    migration: readdirSync(migrations)
+      .filter((name) => name.endsWith('.sql'))
+      .sort()
+      .at(-1)
+      ?.slice(0, -4),
     wal: true,
     vectorDim: 768
   })

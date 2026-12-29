@@ -9,8 +9,6 @@ import { migrate } from '../../src/platform/db/migrate'
 
 const migrationsDir = fileURLToPath(new URL('../../migrations', import.meta.url))
 
-const tsxBin = fileURLToPath(new URL('../../../../node_modules/.bin/tsx', import.meta.url))
-
 const providerScript = fileURLToPath(new URL('../provider-connection-conversion.ts', import.meta.url))
 
 const generationScript = fileURLToPath(new URL('../generation-conversion.ts', import.meta.url))
@@ -37,7 +35,7 @@ function legacyCopy(): string {
 }
 
 function runCli(script: string, dataDir: string): Record<string, unknown> {
-  const stdout = execFileSync(tsxBin, [script, dataDir], { encoding: 'utf8' })
+  const stdout = execFileSync(process.execPath, ['--import', 'tsx', script, dataDir], { encoding: 'utf8' })
   return JSON.parse(stdout) as Record<string, unknown>
 }
 
