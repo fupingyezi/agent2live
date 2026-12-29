@@ -14,6 +14,7 @@ import {
   useNotification,
   type ChatRunTraceStatus,
   type ChatRunTraceStep,
+  type ChatRunTraceBody,
   type StatusTone
 } from '@agent2live/ui-kit'
 import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
@@ -25,8 +26,10 @@ import {
   runStreamHint,
   type RunDensity,
   type RunPhase,
+  type RunViewBody,
   type RunViewRow
 } from '@studio/agent-run'
+import { useAssetUrl } from '@studio/hooks'
 import { failureText } from '@studio/components'
 import { EDIT_RUN_STATUS_TONES } from '../../../edit-run-presentation'
 import {
@@ -161,6 +164,30 @@ function phaseStatus(status: RunPhase): ChatRunTraceStatus {
   return 'running'
 }
 
+interface TraceAssetProps {
+  body: Extract<RunViewBody, { kind: 'asset' }>
+}
+
+const TraceAsset: React.FC<TraceAssetProps> = ({ body }) => {
+  const { url, mediaType, isLoading, error } = useAssetUrl(body.assetId)
+  if (error) return <span>{body.filename}（无法读取）</span>
+  if (!url || isLoading) return <span>{body.filename}（加载中）</span>
+  if (body.image && mediaType && ['image/png', 'image/jpeg', 'image/webp'].includes(mediaType)) {
+    return (
+      <img src={url} alt={body.filename} style={{ maxWidth: '100%', maxHeight: 320, objectFit: 'contain' }} />
+    )
+  }
+  return (
+    <a href={url} download={body.filename}>
+      {body.filename}
+    </a>
+  )
+}
+
+function traceBody(body: RunViewBody): ChatRunTraceBody {
+  return body.kind === 'asset' ? { kind: 'asset', node: <TraceAsset body={body} /> } : body
+}
+
 function traceRows(rows: readonly RunViewRow[]): ChatRunTraceStep[] {
   return rows.map((row) => {
     const elapsed = row.elapsedMs === undefined ? null : formatElapsed(row.elapsedMs)
@@ -170,7 +197,8 @@ function traceRows(rows: readonly RunViewRow[]): ChatRunTraceStep[] {
       status: phaseStatus(row.status),
       ...(row.icon === undefined ? {} : { icon: row.icon }),
       ...(row.detail === undefined ? {} : { detail: row.detail }),
-      ...(row.body === undefined ? {} : { body: row.body }),
+      ...(row.body === undefined ? {} : { body: traceBody(row.body) }),
+      ...(row.bodies === undefined ? {} : { bodies: row.bodies.map(traceBody) }),
       ...(elapsed === null ? {} : { elapsed }),
       ...(row.defaultOpen === undefined ? {} : { defaultOpen: row.defaultOpen }),
       ...(row.children === undefined ? {} : { children: traceRows(row.children) })
@@ -592,5 +620,5 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
 }
 
 function inlineApprovals(items: AgentRunPanelApproval[]) {
-  return items.filter((a) => !a.toolId.startsWith('sandbox.'))
+  return items.filter((a) => !a.toolId.startsWith('sandbox.') && a.toolId !== 'bash.exec')
 }

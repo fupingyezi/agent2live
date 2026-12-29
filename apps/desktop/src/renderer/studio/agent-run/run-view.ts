@@ -26,6 +26,7 @@ export type RunViewBody =
   | { kind: 'terminal'; text: string }
   | { kind: 'code'; text: string; language?: string }
   | { kind: 'diff'; text: string }
+  | { kind: 'asset'; assetId: string; image: boolean; filename: string }
 
 export interface RunViewRow {
   key: string
@@ -33,6 +34,7 @@ export interface RunViewRow {
   icon?: RunViewIcon
   detail?: string
   body?: RunViewBody
+  bodies?: readonly RunViewBody[]
   status: RunPhase
   elapsedMs?: number
   defaultOpen?: boolean

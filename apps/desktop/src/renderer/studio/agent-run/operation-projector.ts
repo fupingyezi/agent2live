@@ -93,7 +93,13 @@ function disclosureOf(block: AgentOperationContentDto): RunViewBody | null {
     }
   }
   if (block.type === 'diff') {
-    return { kind: 'diff', text: block.newText }
+    return { kind: 'diff', text: [block.oldText, block.newText].filter((text) => text !== null).join('\n') }
+  }
+  if (block.type === 'image' || block.type === 'file') {
+    const filename = block.filename ?? (block.type === 'image' ? '图片' : '文件')
+    return block.assetId === null
+      ? { kind: 'text', text: filename }
+      : { kind: 'asset', assetId: block.assetId, image: block.type === 'image', filename }
   }
   return null
 }
@@ -110,7 +116,9 @@ const FALLBACK_OPERATION_TITLE = '运行操作'
 
 function operationRow(operation: AgentOperationDto, density: RunDensity, now: number): RunViewRow {
   const disclosure =
-    density === 'compact' ? null : operation.content.map(disclosureOf).find((body) => body !== null)
+    density === 'compact'
+      ? []
+      : operation.content.map(disclosureOf).filter((body): body is RunViewBody => body !== null)
   const stop = operation.endedAt ?? (operationStatus(operation) === 'running' ? now : null)
   const title = operation.title.trim()
   const row: RunViewRow = {
@@ -120,7 +128,8 @@ function operationRow(operation: AgentOperationDto, density: RunDensity, now: nu
     status: operationStatus(operation)
   }
   if (density !== 'compact' && operation.subtitle !== null) row.detail = operation.subtitle
-  if (disclosure !== null && disclosure !== undefined) row.body = disclosure
+  if (disclosure.length === 1) row.body = disclosure[0]!
+  if (disclosure.length > 1) row.bodies = disclosure
   if (operation.startedAt !== null && stop !== null) row.elapsedMs = Math.max(0, stop - operation.startedAt)
   return row
 }
@@ -145,7 +154,14 @@ function groupStatus(operations: readonly AgentOperationDto[]): RunViewRow['stat
 
 function groupRow(group: StepGroup, density: RunDensity, terminal: boolean, now: number): RunViewRow {
   const semantic = group.operations.filter((operation) => operation.kind !== 'other')
-  const visible = semantic.length > 0 ? semantic : group.operations
+  const visible =
+    semantic.length > 0
+      ? group.operations.filter(
+          (operation) =>
+            operation.kind !== 'other' ||
+            ['failed', 'cancelled', 'waiting-approval', 'waiting-user'].includes(operation.status)
+        )
+      : group.operations
   const children = visible.map((operation) => operationRow(operation, density, now))
   if (group.reasoning !== null) {
     children.unshift({

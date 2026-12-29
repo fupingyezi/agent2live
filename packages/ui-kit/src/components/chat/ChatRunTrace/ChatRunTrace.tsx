@@ -42,6 +42,7 @@ export type ChatRunTraceBody =
   | { kind: 'terminal'; text: string }
   | { kind: 'code'; text: string; language?: string }
   | { kind: 'diff'; text: string }
+  | { kind: 'asset'; node: React.ReactNode }
 
 export interface ChatRunTraceStep {
   id: string
@@ -54,6 +55,7 @@ export interface ChatRunTraceStep {
   status: ChatRunTraceStatus
   /** 类型化展开体：文本、终端、代码或 diff。 */
   body?: ChatRunTraceBody
+  bodies?: readonly ChatRunTraceBody[]
   /** 展开体；与 children 同时存在时只渲染 children。 */
   content?: string
   /** 子行；存在时该行成为可折叠的过程组。 */
@@ -129,6 +131,7 @@ function operationIcon(icon: ChatRunTraceIcon): React.ReactNode {
 }
 
 function disclosureBody(body: ChatRunTraceBody): React.ReactNode {
+  if (body.kind === 'asset') return body.node
   if (body.kind === 'text') return <div className={styles.textContent}>{body.text}</div>
   return (
     <pre className={styles.stepContent} data-body-kind={body.kind}>
@@ -151,7 +154,8 @@ const StepRow: React.FC<StepRowProps> = ({ step, level }) => {
   const grouped = level === 0 && children.length > 0
   const body =
     step.body ?? (step.content === undefined ? undefined : { kind: 'text' as const, text: step.content })
-  const expandable = grouped || body !== undefined
+  const bodies = step.bodies ?? (body === undefined ? [] : [body])
+  const expandable = grouped || bodies.length > 0
   const head = (
     <>
       <span className={styles.stepRow}>
@@ -187,12 +191,14 @@ const StepRow: React.FC<StepRowProps> = ({ step, level }) => {
     )
   }
 
-  if (body !== undefined) {
+  if (bodies.length > 0) {
     return (
       <li className={styles.step} data-status={step.status}>
         <details className={styles.stepDetails}>
           <summary className={styles.rowSummary}>{head}</summary>
-          {disclosureBody(body)}
+          {bodies.map((item, index) => (
+            <React.Fragment key={index}>{disclosureBody(item)}</React.Fragment>
+          ))}
         </details>
       </li>
     )
