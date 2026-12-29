@@ -64,7 +64,12 @@ export type {
   ToolSpecification
 } from './tools/definition'
 export type { PreparedToolCall } from './tools/registry'
-export { staticToolUI, type ToolUI, type OperationPresentation } from './operations/presentation'
+export {
+  staticToolUI,
+  type ToolUI,
+  type ToolProgress,
+  type OperationPresentation
+} from './operations/presentation'
 export { normalizeToolError, summarizeToolFailure } from './tools/errors'
 export type { ToolErrorNormalizer } from './tools/errors'
 

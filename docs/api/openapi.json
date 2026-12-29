@@ -37549,6 +37549,24 @@
             "$ref": "#/components/schemas/AgentApprovalStatus",
             "description": "审批状态。取值：`pending` 等待审批；`approved` 已批准；`denied` 已拒绝；`expired` 已过期。"
           },
+          "surface": {
+            "type": "string",
+            "enum": [
+              "inline",
+              "review"
+            ],
+            "description": "审批展示入口（省略表示内联）。取值：`inline` 内联审批；`review` 详细审批弹窗。"
+          },
+          "reviewKind": {
+            "type": "string",
+            "enum": [
+              "network",
+              "script",
+              "command",
+              "generic"
+            ],
+            "description": "详细审批提示类别。取值：`network` 外部网络请求；`script` 脚本执行；`command` 命令执行；`generic` 通用详细审批。"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -41656,6 +41674,23 @@
             },
             "preview": {
               "type": "string"
+            },
+            "surface": {
+              "type": "string",
+              "enum": [
+                "review"
+              ],
+              "description": "取值：`review` 详细审批弹窗。"
+            },
+            "reviewKind": {
+              "type": "string",
+              "enum": [
+                "network",
+                "script",
+                "command",
+                "generic"
+              ],
+              "description": "取值：`network` 外部网络请求；`script` 脚本执行；`command` 命令执行；`generic` 通用详细审批。"
             }
           },
           "required": [
@@ -41663,7 +41698,9 @@
             "toolId",
             "assistant",
             "scopeId",
-            "preview"
+            "preview",
+            "surface",
+            "reviewKind"
           ],
           "additionalProperties": false
         },

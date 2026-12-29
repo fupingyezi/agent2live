@@ -15,6 +15,7 @@ const pageInput = z.object({ sourceId: z.string().regex(/^(?:user-[1-9]\d?|[a-f0
 const webPolicy = {
   version: '1.0.0',
   approval: 'always',
+  approvalReview: 'network',
   sideEffect: 'external',
   capabilities: ['network'],
   timeoutMs: 20000,

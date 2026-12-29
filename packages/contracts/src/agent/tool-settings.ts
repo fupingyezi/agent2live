@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { ApprovalReviewKind } from './agent'
 
 export const assistantTools = {
   'pet.direct_chat': ['files', 'web', 'sandbox', 'task', 'memory'],
@@ -32,4 +33,6 @@ export interface PendingToolReview {
   assistant: string
   scopeId: string
   preview: string
+  surface: 'review'
+  reviewKind: ApprovalReviewKind
 }

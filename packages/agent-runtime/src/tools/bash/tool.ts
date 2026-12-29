@@ -37,6 +37,7 @@ export function createBashTool(shell: ShellExecutor) {
     concurrency: 'exclusive',
     timeoutMs: 20_000,
     maxOutputBytes: 100_000,
+    approvalReview: 'command',
     approvalPreview: ({ command }) => ['独立临时目录，禁网，禁止写入工作区。', command].join('\n'),
     ui: {
       pending: () => ({ kind: 'execute', title: '运行沙箱命令', subtitle: null, content: [] }),

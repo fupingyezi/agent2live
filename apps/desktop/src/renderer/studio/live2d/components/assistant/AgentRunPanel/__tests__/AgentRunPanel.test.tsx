@@ -406,6 +406,23 @@ describe('AgentRunPanel', () => {
     expect(queryApi.getPendingAgentApproval).toHaveBeenCalledWith('run_1', expect.anything())
   })
 
+  it('does not offer a second inline decision for a declared review surface', async () => {
+    queryApi.getPendingAgentApproval.mockResolvedValue({
+      id: 'approval_review',
+      runId: 'run_1',
+      toolId: 'custom.review',
+      status: 'pending',
+      surface: 'review',
+      reviewKind: 'command',
+      createdAt: '2026-11-27T08:00:00.000Z',
+      resolvedAt: null
+    })
+    setHook({ run: makeRun({ status: 'waiting_approval' }) })
+    renderPanel()
+    await waitFor(() => expect(queryApi.getPendingAgentApproval).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: '允许' })).not.toBeInTheDocument()
+  })
+
   it('loads a child approval while the root run is waiting for children', async () => {
     const user = userEvent.setup()
     queryApi.getPendingAgentApproval.mockResolvedValue({

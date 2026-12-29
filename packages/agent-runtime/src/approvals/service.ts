@@ -1,3 +1,4 @@
+import type { ApprovalReviewKind } from '@agent2live/contracts'
 import { AgentRuntimeError } from '../agent/errors'
 import { type AgentRunStore, type PendingApproval } from '../ports/store'
 import { type Clock, type IdGenerator } from '../ports/runtime'
@@ -14,6 +15,7 @@ export interface ApprovalRequestInput {
   /** provider 调用 id，绑定到审批行与调用审计。 */
   toolCallId: string
   inputHash: string
+  reviewKind?: ApprovalReviewKind
   timeoutMs: number
   signal: AbortSignal
   /** 审批行落库后、开始等待前的回调；宿主用来把 run 推进到等待态。 */
@@ -118,6 +120,7 @@ export function createApprovalService(input: {
         toolId: requestInput.toolId,
         toolCallId: requestInput.toolCallId,
         status: 'pending',
+        ...(requestInput.reviewKind ? { reviewKind: requestInput.reviewKind } : {}),
         inputHash: requestInput.inputHash,
         createdAt: input.clock.now(),
         resolvedAt: null

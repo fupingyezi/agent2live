@@ -10,6 +10,7 @@ import {
   type ToolSetting
 } from '@agent2live/contracts'
 import { AppError } from '../../platform/errors'
+import { toolFeatureOf } from '../../platform/agent/tool-selection'
 import type { FileGrantService } from '../../platform/services/file-grants'
 
 interface Dependencies {
@@ -112,27 +113,9 @@ async function statuses(deps: Dependencies, read: ReadPreference) {
   return result
 }
 
-const TOOL_FEATURES = new Map<string, Feature>([
-  ['files.list', 'files'],
-  ['files.read', 'files'],
-  ['files.search', 'files'],
-  ['web.search', 'web'],
-  ['web.fetch', 'web'],
-  ['sandbox.append_script', 'sandbox'],
-  ['sandbox.execute_script', 'sandbox'],
-  ['task.create', 'task'],
-  ['task.list', 'task'],
-  ['task.update', 'task'],
-  ['task.schedule', 'task'],
-  ['task.cancel', 'task'],
-  ['memory.search', 'memory'],
-  ['memory.get', 'memory'],
-  ['memory.propose_update', 'memory']
-])
-
 function checkTool(deps: Dependencies, read: ReadPreference, run: Run, ready: boolean, toolId: string) {
   if (toolId.startsWith('mcp.')) return toolId !== deps.web.boundModelName()
-  const name = TOOL_FEATURES.get(toolId)
+  const name = toolFeatureOf(toolId)
   if (name === undefined) return true
   if (Object.hasOwn(assistantTools, run.definitionId)) {
     if (!allowed(deps, read, run.definitionId, name)) return false
@@ -162,23 +145,24 @@ export function createToolSettings(deps: Dependencies) {
   async function filter(run: Run) {
     const bashReady =
       enabled(run.definitionId, 'bash') && deps.bash !== undefined && (await probe(deps.bash)) === null
-    const ready = enabled(run.definitionId, 'sandbox') && (await probe(deps.sandbox)) === null
+    const canUseScript = Object.hasOwn(assistantTools, run.definitionId)
+      ? enabled(run.definitionId, 'sandbox')
+      : deps.permission('commands') !== 'deny'
+    const ready = canUseScript && (await probe(deps.sandbox)) === null
     return (id: string) =>
-      id === 'bash.exec'
+      toolFeatureOf(id) === 'bash'
         ? bashReady && enabled(run.definitionId, 'bash')
         : checkTool(deps, read, run, ready, id)
   }
   function pending() {
-    const reviews: PendingToolReview[] = []
-    for (const [id, preview] of previews) {
-      const row = db
-        .prepare(
-          "select a.tool_id as toolId,r.definition_id as assistant,r.scope_id as scopeId from agent_approvals a join agent_runs r on r.id=a.run_id where a.id=? and a.status='pending' and r.status='waiting_approval'"
-        )
-        .get(id) as Omit<PendingToolReview, 'id' | 'preview'> | undefined
-      if (row) reviews.push({ ...row, id, preview })
-    }
-    return reviews
+    const rows = db
+      .prepare(
+        "select a.id,a.tool_id as toolId,a.review_kind as reviewKind,r.definition_id as assistant,r.scope_id as scopeId from agent_approvals a join agent_runs r on r.id=a.run_id where a.review_kind is not null and a.status='pending' and r.status='waiting_approval' order by a.created_at,a.id"
+      )
+      .all() as Omit<PendingToolReview, 'surface' | 'preview'>[]
+    return rows.map(
+      (row): PendingToolReview => ({ ...row, surface: 'review', preview: previews.get(row.id) ?? '' })
+    )
   }
   return { enabled, filter, list, update, previews, pending }
 }

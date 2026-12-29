@@ -18,6 +18,8 @@ const options = {
   version: '1.0.0',
   sideEffect: 'read',
   approval: 'policy',
+  approvalReview: 'generic',
+  approvalPreview: (input: unknown) => JSON.stringify(input, null, 2),
   capabilities: ['files'],
   concurrency: 'safe',
   timeoutMs: 15000,

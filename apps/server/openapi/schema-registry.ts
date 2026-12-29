@@ -9,6 +9,7 @@ import {
   fileSourceSchema,
   webSourceSchema,
   toolSettingSchema,
+  approvalReviewKindSchema,
   userTaskDtoSchema,
   userTaskNoticeSchema,
   AGENT_SESSION_RUN_LIMIT,
@@ -49,7 +50,9 @@ const zodOverrides: Record<string, z.ZodTypeAny> = {
       toolId: z.string(),
       assistant: z.string(),
       scopeId: z.string(),
-      preview: z.string()
+      preview: z.string(),
+      surface: z.literal('review'),
+      reviewKind: approvalReviewKindSchema
     })
   ),
   WebSettings: z.object({

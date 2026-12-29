@@ -330,12 +330,17 @@ export const agentApprovalDecisionSchema = z.object({ decision: z.enum(['approve
 
 export type AgentApprovalDecision = z.infer<typeof agentApprovalDecisionSchema>
 
+export const approvalReviewKindSchema = z.enum(['network', 'script', 'command', 'generic'])
+export type ApprovalReviewKind = z.infer<typeof approvalReviewKindSchema>
+
 export const agentApprovalDtoSchema = z
   .object({
     id: z.string().min(1).max(64),
     runId: z.string().min(1).max(64),
     toolId: z.string().min(1).max(64),
     status: agentApprovalStatusSchema,
+    surface: z.enum(['inline', 'review']).optional(),
+    reviewKind: approvalReviewKindSchema.optional(),
     createdAt: z.number().int().nonnegative(),
     resolvedAt: z.number().int().nonnegative().nullable()
   })

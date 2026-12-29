@@ -9,8 +9,18 @@ export interface OperationPresentation {
   content: AgentOperationContent[]
 }
 
+export const toolProgressSchema = z
+  .object({
+    message: z.string().min(1).max(400),
+    fraction: z.number().min(0).max(1).optional(),
+    phase: z.enum(['working', 'waiting-user']).optional()
+  })
+  .strict()
+export type ToolProgress = z.infer<typeof toolProgressSchema>
+
 export interface ToolUI<I, O> {
   pending(input: I): OperationPresentation
+  progress?(input: I, progress: ToolProgress): OperationPresentation
   success?(input: I, output: O): OperationPresentation
   failure?(input: I | undefined, error: { code: string }): OperationPresentation
 }

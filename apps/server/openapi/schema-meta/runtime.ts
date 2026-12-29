@@ -623,6 +623,8 @@ export const runtimeSchemaMeta: Record<string, SchemaMeta> = {
       runId: '发起审批的运行 ID',
       toolId: '请求执行的工具 ID',
       status: '审批状态',
+      surface: '审批展示入口（省略表示内联）',
+      reviewKind: '详细审批提示类别',
       createdAt: '创建时间',
       resolvedAt: '处理时间'
     }

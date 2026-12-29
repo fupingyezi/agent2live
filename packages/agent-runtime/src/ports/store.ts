@@ -1,5 +1,6 @@
 import type {
   AgentOutput,
+  ApprovalReviewKind,
   AgentRunStatus,
   AgentSessionImage,
   AgentSessionMemory,
@@ -187,6 +188,7 @@ export interface PendingApproval {
   toolCallRecordId: string
   toolId: string
   toolCallId: string
+  reviewKind?: ApprovalReviewKind
   status: 'pending' | 'approved' | 'denied' | 'expired'
   inputHash: string | null
   createdAt: number

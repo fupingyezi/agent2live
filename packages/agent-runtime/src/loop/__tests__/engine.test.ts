@@ -1783,7 +1783,7 @@ describe('runLoop', () => {
       },
       { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
     ])
-    const { input } = baseInput({
+    const { input, durable } = baseInput({
       registry,
       definition: definition({ allowedTools: ['test.gated'] }),
       invocations: recorder,
@@ -1792,6 +1792,11 @@ describe('runLoop', () => {
     const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(executions).toBe(1)
+    expect(
+      durable
+        .filter((event) => event.kind.startsWith('operation.'))
+        .map((event) => (event.payload as { operation: { status: string } }).operation.status)
+    ).toEqual(['pending', 'waiting-approval', 'running', 'completed'])
     expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'started', 'succeeded'])
     expect(requests[0]).toMatchObject({
       runId: 'arun_1',
@@ -3467,4 +3472,98 @@ it('does not echo a guessed command into operation UI without a validated tool d
   expect(await runLoop({ ...input, gateway })).toMatchObject({ status: 'completed' })
   const operation = durable.find((event) => event.kind === 'operation.started')
   expect(JSON.stringify(operation)).not.toContain('secret-command-token')
+})
+
+it('keeps a registered but unexposed tool input out of operation previews', async () => {
+  const registry = createToolRegistry()
+  registry.register(
+    defineTool({
+      id: 'test.hidden',
+      version: '1',
+      description: 'hidden',
+      inputSchema: z.object({ value: z.string() }),
+      outputSchema: z.object({}),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      ui: { pending: ({ value }) => ({ kind: 'other', title: value, subtitle: null, content: [] }) },
+      execute: async () => ({})
+    })
+  )
+  const { gateway } = gatewayOf([
+    {
+      text: '',
+      toolCalls: [{ id: 'hidden', name: 'test.hidden', argumentsJson: '{"value":"not-visible-token"}' }],
+      usage: null,
+      providerRequestId: null
+    },
+    { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+  ])
+  const { input, durable } = baseInput({ registry, definition: definition({ allowedTools: [] }) })
+  await runLoop({ ...input, gateway })
+  expect(JSON.stringify(durable.filter((event) => event.kind.startsWith('operation.')))).not.toContain(
+    'not-visible-token'
+  )
+})
+
+it('records bounded structured workflow progress and ignores late reports after the terminal snapshot', async () => {
+  const registry = createToolRegistry()
+  let lateReport: (() => Promise<void>) | undefined
+  registry.register(
+    defineTool({
+      id: 'test.progress',
+      version: '1',
+      description: 'progress',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ value: z.number() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      ui: {
+        pending: () => ({ kind: 'read', title: '进度测试', subtitle: null, content: [] }),
+        progress: (_input, progress) => ({
+          kind: 'read',
+          title: '进度测试',
+          subtitle: progress.message,
+          content: []
+        })
+      },
+      execute: async (_input, ctx) => {
+        await ctx.reportProgress?.({ message: '第一个进度', fraction: 0.5 })
+        await ctx.reportProgress?.({ message: 'x'.repeat(5000), fraction: 0.9 })
+        lateReport = async () => {
+          await ctx.reportProgress?.({ message: 'late-unwanted', fraction: 1 })
+        }
+        return { value: 1 }
+      }
+    })
+  )
+  const { input, durable } = baseInput({
+    registry,
+    definition: definition({
+      kind: 'workflow',
+      allowedTools: ['test.progress'],
+      toolWorkflow: [{ toolId: 'test.progress', input: {} }],
+      outputSchema: z.object({ value: z.number() })
+    })
+  })
+  const { gateway } = gatewayOf([])
+  expect(await runLoop({ ...input, gateway, provider: null })).toMatchObject({ status: 'completed' })
+  await lateReport?.()
+  const snapshots = durable
+    .filter((event) => event.kind.startsWith('operation.'))
+    .map(
+      (event) =>
+        (event.payload as { operation: { status: string; subtitle: string | null; revision: number } })
+          .operation
+    )
+  expect(snapshots.map((snapshot) => snapshot.status)).toEqual(['pending', 'running', 'running', 'completed'])
+  expect(snapshots[2]?.subtitle).toBe('第一个进度')
+  expect(snapshots.at(-1)?.subtitle).toBeNull()
+  expect(snapshots.map((snapshot) => snapshot.revision)).toEqual([0, 1, 2, 3])
+  expect(JSON.stringify(snapshots)).not.toContain('late-unwanted')
 })

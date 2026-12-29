@@ -729,6 +729,8 @@ export interface AgentApprovalResponse {
   runId: string
   toolId: string
   status: AgentApprovalStatus
+  surface?: 'inline' | 'review'
+  reviewKind?: 'network' | 'script' | 'command' | 'generic'
   createdAt: number
   resolvedAt: number | null
 }

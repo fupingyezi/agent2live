@@ -745,6 +745,7 @@ describe('createAgentStore', () => {
       toolId: 'test.tool',
       toolCallId: 'call_01A',
       status: 'pending',
+      reviewKind: 'command',
       inputHash: 'e'.repeat(64),
       createdAt: 1002,
       resolvedAt: null
@@ -753,6 +754,7 @@ describe('createAgentStore', () => {
     expect(pending).toMatchObject({
       id: 'aapr_01A',
       toolCallId: 'call_01A',
+      reviewKind: 'command',
       inputHash: 'e'.repeat(64)
     })
     expect(await store.getApproval('aapr_01A')).toMatchObject({ status: 'pending' })

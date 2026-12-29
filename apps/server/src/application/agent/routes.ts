@@ -101,6 +101,7 @@ function toApprovalDto(approval: PendingApproval): AgentApprovalDto {
     runId: approval.runId,
     toolId: approval.toolId,
     status: approval.status,
+    ...(approval.reviewKind ? { surface: 'review' as const, reviewKind: approval.reviewKind } : {}),
     createdAt: approval.createdAt,
     resolvedAt: approval.resolvedAt
   }

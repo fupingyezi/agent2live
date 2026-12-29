@@ -33,6 +33,7 @@ export function createStoreApprovalGate(input: {
     ids: input.ids
   })
 
+  const liveReviews = new Set<string>()
   const gate: ApprovalGate = {
     async request(request) {
       // 终态 run 不再产生新审批：决定无处消费，pending 行只会成为悬空审计。
@@ -54,7 +55,10 @@ export function createStoreApprovalGate(input: {
           timeoutMs,
           onPending: async (id) => {
             pending = id
-            if (request.preview) input.previews?.set(id, request.preview)
+            if (request.reviewKind && request.preview?.trim()) {
+              liveReviews.add(id)
+              input.previews?.set(id, request.preview)
+            }
             const waiting = await input.runStore.getRun(request.runId)
             if (waiting && waiting.status === 'running') {
               await input.transition(request.runId, 'waiting_approval')
@@ -62,7 +66,10 @@ export function createStoreApprovalGate(input: {
           }
         })
         .finally(() => {
-          if (pending) input.previews?.delete(pending)
+          if (pending) {
+            liveReviews.delete(pending)
+            input.previews?.delete(pending)
+          }
         })
       const current = await input.runStore.getRun(request.runId)
       if (current && current.status === 'waiting_approval') {
@@ -74,7 +81,19 @@ export function createStoreApprovalGate(input: {
 
   return {
     gate,
-    decide: (approvalId, decision) => service.decide(approvalId, decision)
+    async decide(approvalId, decision) {
+      const approval = await input.runStore.getApproval(approvalId)
+      if (
+        decision === 'approved' &&
+        approval?.status === 'pending' &&
+        approval.reviewKind &&
+        (!liveReviews.has(approvalId) ||
+          (input.previews !== undefined && !input.previews.get(approvalId)?.trim()))
+      ) {
+        throw new AgentRuntimeError('AGENT_APPROVAL_EXPIRED', { approvalId })
+      }
+      return service.decide(approvalId, decision)
+    }
   }
 }
 

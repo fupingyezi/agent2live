@@ -314,3 +314,21 @@ describe('legacy tool projection fallback', () => {
     expect(view.rows[0]?.label).toBe('mcp.example.export@1 · 导出图层包')
   })
 })
+
+it.each(['standard', 'compact'] as const)(
+  'keeps an approval wait distinct from running in %s view',
+  (density) => {
+    const view = buildAgentRunView({
+      events: [
+        durable('operation.updated', {
+          kind: 'operation.updated',
+          operation: operation({ status: 'waiting-approval', title: '执行命令' })
+        })
+      ],
+      density,
+      terminal: false,
+      now: 100
+    })
+    expect(view.rows[0]).toMatchObject({ label: '执行命令 · 等待审批', status: 'pending' })
+  }
+)

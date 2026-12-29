@@ -14,6 +14,13 @@ const titles: Record<string, string> = {
   'live2d.layers.optimize': '图层优化'
 }
 
+const reviewInstructions: Record<PendingToolReview['reviewKind'], string> = {
+  network: '以下请求将发送到外部服务，请检查是否含有私人信息。',
+  script: '请核对输入文件和完整脚本。脚本将在隔离环境中运行。',
+  command: '请核对完整命令；命令将在隔离环境中运行。',
+  generic: '请核对本次操作的范围和内容。'
+}
+
 export const ToolReview: React.FC<{ petId?: string }> = ({ petId }) => {
   const query = useQuery({
     queryKey: ['agent-tool-reviews'],
@@ -35,9 +42,10 @@ export const ToolReview: React.FC<{ petId?: string }> = ({ petId }) => {
     ? query.data.find((row) => !petId || (row.assistant === 'pet.direct_chat' && row.scopeId === petId))
     : null
   if (!review) return null
-  const { id, assistant, toolId, preview } = review
+  const { id, assistant, toolId, preview, reviewKind } = review
+  const canApprove = preview.trim().length > 0
   const decide = (decision: 'approved' | 'denied') => {
-    if (!action.isPending) action.mutate({ id, decision })
+    if (!action.isPending && (decision === 'denied' || canApprove)) action.mutate({ id, decision })
   }
   return (
     <Modal
@@ -53,21 +61,19 @@ export const ToolReview: React.FC<{ petId?: string }> = ({ petId }) => {
           <Button variant="quiet" disabled={action.isPending} onClick={() => decide('denied')}>
             拒绝
           </Button>
-          <Button busy={action.isPending} onClick={() => decide('approved')}>
+          <Button busy={action.isPending} disabled={!canApprove} onClick={() => decide('approved')}>
             仅允许这次
           </Button>
         </>
       }
     >
       <strong>{toolId}</strong>
-      <p>
-        {toolId.startsWith('web.')
-          ? '以下请求将发送到外部服务，请检查是否含有私人信息。'
-          : toolId.startsWith('sandbox.')
-            ? '请核对输入文件和完整脚本。脚本将在隔离环境中运行。'
-            : '请核对本次操作的范围和内容。'}
-      </p>
-      <pre className={styles.preview}>{preview}</pre>
+      <p>{reviewInstructions[reviewKind]}</p>
+      {canApprove ? (
+        <pre className={styles.preview}>{preview}</pre>
+      ) : (
+        <Banner tone="danger">审批预览已失效，请拒绝并重新发起请求。</Banner>
+      )}
       {action.isError && action.variables?.id === id ? (
         <Banner tone="danger">审批未生效，请重试或检查运行状态。</Banner>
       ) : null}

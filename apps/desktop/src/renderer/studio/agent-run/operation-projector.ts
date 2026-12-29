@@ -108,7 +108,8 @@ function operationStatus(operation: AgentOperationDto): RunViewRow['status'] {
   if (operation.status === 'completed') return 'settled'
   if (operation.status === 'failed') return 'failed'
   if (operation.status === 'cancelled') return 'cancelled'
-  if (operation.status === 'pending' || operation.status === 'streaming-input') return 'pending'
+  if (['pending', 'streaming-input', 'waiting-approval', 'waiting-user'].includes(operation.status))
+    return 'pending'
   return 'running'
 }
 
@@ -120,10 +121,16 @@ function operationRow(operation: AgentOperationDto, density: RunDensity, now: nu
       ? []
       : operation.content.map(disclosureOf).filter((body): body is RunViewBody => body !== null)
   const stop = operation.endedAt ?? (operationStatus(operation) === 'running' ? now : null)
-  const title = operation.title.trim()
+  const title = operation.title.trim() || FALLBACK_OPERATION_TITLE
+  const waiting =
+    operation.status === 'waiting-approval'
+      ? '等待审批'
+      : operation.status === 'waiting-user'
+        ? '等待回答'
+        : null
   const row: RunViewRow = {
     key: operation.id,
-    label: title.length > 0 ? title : FALLBACK_OPERATION_TITLE,
+    label: waiting ? `${title} · ${waiting}` : title,
     icon: rowIcon(operation),
     status: operationStatus(operation)
   }

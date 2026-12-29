@@ -148,6 +148,7 @@ interface ApprovalRow {
   tool_id: string
   tool_call_id: string
   status: PendingApproval['status']
+  review_kind: NonNullable<PendingApproval['reviewKind']> | null
   input_hash: string | null
   created_at: number
   resolved_at: number | null
@@ -494,6 +495,7 @@ function toApproval(row: ApprovalRow): PendingApproval {
     toolId: row.tool_id,
     toolCallId: row.tool_call_id,
     status: row.status,
+    ...(row.review_kind ? { reviewKind: row.review_kind } : {}),
     inputHash: row.input_hash,
     createdAt: row.created_at,
     resolvedAt: row.resolved_at
@@ -1478,8 +1480,8 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
     db.prepare(
       `insert into agent_approvals
        (id, run_id, tool_call_record_id, tool_id, tool_call_id, status,
-        input_hash, created_at, resolved_at)
-       values (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        input_hash, created_at, resolved_at, review_kind)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       record.id,
       record.runId,
@@ -1489,7 +1491,8 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       record.status,
       record.inputHash,
       record.createdAt,
-      record.resolvedAt
+      record.resolvedAt,
+      record.reviewKind ?? null
     )
   }
 

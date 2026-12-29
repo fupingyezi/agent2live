@@ -66,3 +66,45 @@ it('applies capability policy and resource prerequisites without assistant switc
     db.close()
   }
 })
+
+it('probes script and command sandbox independently and never exposes Bash outside debug chat', async () => {
+  const { db } = createTestDatabase()
+  try {
+    let scriptReady = false
+    let bashReady = true
+    const settings = createToolSettings({
+      db,
+      files: new FileGrantService(),
+      web: { available: () => true, boundModelName: () => null },
+      sandbox: { availability: async () => ({ available: scriptReady }) },
+      bash: { availability: async () => ({ available: bashReady }) },
+      permission: () => 'ask'
+    })
+    const run = { definitionId: 'agent.debug.chat', scope: { kind: 'debug', id: 'debug_a' }, sessionId: 's' }
+    expect((await settings.filter(run))('bash.exec')).toBe(false)
+    settings.update({ assistant: 'agent.debug.chat', feature: 'bash', enabled: true, version: 0 })
+    const visible = await settings.filter(run)
+    expect(visible('bash.exec')).toBe(true)
+    expect(visible('sandbox.execute_script')).toBe(false)
+    for (const definitionId of [
+      'pet.direct_chat',
+      'artwork.prompt.suggestion',
+      'live2d.layers.optimize',
+      'live2d.preparation.board_prompt'
+    ]) {
+      expect((await settings.filter({ ...run, definitionId }))('bash.exec')).toBe(false)
+    }
+    bashReady = false
+    scriptReady = true
+    settings.update({ assistant: 'agent.debug.chat', feature: 'sandbox', enabled: true, version: 0 })
+    expect((await settings.filter(run))('bash.exec')).toBe(false)
+    expect((await settings.filter(run))('sandbox.execute_script')).toBe(true)
+    expect(
+      (await settings.filter({ ...run, definitionId: 'live2d.preparation.board_prompt' }))(
+        'sandbox.execute_script'
+      )
+    ).toBe(true)
+  } finally {
+    db.close()
+  }
+})

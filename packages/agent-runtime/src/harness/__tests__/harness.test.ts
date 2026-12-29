@@ -1756,7 +1756,7 @@ function approvalGatewayOf(): AgentProviderGateway {
   }
 }
 
-function alwaysTool(onExecute: () => void = () => undefined) {
+function alwaysTool(onExecute: () => void = () => undefined, review?: { kind: 'command'; preview?: string }) {
   return defineTool({
     id: 'test.always',
     ui: staticToolUI('other', '测试工具'),
@@ -1766,6 +1766,7 @@ function alwaysTool(onExecute: () => void = () => undefined) {
     outputSchema: z.object({ value: z.number() }),
     sideEffect: 'workspace-write',
     approval: 'always',
+    ...(review ? { approvalReview: review.kind, approvalPreview: () => review.preview ?? '' } : {}),
     timeoutMs: 1000,
     maxOutputBytes: 1024,
     concurrency: 'safe',
@@ -2384,6 +2385,58 @@ describe('runtime interaction', () => {
     expect(settled.status).toBe('completed')
     expect(executions).toBe(1)
     expect(approvals[0]).toMatchObject({ status: 'approved', resolvedAt: 1000 })
+  })
+
+  it('refuses approval when a declared command review lacks its live preview', async () => {
+    let executions = 0
+    const { harness, approvals } = harnessWith({
+      definitions: [approvalDefinition],
+      providerGateways: approvalGatewayOf(),
+      toolGateway: { list: () => [alwaysTool(() => (executions += 1), { kind: 'command' })] }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.approval',
+      idempotencyKey: 'k-missing-review'
+    })
+    await waitForStatus(harness, run.id, 'waiting_approval')
+    expect(approvals[0]).toMatchObject({ reviewKind: 'command', status: 'pending' })
+    await expect(harness.decideApproval(approvals[0]!.id, 'approved')).rejects.toMatchObject({
+      code: 'AGENT_APPROVAL_EXPIRED'
+    })
+    expect(executions).toBe(0)
+    await harness.decideApproval(approvals[0]!.id, 'denied')
+    expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
+    expect(executions).toBe(0)
+  })
+
+  it('executes a detailed review with a live preview and clears the preview after decision', async () => {
+    let executions = 0
+    const previews = new Map<string, string>()
+    const { harness, approvals } = harnessWith({
+      definitions: [approvalDefinition],
+      providerGateways: approvalGatewayOf(),
+      approvalPreviews: previews,
+      toolGateway: {
+        list: () => [alwaysTool(() => (executions += 1), { kind: 'command', preview: 'printf ok' })]
+      }
+    })
+    const run = await harness.createRun({
+      ...modelInput,
+      definitionId: 'test.approval',
+      idempotencyKey: 'k-live-review'
+    })
+    await waitForStatus(harness, run.id, 'waiting_approval')
+    expect(previews.get(approvals[0]!.id)).toBe('printf ok')
+    previews.delete(approvals[0]!.id)
+    await expect(harness.decideApproval(approvals[0]!.id, 'approved')).rejects.toMatchObject({
+      code: 'AGENT_APPROVAL_EXPIRED'
+    })
+    previews.set(approvals[0]!.id, 'printf ok')
+    await harness.decideApproval(approvals[0]!.id, 'approved')
+    expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
+    expect(executions).toBe(1)
+    expect(previews.size).toBe(0)
   })
 
   it('cancels a run that is waiting for approval', async () => {

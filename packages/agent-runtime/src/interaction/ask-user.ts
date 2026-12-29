@@ -1,4 +1,3 @@
-import { staticToolUI } from '../operations/presentation'
 import { z } from 'zod'
 import { defineTool, type ToolHandle } from '../tools/definition'
 
@@ -45,7 +44,10 @@ export type SuspendForUser = (input: AskUserInput) => Promise<UserAnswers>
 export function createAskUserTool(suspend: SuspendForUser): ToolHandle {
   return defineTool({
     id: 'agent.ask_user',
-    ui: staticToolUI('other', '等待回答'),
+    ui: {
+      pending: () => ({ kind: 'other', title: '等待回答', subtitle: null, content: [] }),
+      progress: () => ({ kind: 'other', title: '等待回答', subtitle: '等待用户确认', content: [] })
+    },
     version: '1.0.0',
     description: '向本地操作者提出结构化问题并等待回答；不能替代审批。',
     inputSchema: askUserInputSchema,
@@ -55,6 +57,9 @@ export function createAskUserTool(suspend: SuspendForUser): ToolHandle {
     timeoutMs: 600_000,
     maxOutputBytes: 16_384,
     concurrency: 'exclusive',
-    execute: (input) => suspend(input)
+    execute: async (input, context) => {
+      await context.reportProgress?.({ message: '等待用户确认', phase: 'waiting-user' })
+      return suspend(input)
+    }
   })
 }

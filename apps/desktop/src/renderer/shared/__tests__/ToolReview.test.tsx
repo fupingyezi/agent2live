@@ -13,7 +13,9 @@ const pendingReview: PendingToolReview = {
   toolId: 'web.fetch',
   assistant: 'pet.direct_chat',
   scopeId: 'pet_1',
-  preview: 'https://example.com'
+  preview: 'https://example.com',
+  surface: 'review',
+  reviewKind: 'network'
 }
 
 afterEach(() => {
@@ -44,4 +46,17 @@ describe('ToolReview', () => {
       expect.objectContaining({ method: 'POST', body: { decision: 'approved' } })
     )
   })
+})
+
+it('does not offer approval when a command review has lost its preview', async () => {
+  vi.spyOn(ApiClient.prototype, 'request').mockResolvedValue([
+    { ...pendingReview, toolId: 'test.command', reviewKind: 'command', surface: 'review', preview: '' }
+  ])
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ToolReview />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByRole('button', { name: '仅允许这次' })).toBeDisabled()
+  expect(screen.getByText(/审批预览已失效/)).toBeVisible()
 })

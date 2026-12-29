@@ -47,6 +47,7 @@ import styles from './AgentRunPanel.module.scss'
 export interface AgentRunPanelApproval {
   id: string
   toolId: string
+  surface?: AgentApprovalDto['surface']
 }
 
 export interface AgentRunPanelEditRun {
@@ -285,7 +286,8 @@ function agentRunOpenQuestions(events: readonly AgentRunStreamItem[]): string[] 
 function approvalPanelEntry(approval: AgentApprovalDto): AgentRunPanelApproval {
   return {
     id: approval.id,
-    toolId: approval.toolId
+    toolId: approval.toolId,
+    ...(approval.surface ? { surface: approval.surface } : {})
   }
 }
 
@@ -620,5 +622,5 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
 }
 
 function inlineApprovals(items: AgentRunPanelApproval[]) {
-  return items.filter((a) => !a.toolId.startsWith('sandbox.') && a.toolId !== 'bash.exec')
+  return items.filter((a) => a.surface !== 'review')
 }

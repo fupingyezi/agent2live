@@ -12,6 +12,7 @@ import {
 } from '../operations/model'
 import type { ApprovalResult } from '../interaction/approval'
 import { genericToolView, safeToolView } from '../operations/presentation'
+import { createOperationProgressReporter } from '../operations/progress'
 import { applyCompaction, compactedToolResultText } from '../persistence/compaction'
 import {
   AGENT_TOOL_OUTPUT_LIMIT,
@@ -244,13 +245,12 @@ async function requestApproval(
   { kind: 'approval'; approval: ApprovalResult } | { kind: 'result'; authorization: InvocationAuthorization }
 > {
   try {
-    const preview =
-      input.registry.resolve(prepared.toolId)?.approvalPreview?.(prepared.parsedInput, input.runId) ??
-      (/^(files|web|task|memory)\./.test(prepared.toolId)
-        ? JSON.stringify(prepared.parsedInput, null, 2)
-        : undefined)
+    const spec = input.registry.resolve(prepared.toolId)
+    const reviewKind = spec?.approvalReview
+    const preview = reviewKind ? spec?.approvalPreview?.(prepared.parsedInput, input.runId) : undefined
     const approval = await input.approvalGate!.request({
       ...(preview ? { preview } : {}),
+      ...(reviewKind ? { reviewKind } : {}),
       runId: input.runId,
       toolCallRecordId: recordId,
       toolId: prepared.toolId,
@@ -304,7 +304,8 @@ async function recheckAfterApproval(
 async function authorizeInvocation(
   input: AgentState,
   call: ProviderToolCall,
-  prepared: PreparedToolCall
+  prepared: PreparedToolCall,
+  onWaiting: () => Promise<void>
 ): Promise<InvocationAuthorization> {
   const decision = await decideInvocationPolicy(input, prepared)
   await input.emitter.emit({
@@ -333,6 +334,7 @@ async function authorizeInvocation(
   if (decision.outcome === 'require_approval') {
     if (!input.approvalGate) return denyAfterApproval(input, recordId)
     await input.invocations.mark(recordId, 'pending_approval')
+    await onWaiting()
     const requested = await requestApproval(input, call, prepared, recordId)
     if (requested.kind === 'result') return requested.authorization
     if (requested.approval.decision === 'denied') return denyAfterApproval(input, recordId)
@@ -408,6 +410,7 @@ interface ExecutableSlot {
   readonly prepared: PreparedToolCall
   readonly recordId: string
   readonly remainingContextTokens: number
+  readonly initialView: Pick<AgentOperation, 'kind' | 'title' | 'subtitle' | 'content'>
   operation: AgentOperation
   outcome: ExecuteOutcome | null
 }
@@ -417,6 +420,7 @@ interface ResultSlot {
   readonly kind: 'result'
   readonly call: ProviderToolCall
   readonly result: ToolDenial
+  readonly validatedInput?: unknown
   operation: AgentOperation
 }
 
@@ -428,26 +432,16 @@ type ToolAttempt =
   | { kind: 'prepare_failed'; slot: ResultSlot }
   | { kind: 'cancelled'; slot: ResultSlot }
 
-/** 操作展示只读取可解析参数；非法 JSON 保留 null，不把原始字符串当作结构化输入。 */
-function toolArguments(value: string): unknown {
-  try {
-    return JSON.parse(value) as unknown
-  } catch {
-    return null
-  }
-}
-
 /** 推理阶段先以 pending 状态生成 operation 展示快照，事件与 UI 共用同一份结构。 */
 function operationForCall(
   input: AgentState,
   call: ProviderToolCall,
   stepIndex: number,
-  parsedInput: unknown
+  prepared: PreparedToolCall | undefined
 ): AgentOperation {
   const spec = input.registry.resolve(call.name)
-  const valid = spec?.inputSchema.safeParse(parsedInput)
   const presentation =
-    (valid?.success && spec?.ui ? safeToolView(() => spec.ui!.pending(valid.data)) : undefined) ??
+    (prepared && spec?.ui ? safeToolView(() => spec.ui.pending(prepared.parsedInput)) : undefined) ??
     genericToolView(spec?.id)
   return createAgentOperation({
     id: call.id,
@@ -467,12 +461,11 @@ function operationForCall(
   })
 }
 
-function failureView(input: AgentState, call: ProviderToolCall, code: string) {
+function failureView(input: AgentState, call: ProviderToolCall, code: string, validatedInput: unknown) {
   const spec = input.registry.resolve(call.name)
   const render = spec?.ui?.failure
   if (!render) return undefined
-  const validated = spec.inputSchema.safeParse(toolArguments(call.argumentsJson))
-  return safeToolView(() => render(validated.success ? validated.data : undefined, { code }))
+  return safeToolView(() => render(validatedInput, { code }))
 }
 
 /** operation 状态变更与事件成对提交，每次 upsert 后返回新快照供槽位继续更新。 */
@@ -509,12 +502,7 @@ export async function prepareInvocation(
     allowedTools: input.allowedTools ?? input.definition.allowedTools
   })
   // 参数校验失败也先生成 operation 展示，界面不会出现只有 decided 没有 started 的空档。
-  const operation = operationForCall(
-    input,
-    call,
-    stepIndex,
-    prepared.ok ? prepared.call.parsedInput : toolArguments(call.argumentsJson)
-  )
+  let operation = operationForCall(input, call, stepIndex, prepared.ok ? prepared.call : undefined)
   await input.emitter.emit({ kind: 'operation.started', operation })
   if (!prepared.ok) {
     return {
@@ -533,11 +521,19 @@ export async function prepareInvocation(
     inputHash: prepared.call.inputHash,
     schemaHash: prepared.call.schemaHash
   })
-  const authorization = await authorizeInvocation(input, call, prepared.call)
+  const authorization = await authorizeInvocation(input, call, prepared.call, async () => {
+    operation = await changeOperation(input, operation, { status: 'waiting-approval' })
+  })
   if (authorization.kind !== 'ready') {
     return {
       kind: authorization.kind,
-      slot: { kind: 'result', call, result: authorization.result, operation }
+      slot: {
+        kind: 'result',
+        call,
+        result: authorization.result,
+        operation,
+        validatedInput: prepared.call.parsedInput
+      }
     }
   }
   return {
@@ -548,6 +544,12 @@ export async function prepareInvocation(
       prepared: prepared.call,
       recordId: authorization.recordId,
       remainingContextTokens,
+      initialView: {
+        kind: operation.kind,
+        title: operation.title,
+        subtitle: operation.subtitle,
+        content: operation.content
+      },
       operation,
       outcome: null
     }
@@ -566,19 +568,32 @@ export async function startSlot(input: AgentState, slot: ExecutableSlot): Promis
 
 /** 执行结果回填到槽位；并发执行只改变完成顺序，不改变调用槽位的记录顺序。 */
 export async function executeSlot(input: AgentState, slot: ExecutableSlot): Promise<ExecuteOutcome> {
-  const outcome = await input.registry.executePrepared(slot.prepared, {
-    runId: input.runId,
-    callId: slot.call.id,
-    ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
-    definitionId: input.definition.id,
-    scope: input.scope,
+  const progress = createOperationProgressReporter({
+    ui: input.registry.resolve(slot.prepared.toolId, slot.prepared.toolVersion)?.ui,
+    parsedInput: slot.prepared.parsedInput,
     signal: input.signal,
-    clock: input.clock,
-    budget: { remainingContextTokens: slot.remainingContextTokens },
-    snapshot: input.snapshot
+    update: async (patch) => {
+      slot.operation = await changeOperation(input, slot.operation, patch)
+    }
   })
-  slot.outcome = outcome
-  return outcome
+  try {
+    const outcome = await input.registry.executePrepared(slot.prepared, {
+      runId: input.runId,
+      callId: slot.call.id,
+      ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+      definitionId: input.definition.id,
+      scope: input.scope,
+      signal: input.signal,
+      reportProgress: progress.report,
+      clock: input.clock,
+      budget: { remainingContextTokens: slot.remainingContextTokens },
+      snapshot: input.snapshot
+    })
+    slot.outcome = outcome
+    return outcome
+  } finally {
+    await progress.close()
+  }
 }
 
 /** 工具结果消息进入历史时登记持久 seq，摘要压缩按它核对被替换源消息。 */
@@ -594,6 +609,11 @@ function pushToolResultMessage(
   history.push(message)
   const seq = toolResultSeqs?.get(call.id)
   if (seq !== undefined) input.messageEventSeq?.set(message, seq)
+}
+
+function terminalStatus(code: string | null | undefined): 'completed' | 'cancelled' | 'failed' {
+  if (!code) return 'completed'
+  return code === 'AGENT_RUN_CANCELLED' ? 'cancelled' : 'failed'
 }
 
 /**
@@ -612,8 +632,8 @@ export async function recordSlot(
       input,
       slot.operation,
       {
-        ...(failed ? failureView(input, slot.call, slot.result.code) : {}),
-        status: slot.result.code === 'AGENT_RUN_CANCELLED' ? 'cancelled' : failed ? 'failed' : 'completed',
+        ...(failed ? failureView(input, slot.call, slot.result.code, slot.validatedInput) : {}),
+        status: terminalStatus(slot.result.code),
         endedAt: input.clock.now(),
         errorCode: failed ? slot.result.code : null
       },
@@ -630,8 +650,9 @@ export async function recordSlot(
     input,
     slot.operation,
     {
-      ...(outcome.ok ? outcome.view : failureView(input, slot.call, outcome.code)),
-      status: outcome.ok ? 'completed' : 'failed',
+      ...slot.initialView,
+      ...(outcome.ok ? outcome.view : failureView(input, slot.call, outcome.code, slot.prepared.parsedInput)),
+      status: terminalStatus(outcome.ok ? null : outcome.code),
       endedAt: input.clock.now(),
       errorCode: outcome.ok ? null : outcome.code
     },
@@ -667,7 +688,8 @@ async function settleCancelledSlot(
     input,
     slot.operation,
     {
-      ...failureView(input, slot.call, result.code),
+      ...slot.initialView,
+      ...failureView(input, slot.call, result.code, slot.prepared.parsedInput),
       status: 'cancelled',
       endedAt: input.clock.now(),
       errorCode: result.code

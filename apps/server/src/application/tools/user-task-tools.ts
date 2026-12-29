@@ -36,6 +36,8 @@ export function taskScope({
 const write = {
   version: '1.0.0',
   approval: 'policy',
+  approvalReview: 'generic',
+  approvalPreview: (input: unknown) => JSON.stringify(input, null, 2),
   sideEffect: 'workspace-write',
   concurrency: 'exclusive',
   timeoutMs: 2000,

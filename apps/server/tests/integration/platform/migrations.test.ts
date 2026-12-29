@@ -63,7 +63,8 @@ const EXPECTED_MIGRATIONS = [
   '0047_external_task_hooks',
   '0048_live2d_facial_expressions',
   '0049_provider_connection_preset',
-  '0050_generation_request_legacy_hash'
+  '0050_generation_request_legacy_hash',
+  '0051_agent_approval_review'
 ] as const
 
 let db: Database.Database | null = null
@@ -814,7 +815,8 @@ describe('agent orchestration migration', () => {
       '0047_external_task_hooks',
       '0048_live2d_facial_expressions',
       '0049_provider_connection_preset',
-      '0050_generation_request_legacy_hash'
+      '0050_generation_request_legacy_hash',
+      '0051_agent_approval_review'
     ])
     expect(legacy.prepare('select id from agent_runs where id = ?').get('arun_legacy')).toBeUndefined()
 
@@ -1436,7 +1438,8 @@ describe('Pet model binding migration', () => {
         '0047_external_task_hooks',
         '0048_live2d_facial_expressions',
         '0049_provider_connection_preset',
-        '0050_generation_request_legacy_hash'
+        '0050_generation_request_legacy_hash',
+        '0051_agent_approval_review'
       ])
       assertMigratedPetModels(database)
     } finally {

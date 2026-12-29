@@ -4,6 +4,15 @@
  * 注入时遇到未登记的签名直接报错，新增枚举必须同步补充含义。
  */
 export const enumValueMeanings: Record<string, Record<string, string>> = {
+  review: { review: '详细审批弹窗' },
+  'inline|review': { inline: '内联审批', review: '详细审批弹窗' },
+  'network|script|command|generic': {
+    network: '外部网络请求',
+    script: '脚本执行',
+    command: '命令执行',
+    generic: '通用详细审批'
+  },
+
   'eyes.left|eyes.right|eyes.shared|mouth': {
     'eyes.left': '左眼',
     'eyes.right': '右眼',

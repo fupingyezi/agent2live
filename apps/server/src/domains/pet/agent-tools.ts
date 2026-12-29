@@ -19,6 +19,8 @@ const read = {
   version: '1.0.0',
   sideEffect: 'read',
   approval: 'policy',
+  approvalReview: 'generic',
+  approvalPreview: (input: unknown) => JSON.stringify(input, null, 2),
   capabilities: ['pet'],
   timeoutMs: 5000,
   maxOutputBytes: 96 * 1024,

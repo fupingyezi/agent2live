@@ -5,7 +5,12 @@ import {
   type ContextSection,
   type SingleAgentDefinition
 } from '@agent2live/agent-runtime'
-import { CHAT_TOOL_IDS, CHAT_TOOL_GUIDANCE, UTILITIES_SERVER_ID } from '../../platform/agent/tool-selection'
+import {
+  CHAT_TOOL_IDS,
+  CHAT_TOOL_GUIDANCE,
+  TOOL_IDS_BY_FEATURE,
+  UTILITIES_SERVER_ID
+} from '../../platform/agent/tool-selection'
 
 /**
  * 核心定义：不绑定任何领域 scope，进程启动即注册。
@@ -37,7 +42,7 @@ export const agentDebugChatDefinition: SingleAgentDefinition = {
   version: AGENT_DEBUG_CHAT_VERSION,
   kind: 'single',
   systemPrompt: DEBUG_CHAT_SYSTEM_PROMPT,
-  allowedTools: ['agent.ask_user', ...CHAT_TOOL_IDS, 'bash.exec'],
+  allowedTools: ['agent.ask_user', ...CHAT_TOOL_IDS, ...TOOL_IDS_BY_FEATURE.bash],
   mcpServers: [UTILITIES_SERVER_ID],
   toolApprovalOverrides: {
     'files.list': 'always',

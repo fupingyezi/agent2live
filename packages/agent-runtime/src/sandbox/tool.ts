@@ -173,6 +173,7 @@ function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDr
     sideEffect: 'proposal',
     capabilities: ['commands'],
     approval: 'always',
+    approvalReview: 'script',
     approvalPreview(input, runId) {
       const text = preview(drafts, input, runId)
       previews.set(input, text)

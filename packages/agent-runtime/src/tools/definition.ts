@@ -1,10 +1,10 @@
-import type { PermissionCapability, ToolSideEffect } from '@agent2live/contracts'
+import type { ApprovalReviewKind, PermissionCapability, ToolSideEffect } from '@agent2live/contracts'
 import type { z } from 'zod'
 import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { AgentRuntimeError } from '../agent/errors'
 import type { Clock } from '../ports/runtime'
 import type { ToolScope } from '../policy/types'
-import type { ToolUI } from '../operations/presentation'
+import type { ToolProgress, ToolUI } from '../operations/presentation'
 
 export interface ToolContext {
   sessionId?: string
@@ -13,6 +13,8 @@ export interface ToolContext {
   runId: string
   callId: string
   signal: AbortSignal
+  /** Structured, rate-limited UI-only updates; ignored after this invocation settles. */
+  reportProgress?(progress: ToolProgress): Promise<void>
   clock: Clock
   budget: { remainingContextTokens: number }
   /** run 创建时冻结的快照；只供宿主工具读取，不进入模型上下文。 */
@@ -45,7 +47,9 @@ export interface ToolMediaOutput {
 export type ToolResultKind = 'text' | 'media' | 'structured' | 'artifact'
 
 export interface ToolSpecification<Input = unknown, Output = unknown> {
-  approvalPreview?(input: Input, runId: string): string
+  /** Detailed approval belongs to the trusted tool definition, not its ID. */
+  approvalReview?: ApprovalReviewKind
+  approvalPreview?(input: NoInfer<Input>, runId: string): string
   id: string
   version: string
   description: string
