@@ -13,6 +13,10 @@ import type { SecretResolver } from '../../platform/services/secret-resolver'
 import { convertMcpInputSchema } from '../mcp/json-schema'
 import { createSafeMcpFetch, type McpFetch } from '../mcp/safe-fetch'
 
+function startCustomToolTimeout(controller: AbortController, timeoutMs: number) {
+  return setTimeout(() => controller.abort(new Error('CUSTOM_TOOL_TIMEOUT')), timeoutMs)
+}
+
 interface CustomToolRow {
   id: string
   version: string
@@ -260,10 +264,7 @@ export function createCustomToolService(options: CustomToolServiceOptions): Cust
           }
           const controller = new AbortController()
           const signal = AbortSignal.any([context.signal, controller.signal])
-          const timer = setTimeout(
-            () => controller.abort(new Error('CUSTOM_TOOL_TIMEOUT')),
-            manifest.execution.timeoutMs
-          )
+          const timer = startCustomToolTimeout(controller, manifest.execution.timeoutMs)
           try {
             const response = await fetchImpl(url, {
               method: manifest.execution.method,

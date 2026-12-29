@@ -591,7 +591,9 @@ describe('AgentRunPanel', () => {
       expect(agentApi.resumeAgentRun).toHaveBeenCalledWith('run_1')
     })
   })
+})
 
+describe('AgentRunPanel', function stoppedAndFailedRuns() {
   it('keeps the scene after a stop without offering an unsupported resume', () => {
     setHook({
       run: makeRun({ status: 'cancelled', finishedAt: '2026-11-27T08:00:42.000Z' }),

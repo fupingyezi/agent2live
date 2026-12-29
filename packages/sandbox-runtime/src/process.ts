@@ -67,6 +67,21 @@ export function killProcessGroup(child: ChildProcess): void {
   }
 }
 
+function startWatch(watch: ChildWatch | undefined, onLimit: (detail: string) => void) {
+  if (watch === undefined) return null
+  const timer = setInterval(() => {
+    let detail: string | null = null
+    try {
+      detail = watch.check()
+    } catch {
+      detail = null
+    }
+    if (detail !== null) onLimit(detail)
+  }, watch.intervalMs)
+  timer.unref?.()
+  return timer
+}
+
 export function waitForChild(
   child: ChildProcess,
   timeoutMs: number,
@@ -82,21 +97,19 @@ export function waitForChild(
     let timer: NodeJS.Timeout | null = null
     let watchTimer: NodeJS.Timeout | null = null
     let onAbort = (): void => undefined
-    const settle = (outcome: ChildOutcome): void => {
-      if (settled) return
+    const beginSettlement = (): boolean => {
+      if (settled) return false
       settled = true
       if (timer !== null) clearTimeout(timer)
       if (watchTimer !== null) clearInterval(watchTimer)
       signal.removeEventListener('abort', onAbort)
-      resolvePromise(outcome)
+      return true
+    }
+    const settle = (outcome: ChildOutcome): void => {
+      if (beginSettlement()) resolvePromise(outcome)
     }
     const fail = (error: unknown): void => {
-      if (settled) return
-      settled = true
-      if (timer !== null) clearTimeout(timer)
-      if (watchTimer !== null) clearInterval(watchTimer)
-      signal.removeEventListener('abort', onAbort)
-      rejectPromise(error)
+      if (beginSettlement()) rejectPromise(error)
     }
     const terminate = (reason: 'timeout' | 'abort' | 'limit'): void => {
       if (termination !== null) return
@@ -115,20 +128,10 @@ export function waitForChild(
       settle({ termination, limitDetail, exitCode: code, signal: closeSignal, stdout, stderr })
     })
     timer = setTimeout(() => terminate('timeout'), timeoutMs)
-    if (watch !== undefined) {
-      watchTimer = setInterval(() => {
-        let detail: string | null = null
-        try {
-          detail = watch.check()
-        } catch {
-          detail = null
-        }
-        if (detail === null) return
-        limitDetail = detail
-        terminate('limit')
-      }, watch.intervalMs)
-      if (typeof watchTimer.unref === 'function') watchTimer.unref()
-    }
+    watchTimer = startWatch(watch, (detail) => {
+      limitDetail = detail
+      terminate('limit')
+    })
     // 极端情况下 close 可能在注册回调时同步到达；此时不再挂 abort 监听，也不再保留定时器。
     if (settled) {
       clearTimeout(timer)

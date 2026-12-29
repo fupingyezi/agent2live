@@ -547,7 +547,9 @@ describe('MacSandboxManager run staging', () => {
       db.prepare('select id from agent_sandbox_runs where run_id = ? and status = ?').all('arun_1', 'failed')
     ).toHaveLength(3)
   })
+})
 
+describe('MacSandboxManager run staging', function unreadableInputs() {
   it('fails closed when a staged input asset cannot be read', async () => {
     const calls: SpawnCall[] = []
     const { manager } = setup({

@@ -171,6 +171,60 @@ function serializePayload(payload: unknown) {
   return serialized
 }
 
+function mcpToolUI(modelName: string) {
+  return {
+    pending: () => ({ kind: 'other' as const, title: modelName, subtitle: 'MCP 工具', content: [] }),
+    success: () => ({
+      kind: 'other' as const,
+      title: modelName,
+      subtitle: 'MCP 工具返回结果',
+      content: []
+    }),
+    failure: () => ({
+      kind: 'other' as const,
+      title: modelName,
+      subtitle: 'MCP 工具调用失败',
+      content: []
+    })
+  }
+}
+
+async function storeLargeMcpResult<
+  T extends { tool: string; trust: typeof EXTERNAL_TRUST; retrievedAt: number; data: unknown }
+>(payload: T, contentCount: number, maxOutputBytes: number, runId: string, artifacts?: ArtifactStore) {
+  const serialized = serializePayload(payload)
+  const bytes = Buffer.byteLength(serialized, 'utf8')
+  if (bytes <= maxOutputBytes) return payload
+  if (!artifacts) {
+    // 外部调用可能已经产生副作用；结果无法落盘时返回不可重试的阻断，避免调用方重放造成重复副作用。
+    throw new AgentRuntimeError('TOOL_EXECUTION_BLOCKED', {
+      reason: 'artifact_store_unavailable',
+      bytes
+    })
+  }
+  let artifactId: string
+  try {
+    const stored = await artifacts.put({
+      runId,
+      kind: 'staging',
+      mediaType: ARTIFACT_MEDIA_TYPE,
+      bytes: Buffer.from(serialized, 'utf8'),
+      meta: { tool: payload.tool, contentCount }
+    })
+    artifactId = stored.artifactId
+  } catch {
+    throw new AgentRuntimeError('TOOL_EXECUTION_BLOCKED', { reason: 'artifact_store_failed' })
+  }
+  return {
+    tool: payload.tool,
+    trust: EXTERNAL_TRUST,
+    retrievedAt: payload.retrievedAt,
+    truncated: true,
+    artifactId,
+    summary: { bytes, contentCount }
+  }
+}
+
 function createHandle(input: {
   builtin: boolean
   definition: ToolDefinitionRecord
@@ -192,21 +246,7 @@ function createHandle(input: {
     inputSchema: converted.schema,
     outputSchema: z.unknown(),
     parametersJson: converted.parametersJson,
-    ui: {
-      pending: () => ({ kind: 'other', title: definition.modelName, subtitle: 'MCP 工具', content: [] }),
-      success: () => ({
-        kind: 'other',
-        title: definition.modelName,
-        subtitle: 'MCP 工具返回结果',
-        content: []
-      }),
-      failure: () => ({
-        kind: 'other',
-        title: definition.modelName,
-        subtitle: 'MCP 工具调用失败',
-        content: []
-      })
-    },
+    ui: mcpToolUI(definition.modelName),
     ...toolPolicy(input.builtin, readOnly),
     timeoutMs,
     maxOutputBytes,
@@ -234,42 +274,12 @@ function createHandle(input: {
       const contentCount = countContent(content)
       const payload = {
         tool: definition.modelName,
-        trust: EXTERNAL_TRUST,
+        trust: EXTERNAL_TRUST as typeof EXTERNAL_TRUST,
         retrievedAt,
         ...(input.builtin ? { isError: outcome.isError, images: outcome.images ?? [] } : {}),
         data: content
       }
-      const serialized = serializePayload(payload)
-      const bytes = Buffer.byteLength(serialized, 'utf8')
-      if (bytes <= maxOutputBytes) return payload
-      if (!artifacts) {
-        // 外部调用可能已经产生副作用；结果无法落盘时返回不可重试的阻断，避免调用方重放造成重复副作用。
-        throw new AgentRuntimeError('TOOL_EXECUTION_BLOCKED', {
-          reason: 'artifact_store_unavailable',
-          bytes
-        })
-      }
-      let artifactId: string
-      try {
-        const stored = await artifacts.put({
-          runId: context.runId,
-          kind: 'staging',
-          mediaType: ARTIFACT_MEDIA_TYPE,
-          bytes: Buffer.from(serialized, 'utf8'),
-          meta: { tool: definition.modelName, contentCount }
-        })
-        artifactId = stored.artifactId
-      } catch {
-        throw new AgentRuntimeError('TOOL_EXECUTION_BLOCKED', { reason: 'artifact_store_failed' })
-      }
-      return {
-        tool: definition.modelName,
-        trust: EXTERNAL_TRUST,
-        retrievedAt,
-        truncated: true,
-        artifactId,
-        summary: { bytes, contentCount }
-      }
+      return storeLargeMcpResult(payload, contentCount, maxOutputBytes, context.runId, artifacts)
     }
   })
 }

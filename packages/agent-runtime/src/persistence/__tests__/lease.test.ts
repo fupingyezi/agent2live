@@ -586,7 +586,9 @@ describe('worker lease heartbeat', () => {
     expect(verifyEventChain(durable)).toEqual({ ok: true })
     expect(vi.getTimerCount()).toBe(0)
   })
+})
 
+describe('worker lease heartbeat', function writeFencing() {
   it('fences durable and invocation writes after losing the lease mid-tool', async () => {
     let executed = 0
     const { harness, store, events, leaseControl } = setup({
@@ -648,7 +650,9 @@ describe('worker lease heartbeat', () => {
     const errors = (events.get(run.id) ?? []).filter((event) => event.kind === 'error')
     expect(errors.map((event) => (event.payload as { code?: string }).code)).toEqual(['AGENT_LEASE_LOST'])
   })
+})
 
+describe('worker lease heartbeat', function waitingLeaseLoss() {
   it('settles lease loss in waiting_approval as unknown_outcome', async () => {
     const { harness, events, leaseControl } = setup({
       definitions: [approvalDefinition],
@@ -702,7 +706,9 @@ describe('worker lease heartbeat', () => {
     expect(leases.size).toBe(0)
     expect(vi.getTimerCount()).toBe(0)
   })
+})
 
+describe('worker lease heartbeat', function leaseSettlementAndRelease() {
   it('aborts the loop even when settling the lease loss fails', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const { harness, calls, store, events, leaseControl } = setup()

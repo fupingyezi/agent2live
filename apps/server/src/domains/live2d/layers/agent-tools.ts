@@ -1609,13 +1609,8 @@ function enforceFacialGenerateGuard(
   }
 }
 
-/**
- * 图层助手的宿主工具：读取与选区检查只读，预览只登记内容寻址的对比图，
- * 新像素生成属于外部副作用因此每次都需要审批。任何工具都不写图层文档；
- * 候选写入只发生在运行收尾阶段，由编辑运行服务统一记录。
- */
-export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
-  const readDocument = defineTool({
+function createReadDocumentTool(input: LayerAgentToolDeps): ToolHandle {
+  return defineTool({
     id: LAYER_DOCUMENT_READ_TOOL_ID,
     ui: staticToolUI('read', '查看文档'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
@@ -1631,7 +1626,14 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
     concurrency: 'safe',
     execute: async (value) => readLayerDocumentSummary(input.documents, value)
   })
+}
 
+/**
+ * 图层助手的宿主工具：读取与选区检查只读，预览只登记内容寻址的对比图，
+ * 新像素生成属于外部副作用因此每次都需要审批。任何工具都不写图层文档；
+ * 候选写入只发生在运行收尾阶段，由编辑运行服务统一记录。
+ */
+export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
   const inspectSelection = defineTool({
     id: LAYER_SELECTION_INSPECT_TOOL_ID,
     ui: staticToolUI('read', '检查选区'),
@@ -1861,7 +1863,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
   })
 
   return [
-    readDocument,
+    createReadDocumentTool(input),
     inspectSelection,
     locateLayer,
     previewLayer,

@@ -389,7 +389,9 @@ describe('agent run routes', () => {
     expect(body.runId.length).toBeGreaterThan(0)
     expect(response.headers.get('location')).toBe(`/api/v1/agent-runs/${body.runId}`)
   })
+})
 
+describe('agent run routes', function sessionAndRetry() {
   it('continues a Session and records Run retry causation', async () => {
     const { base } = await startApp()
     const sessionResponse = await fetch(`${base}/api/v1/agent-sessions`, {
@@ -464,7 +466,9 @@ describe('agent run routes', () => {
       error: { code: 'AGENT_SESSION_SCOPE_MISMATCH' }
     })
   })
+})
 
+describe('agent run routes', function capabilitiesAndValidation() {
   it('reports sandbox capability', async () => {
     const { base } = await startApp()
     const response = await fetch(`${base}/api/v1/agent-runtime/capabilities`, {
@@ -526,7 +530,9 @@ describe('agent run routes', () => {
     expect(response.status).toBe(400)
     expect(response.headers.get('content-type')).toContain('application/problem+json')
   })
+})
 
+describe('agent run routes', function streamAndRunDetails() {
   it('rejects steer on terminal runs with 409', async () => {
     const { base } = await startApp()
     const created = await fetch(`${base}/api/v1/agent-runs`, {
@@ -602,7 +608,9 @@ describe('agent run routes', () => {
     expect(missing.status).toBe(404)
     expect(missing.headers.get('content-type')).toContain('application/problem+json')
   })
+})
 
+describe('agent run routes', function childRuns() {
   it('lists the direct child runs of a run', async () => {
     const { base, store } = await startApp()
     const parentRunId = await insertWaitingRun(store)
@@ -681,7 +689,9 @@ describe('agent run routes', () => {
       status: 'completed'
     })
   })
+})
 
+describe('agent run routes', function unknownRunsAndReplay() {
   it('reports children of an unknown run as not found', async () => {
     const { base } = await startApp()
     const response = await fetch(`${base}/api/v1/agent-runs/arun_01J00000000000000000000000/children`, {
@@ -744,7 +754,9 @@ describe('agent run routes', () => {
       controller.abort()
     }
   })
+})
 
+describe('agent run routes', function historyAndReconnect() {
   it('returns durable run history without opening an SSE connection', async () => {
     const { base, store } = await startApp()
     const runId = await createEchoRun(base, 'key-history')
@@ -819,7 +831,9 @@ describe('agent run routes', () => {
       defaultController.abort()
     }
   })
+})
 
+describe('agent run routes', function lastEventCursor() {
   it('resumes from Last-Event-ID when after is absent and prefers after', async () => {
     const { base, store } = await startApp()
     const runId = await createEchoRun(base, 'key-last-event-id')
@@ -862,7 +876,9 @@ describe('agent run routes', () => {
       queryController.abort()
     }
   })
+})
 
+describe('agent run routes', function ephemeralAndDisconnect() {
   it('writes ephemeral frames without a replay id', async () => {
     const { base, store } = await startApp({
       wrapHarness: (harness) => ({

@@ -249,6 +249,21 @@ function createToolGateway(
   }
 }
 
+function mergeHostToolHandles(
+  hostToolHandles: readonly ToolHandle[],
+  toolIds: ReadonlySet<string>,
+  extraTools: readonly ToolHandle[]
+): readonly ToolHandle[] {
+  const current: ToolHandle[] = [...hostToolHandles]
+  const ids = new Set(toolIds)
+  for (const tool of extraTools) {
+    if (ids.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)
+    ids.add(tool.id)
+    current.push(tool)
+  }
+  return current
+}
+
 export function createAgentRuntime(input: {
   db: Database.Database
   dataDir: string
@@ -298,16 +313,7 @@ export function createAgentRuntime(input: {
     typeof extraToolsSource === 'function'
       ? extraToolsSource
       : (): readonly ToolHandle[] => extraToolsSource ?? []
-  const listHostToolHandles = (): readonly ToolHandle[] => {
-    const current: ToolHandle[] = [...hostToolHandles]
-    const ids = new Set(toolIds)
-    for (const tool of readExtraTools()) {
-      if (ids.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)
-      ids.add(tool.id)
-      current.push(tool)
-    }
-    return current
-  }
+  const listHostToolHandles = () => mergeHostToolHandles(hostToolHandles, toolIds, readExtraTools())
   // 目录自洽在这里校验：重名、id 与版本格式、子定义闭环、派发与 Skill 工具的前提。
   // 工具绑定需要全量域集合，由组合根在装齐所有域之后另行校验。
   assertValidAgentCatalog({ definitions })

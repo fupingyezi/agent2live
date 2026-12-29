@@ -556,6 +556,14 @@ function createSubscriberQueue(): SubscriberQueue {
   }
 }
 
+/** 增量载荷只认 text；结构不符时退化为纯广播，不让畸形实时帧影响持久事件。 */
+function deltaTextOf(event: LiveAgentEvent): string | null {
+  if (event.kind !== 'message.delta') return null
+  if (typeof event.payload !== 'object' || event.payload === null) return null
+  const text = (event.payload as { text?: unknown }).text
+  return typeof text === 'string' ? text : null
+}
+
 /**
  * Agent 运行、事件、消息、工具调用与审批的 SQLite 存储。
  * 运行状态只有在真正变更时才走 canTransition 校验；重复写入同一状态视为幂等。
@@ -574,14 +582,6 @@ export function createAgentStore(input: { db: Database.Database; clock: Clock })
       if (terminal) subscriber.end()
     }
     if (terminal) subscribers.delete(runId)
-  }
-
-  /** 增量载荷只认 text；结构不符时退化为纯广播，不让畸形实时帧影响持久事件。 */
-  function deltaTextOf(event: LiveAgentEvent): string | null {
-    if (event.kind !== 'message.delta') return null
-    if (typeof event.payload !== 'object' || event.payload === null) return null
-    const text = (event.payload as { text?: unknown }).text
-    return typeof text === 'string' ? text : null
   }
 
   /**

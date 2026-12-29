@@ -2409,7 +2409,9 @@ describe('runtime interaction', () => {
     expect((await harness.awaitTerminal(run.id)).status).toBe('completed')
     expect(executions).toBe(0)
   })
+})
 
+describe('runtime interaction', function detailedReviewAndQueuedContext() {
   it('executes a detailed review with a live preview and clears the preview after decision', async () => {
     let executions = 0
     const previews = new Map<string, string>()
@@ -2505,9 +2507,7 @@ describe('loop outcome mapping', () => {
       maxOutputBytes: 1024,
       concurrency: 'safe',
       execute: async (_input, context) => {
-        await new Promise<void>((resolve) => {
-          context.signal.addEventListener('abort', () => resolve(), { once: true })
-        })
+        await waitForCancellation(context.signal)
         return {}
       }
     })
@@ -5503,3 +5503,8 @@ describe('recovery tool version binding', () => {
     await harness.close()
   })
 })
+
+function waitForCancellation(signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+}

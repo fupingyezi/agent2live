@@ -1061,7 +1061,9 @@ describe('createAgentStore', () => {
     ])
     await expect(store.listSkillBindings('arun_missing')).resolves.toEqual([])
   })
+})
 
+describe('createAgentStore', function liveStreamTermination() {
   it('streams live events until a terminal status', async () => {
     const store = setup()
     await store.createRun(runRecord)

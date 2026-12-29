@@ -366,7 +366,9 @@ describe('agent layer runtime smoke', () => {
       }
     })
   })
+})
 
+describe('agent layer runtime smoke', function workflowAndUsageEvidence() {
   it('completes a tool workflow run with checkpoint evidence and no children', async () => {
     const { base, store } = await startApp()
     const runId = await createRun(base, {

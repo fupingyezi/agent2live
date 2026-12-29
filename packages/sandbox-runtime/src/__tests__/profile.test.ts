@@ -77,7 +77,9 @@ describe('buildSandboxProfile', () => {
   it('rejects paths containing newlines', () => {
     expect(() => buildSandboxProfile({ runRoot: '/tmp/a\nb', nodePath, extraReadPaths: [] })).toThrow()
   })
+})
 
+describe('buildSandboxProfile', function interpolatedPathValidation() {
   it('rejects control characters and backslashes in every interpolated path', () => {
     expect(() => buildSandboxProfile({ runRoot: '/tmp/a\tb', nodePath, extraReadPaths: [] })).toThrow()
     expect(() => buildSandboxProfile({ runRoot: '/tmp/a\rb', nodePath, extraReadPaths: [] })).toThrow()
