@@ -1,4 +1,4 @@
-import type { AgentMessage } from '../contracts'
+import type { AgentMessage } from '../loop/messages'
 
 /** 媒体引用不进入文本估算，按固定 token 占位计入。 */
 export const MEDIA_TOKEN_ESTIMATE = 800

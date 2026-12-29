@@ -3,17 +3,16 @@ import {
   type AgentSessionMessage,
   type AgentSessionState
 } from '@agent2live/contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentDefinition } from '../agent/definitions'
 import {
-  AgentRuntimeError,
-  type AgentDefinition,
   type AgentRunRecord,
   type AgentRunStore,
   type AgentSessionListFilter,
   type AgentSessionRecord,
-  type AgentSessionSummary,
-  type Clock,
-  type IdGenerator
-} from '../contracts'
+  type AgentSessionSummary
+} from '../ports/store'
+import { type Clock, type IdGenerator } from '../ports/runtime'
 import { projectSessionMessages } from './session-messages'
 
 /** 确保会话存在的输入；state 省略时使用契约里的空会话状态。 */

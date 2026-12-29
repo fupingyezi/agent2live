@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createDefaultPolicyEngine } from '../engine'
-import type { AgentDefinition, PolicyContext, ScopeBinding, ToolScope } from '../../contracts'
+import type { AgentDefinition } from '../../agent/definitions'
+import type { PolicyContext, ScopeBinding, ToolScope } from '../types'
 
 const definition = {
   id: 'test',
@@ -195,6 +196,17 @@ describe('policy engine definition overrides', () => {
   const withOverrides = (
     toolApprovalOverrides: Readonly<Record<string, 'never' | 'policy' | 'always'>>
   ): AgentDefinition => ({ ...definition, toolApprovalOverrides })
+
+  it('does not downgrade an explicitly mandatory approval', () => {
+    expect(
+      createDefaultPolicyEngine().decide({
+        run,
+        tool: toolOf({ approval: 'always', requiresApproval: true }),
+        binding: null,
+        definition: withOverrides({ t: 'never' })
+      })
+    ).toEqual({ outcome: 'require_approval', rule: 'APPROVAL_ALWAYS' })
+  })
 
   it('applies definition-level approval overrides over the tool declaration', () => {
     const engine = createDefaultPolicyEngine()

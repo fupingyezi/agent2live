@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { PersistedAgentEvent } from '../../contracts'
+import type { PersistedAgentEvent } from '../../events/types'
 import { foldSurface } from '../surface'
 
 function eventOf(input: {

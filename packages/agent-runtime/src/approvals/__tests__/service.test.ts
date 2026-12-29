@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createApprovalService, type ApprovalRequestInput } from '../service'
-import type { AgentRunStore, PendingApproval } from '../../contracts'
+import type { AgentRunStore, PendingApproval } from '../../ports/store'
 
 function fakeStore() {
   const approvals = new Map<string, PendingApproval>()

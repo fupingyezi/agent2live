@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentDefinition, AgentRunRecord } from '../../contracts'
+import type { AgentDefinition } from '../../agent/definitions'
+import type { AgentRunRecord } from '../../ports/store'
 import { isReplayableModelRun, isSessionPrefixRun } from '../session'
 
 function runOf(overrides: Partial<AgentRunRecord> = {}): AgentRunRecord {

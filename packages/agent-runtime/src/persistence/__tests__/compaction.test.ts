@@ -2,18 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
 import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../../context/assembler'
-import type {
-  NonPipelineAgentDefinition,
-  SingleAgentDefinition,
-  AgentMessage,
-  AgentProviderGateway,
-  PersistedAgentEvent,
-  ProviderChatInput,
-  ProviderChatResult,
-  ProviderToolCall,
-  ToolInvocationRecorder
-} from '../../contracts'
-import { createRunBudget, runLoop, type LoopInput } from '../../loop/engine'
+import type { NonPipelineAgentDefinition, SingleAgentDefinition } from '../../agent/definitions'
+import type { AgentMessage, ProviderToolCall } from '../../loop/messages'
+import type { AgentProviderGateway, ProviderChatInput, ProviderChatResult } from '../../ports/provider'
+import type { PersistedAgentEvent } from '../../events/types'
+import type { ToolInvocationRecorder } from '../../ports/store'
+import { createRunBudget, runLoop, type AgentState } from '../../loop/engine'
 import { createDefaultPolicyEngine } from '../../policy/engine'
 import { rebuildHistory, verifyReplay } from '../../replay/rebuild'
 import { defineTool, type ToolHandle } from '../../tools/definition'
@@ -46,21 +40,19 @@ function definition(overrides: Partial<SingleAgentDefinition> = {}): SingleAgent
 }
 
 function blobTool(): ToolHandle {
-  return defineTool(
-    {
-      id: 'test.blob',
-      version: '1.0.0',
-      description: '大结果',
-      inputSchema: z.object({}),
-      outputSchema: z.object({ blob: z.string() }),
-      sideEffect: 'none',
-      approval: 'never',
-      timeoutMs: 1000,
-      maxOutputBytes: 20_000,
-      concurrency: 'safe'
-    },
-    async () => ({ blob: 'x'.repeat(BLOB_SIZE) })
-  )
+  return defineTool({
+    id: 'test.blob',
+    version: '1.0.0',
+    description: '大结果',
+    inputSchema: z.object({}),
+    outputSchema: z.object({ blob: z.string() }),
+    sideEffect: 'none',
+    approval: 'never',
+    timeoutMs: 1000,
+    maxOutputBytes: 20_000,
+    concurrency: 'safe',
+    execute: async () => ({ blob: 'x'.repeat(BLOB_SIZE) })
+  })
 }
 
 function toolCalls(first: number, count: number): ProviderToolCall[] {
@@ -141,7 +133,7 @@ function baseInput(
   gateway: AgentProviderGateway
 ) {
   const { emitter, durable } = emitterOf()
-  const input: LoopInput = {
+  const input: AgentState = {
     runId: 'arun_compact',
     scope: { kind: 'artProject', id: 'artProject_1' },
     definition: active,

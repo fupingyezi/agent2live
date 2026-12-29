@@ -1,5 +1,7 @@
 import { billableTokensOf, createRolloutBudget, type RolloutBudget } from '../budget/rollout-budget'
-import type { AgentDefinition, AgentRunRecord, AgentRunStore, AgentUsage } from '../contracts'
+import type { AgentDefinition } from '../agent/definitions'
+import type { AgentRunRecord, AgentRunStore } from '../ports/store'
+import type { AgentUsage } from '../loop/messages'
 import type { HarnessState } from './harness-state'
 import { eventRecord } from './event-payload'
 

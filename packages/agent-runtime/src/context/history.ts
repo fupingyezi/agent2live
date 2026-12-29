@@ -1,4 +1,4 @@
-import type { AgentMessage } from '../contracts'
+import type { AgentMessage } from '../loop/messages'
 
 /**
  * 装配结果按 system、当前用户消息、既有历史的顺序返回；Provider 请求改按时间顺序排列，

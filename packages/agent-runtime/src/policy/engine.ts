@@ -1,7 +1,8 @@
-import type { PolicyContext, PolicyEngine } from '../contracts'
+import type { PolicyContext, PolicyEngine } from './types'
 
 /** 定义级审批覆盖优先于工具自身声明；未列出的工具沿用工具声明。 */
 function approvalOf(input: PolicyContext): PolicyContext['tool']['approval'] {
+  if (input.tool.requiresApproval) return 'always'
   const overrides =
     'toolApprovalOverrides' in input.definition ? input.definition.toolApprovalOverrides : undefined
   return overrides?.[input.tool.id] ?? input.tool.approval

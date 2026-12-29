@@ -1,5 +1,5 @@
 import type { AgentSessionMemory } from '@agent2live/contracts'
-import type { AgentRunRecord } from '../contracts'
+import type { AgentRunRecord } from '../ports/store'
 import type { RolloutBudget } from '../budget/rollout-budget'
 import type { ChunkEmitter } from '../events/emitter'
 import type { AskUserInput, UserAnswers } from '../interaction/ask-user'

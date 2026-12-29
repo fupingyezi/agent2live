@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AgentRuntimeError } from '../../contracts'
+import { AgentRuntimeError } from '../../agent/errors'
 import { createToolRegistry } from '../../tools/registry'
 import { createAskUserTool, type AskUserInput } from '../ask-user'
 

@@ -1,11 +1,7 @@
 import { sha256Hex } from '@agent2live/contracts'
-import {
-  AgentRuntimeError,
-  type ArtifactStore,
-  type CreateRunInput,
-  type SnapshotProvider,
-  type SnapshotRef
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type ArtifactStore, type SnapshotProvider, type SnapshotRef } from '../ports/runtime'
+import { type CreateRunInput } from '../ports/store'
 
 type SnapshotLoadFailure = 'SNAPSHOT_MISSING' | 'SNAPSHOT_HASH_MISMATCH' | 'SNAPSHOT_INVALID'
 

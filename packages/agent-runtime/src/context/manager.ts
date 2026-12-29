@@ -1,12 +1,8 @@
-import {
-  AgentRuntimeError,
-  type AgentMessage,
-  type AgentProviderCapabilities,
-  type AgentUsage,
-  type ContextSection,
-  type ContextTruncation,
-  type NonPipelineAgentDefinition
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentMessage, type AgentUsage } from '../loop/messages'
+import { type AgentProviderCapabilities } from '../ports/provider'
+import { type ContextSection, type ContextTruncation } from './types'
+import { type NonPipelineAgentDefinition } from '../agent/definitions'
 import type { ChunkEmitter } from '../events/emitter'
 import type { RunBudget } from '../loop/step-budget'
 import type { CompiledOutputContract } from '../output/contract'
@@ -16,6 +12,7 @@ import {
   type CompactionStrategyName,
   type SummaryCompactionContext
 } from './compaction-strategy'
+import { fitSkillDirectory } from './tool-budget'
 import { historyForNextStep } from './history'
 import { createTokenCalibrator, type TokenCalibrator } from './tokens'
 
@@ -67,6 +64,7 @@ export interface ContextManagerOptions {
 }
 
 export interface ContextStepInput {
+  toolTokens?: number
   steers: readonly string[]
   injected: readonly string[]
   runtimeMedia?: ContextSection
@@ -78,7 +76,7 @@ export type ContextStepResult = { ok: true; assembled: AssembledLoopContext } | 
 export interface ContextManager {
   readonly messageBudgetTokens: number
   readonly strategyName: CompactionStrategyName
-  compactAtStep(): Promise<{ ok: true } | { ok: false; code: string }>
+  compactAtStep(toolTokens?: number): Promise<{ ok: true } | { ok: false; code: string }>
   assembleStep(input: ContextStepInput): Promise<ContextStepResult>
   compactAfterOverflow(): Promise<{ ok: true } | { ok: false; code: string }>
   observeUsage(usage: AgentUsage | null, estimatedTokens: number): void
@@ -96,6 +94,7 @@ interface ManagerRuntime {
   readonly options: ContextManagerOptions
   readonly calibrator: TokenCalibrator
   readonly maxFailures: number
+  toolTokens: number
 }
 
 function fatalCompactionCode(error: unknown): string | null {
@@ -135,7 +134,10 @@ function compactionInputOf(
     history: options.history,
     toolResultSeqs: options.toolResultSeqs,
     assistantSeqs: options.assistantSeqs,
-    messageBudgetTokens: calibrator.effectiveBudget(options.messageBudgetTokens),
+    messageBudgetTokens: Math.max(
+      1,
+      calibrator.effectiveBudget(options.messageBudgetTokens) - runtime.toolTokens
+    ),
     fromIndex: options.fromIndex,
     reason,
     emitter: options.emitter,
@@ -159,17 +161,33 @@ function assembleParamsOf(runtime: ManagerRuntime, input: ContextStepInput): Con
     steers: input.steers,
     injected: input.injected,
     history: historyForNextStep(options.history),
-    budgetTokens: calibrator.effectiveBudget(options.messageBudgetTokens),
+    budgetTokens: Math.max(
+      0,
+      calibrator.effectiveBudget(options.messageBudgetTokens) - (input.toolTokens ?? 0)
+    ),
     ...(options.outputContract === undefined ? {} : { outputContract: options.outputContract }),
     ...(input.runtimeMedia === undefined ? {} : { runtimeMedia: input.runtimeMedia }),
     ...(input.budgetReminder === undefined ? {} : { budgetReminder: input.budgetReminder }),
-    ...(options.skillSections === undefined ? {} : { skillSections: options.skillSections })
+    ...(options.skillSections === undefined
+      ? {}
+      : {
+          skillSections: fitSkillDirectory(
+            options.skillSections,
+            calibrator.effectiveBudget(options.messageBudgetTokens)
+          )
+        })
   }
 }
 
 async function attemptAssemble(runtime: ManagerRuntime, input: ContextStepInput): Promise<AssembleAttempt> {
   try {
-    return { kind: 'ok', assembled: await runtime.options.assemble(assembleParamsOf(runtime, input)) }
+    const params = assembleParamsOf(runtime, input)
+    if (params.budgetTokens <= 0) return { kind: 'overflow' }
+    const assembled = await runtime.options.assemble(params)
+    return {
+      kind: 'ok',
+      assembled: { ...assembled, estimatedTokens: assembled.estimatedTokens + (input.toolTokens ?? 0) }
+    }
   } catch (error) {
     if (error instanceof AgentRuntimeError && error.code === 'CONTEXT_BUDGET_EXCEEDED') {
       return { kind: 'overflow' }
@@ -255,12 +273,16 @@ export function createContextManager(options: ContextManagerOptions): ContextMan
   const runtime: ManagerRuntime = {
     options,
     calibrator: options.calibrator ?? createTokenCalibrator(),
-    maxFailures: options.maxCompactionFailures ?? DEFAULT_MAX_COMPACTION_FAILURES
+    maxFailures: options.maxCompactionFailures ?? DEFAULT_MAX_COMPACTION_FAILURES,
+    toolTokens: 0
   }
   return {
     messageBudgetTokens: options.messageBudgetTokens,
     strategyName: options.strategy.name,
-    compactAtStep: () => compactAtStepOf(runtime),
+    compactAtStep: (toolTokens = 0) => {
+      runtime.toolTokens = toolTokens
+      return compactAtStepOf(runtime)
+    },
     assembleStep: (input) => assembleStepOf(runtime, input),
     compactAfterOverflow: () => compactAfterOverflowOf(runtime),
     observeUsage(usage, estimatedTokens) {

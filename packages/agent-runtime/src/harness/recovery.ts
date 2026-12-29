@@ -1,15 +1,10 @@
-import { scopedToolIds } from './tool-exposure'
+import { scopedToolIds, withToolResultRead } from './tool-exposure'
 import { agentOperationDtoSchema, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
-import {
-  AgentRuntimeError,
-  type AgentBaseVerifier,
-  type AgentDefinition,
-  type AgentRunRecord,
-  type AgentRunStore,
-  type Clock,
-  type NonPipelineAgentDefinition,
-  type PersistedAgentEvent
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentBaseVerifier, type Clock } from '../ports/runtime'
+import { type AgentDefinition, type NonPipelineAgentDefinition } from '../agent/definitions'
+import { type AgentRunRecord, type AgentRunStore } from '../ports/store'
+import { type PersistedAgentEvent } from '../events/types'
 import type { ChunkEmitter } from '../events/emitter'
 import { updateAgentOperation, type AgentOperation } from '../operations/model'
 import { verifyEventChain } from '../replay/rebuild'
@@ -97,16 +92,17 @@ async function recoverySkills(
   deps: RecoveryDeps,
   run: AgentRunRecord,
   definition: NonPipelineAgentDefinition
-): Promise<LoadedSkill[]> {
+): Promise<LoadedSkill[] | null> {
   if ((definition.skills?.length ?? 0) === 0) return []
   const silent: ChunkEmitter = {
     async emit() {},
     state: () => ({ lastSeq: 0, lastHash: null })
   }
   try {
-    return (await deps.host.prepareSkills(run.id, definition, silent)).skills
+    const result = await deps.host.prepareSkills(run.id, definition, silent)
+    return result.loadFailed || (definition.skillsRequired && result.rejectedCount > 0) ? null : result.skills
   } catch {
-    return []
+    return null
   }
 }
 
@@ -309,13 +305,12 @@ export async function recoverInterruptedCalls(
   if (!verifyEventChain(events).ok) return false
   const unresolved = interruptedStartedCalls(events)
   if (unresolved === null || unresolved.length === 0) return false
-  // 只有悬空调用真的用到 Skill 参考读取时才加载 Skill，避免恢复路径重复 Skill 账本写入。
-  const activeSkills = unresolved.some(
-    (call) => call.toolId === 'skill.read_reference' || call.toolId === 'skill.read_instructions'
-  )
-    ? await recoverySkills(deps, run, definition)
-    : []
-  const { tools: allowedTools } = await scopedToolIds(deps.host, definition, activeSkills)
+  // 恢复也重新核对本次绑定的 Skill，保留原授权交集。
+  const activeSkills = await recoverySkills(deps, run, definition)
+  if (activeSkills === null) return false
+  const scoped = await scopedToolIds(deps.host, definition, activeSkills)
+  if (scoped.emptyScope) return false
+  const allowedTools = withToolResultRead(scoped.tools)
   const registry = await deps.host.buildToolRegistry(run, definition, activeSkills, allowedTools, null)
   const recordedVersions = await recordedToolVersions(deps, run.id)
   const attempts = replayAttemptsOf(registry, unresolved, recordedVersions, allowedTools)

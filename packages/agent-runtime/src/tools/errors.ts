@@ -1,4 +1,4 @@
-import { AgentRuntimeError } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
 
 /** 模型可见错误摘要的长度上限；完整结构化诊断只进入调用审计。 */
 export const TOOL_DETAIL_MAX_CHARS = 500

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical, sha256Hex } from '@agent2live/contracts'
 import { z } from 'zod'
-import type { AgentDefinition } from '../../contracts'
+import type { AgentDefinition } from '../../agent/definitions'
 import { createSkillRuntime } from '../runtime'
 import type { LoadedSkill, SkillFile, SkillRef, SkillStore } from '../types'
 

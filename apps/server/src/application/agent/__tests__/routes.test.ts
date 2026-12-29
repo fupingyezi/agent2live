@@ -31,21 +31,19 @@ afterEach(async () => {
 
 // The workflow definition gives the routes a run that reaches a terminal state
 // deterministically without a provider; tool output is also the final payload.
-const echoTool = defineTool(
-  {
-    id: 'test.echo',
-    version: '1.0.0',
-    description: 'returns a fixed result',
-    inputSchema: z.object({}).strict(),
-    outputSchema: z.object({ ok: z.boolean() }).strict(),
-    sideEffect: 'none',
-    approval: 'never',
-    timeoutMs: 5_000,
-    maxOutputBytes: 1024,
-    concurrency: 'safe'
-  },
-  async () => ({ ok: true })
-)
+const echoTool = defineTool({
+  id: 'test.echo',
+  version: '1.0.0',
+  description: 'returns a fixed result',
+  inputSchema: z.object({}).strict(),
+  outputSchema: z.object({ ok: z.boolean() }).strict(),
+  sideEffect: 'none',
+  approval: 'never',
+  timeoutMs: 5_000,
+  maxOutputBytes: 1024,
+  concurrency: 'safe',
+  execute: async () => ({ ok: true })
+})
 
 const echoDefinition: AgentDefinition = {
   id: 'test.echo',

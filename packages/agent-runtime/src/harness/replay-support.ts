@@ -1,10 +1,8 @@
-import {
-  AgentRuntimeError,
-  type AgentMessage,
-  type CheckpointBudget,
-  type MediaResolver,
-  type PersistedAgentEvent
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentMessage } from '../loop/messages'
+import { type CheckpointBudget } from '../events/chunks'
+import { type MediaResolver } from '../ports/runtime'
+import { type PersistedAgentEvent } from '../events/types'
 
 function payloadOf(event: PersistedAgentEvent): Record<string, unknown> | null {
   if (typeof event.payload !== 'object' || event.payload === null || Array.isArray(event.payload)) {

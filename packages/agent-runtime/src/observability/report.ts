@@ -10,7 +10,8 @@ import type {
   AgentToolSummary,
   AgentToolUsage
 } from '@agent2live/contracts'
-import type { PendingApproval, PersistedAgentEvent } from '../contracts'
+import type { PendingApproval } from '../ports/store'
+import type { PersistedAgentEvent } from '../events/types'
 import { eventRecord, stringField } from '../harness/event-payload'
 import type { RunProjection } from './project'
 

@@ -1,14 +1,9 @@
 import { hashCanonical } from '@agent2live/contracts'
-import {
-  AgentRuntimeError,
-  type AgentMessage,
-  type ContextSection,
-  type PolicyContext,
-  type PermissionDecision,
-  type PolicyDecision,
-  type ProviderToolCall,
-  type ScopeBinding
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentMessage, type ProviderToolCall } from './messages'
+import { type ContextSection } from '../context/types'
+import { type PolicyContext, type PolicyDecision, type ScopeBinding } from '../policy/types'
+import { type PermissionDecision } from '@agent2live/contracts'
 import {
   createAgentOperation,
   updateAgentOperation,
@@ -16,7 +11,7 @@ import {
   type AgentOperationPatch
 } from '../operations/model'
 import type { ApprovalResult } from '../interaction/approval'
-import { operationPresentation } from '../operations/presentation'
+import { operationPresentation, safeToolView } from '../operations/presentation'
 import { applyCompaction, compactedToolResultText } from '../persistence/compaction'
 import {
   AGENT_TOOL_OUTPUT_LIMIT,
@@ -26,7 +21,7 @@ import {
 } from '../tools/definition'
 import { normalizeAdditionalContexts } from '../tools/errors'
 import type { ExecuteOutcome, PreparedToolCall } from '../tools/registry'
-import { cancelled, messageBudgetOf, type LoopInput, type LoopOutcome } from './types'
+import { cancelled, messageBudgetOf, type AgentState, type LoopOutcome } from './types'
 
 /** 单批并发的 safe 工具上限：限制同时打开的副作用窗口与首帧事件延迟。 */
 export const MAX_PARALLEL_SAFE_TOOLS = 4
@@ -128,7 +123,7 @@ function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessag
  * 只有本 run 记录过的调用才可能被折叠。
  */
 async function emitToolResult(
-  input: LoopInput,
+  input: AgentState,
   callId: string,
   result: unknown,
   toolResultSeqs?: Map<string, number>
@@ -153,7 +148,7 @@ function denial(code: string): ToolDenial {
  * 结果事件由记录阶段按原调用顺序补发，拒绝本身只推进审计终态。
  */
 async function denyAfterApproval(
-  input: LoopInput,
+  input: AgentState,
   recordId: string,
   code = 'TOOL_APPROVAL_DENIED'
 ): Promise<InvocationAuthorization> {
@@ -169,7 +164,7 @@ async function denyAfterApproval(
  * 审批返回时 run 已经中断：中断不再驱动执行，调用按取消收敛并留下可对账的终态。
  * 返回 cancelled 让宿主把 run 收敛为取消，而不是把中断误报成工具失败。
  */
-async function cancelAfterApproval(input: LoopInput, recordId: string): Promise<InvocationAuthorization> {
+async function cancelAfterApproval(input: AgentState, recordId: string): Promise<InvocationAuthorization> {
   const result = denial('AGENT_RUN_CANCELLED')
   await input.invocations.mark(recordId, 'denied', {
     errorCode: result.code,
@@ -182,7 +177,7 @@ async function cancelAfterApproval(input: LoopInput, recordId: string): Promise<
  * 绑定只能由宿主解析：解析抛错按 null 交给策略统一拒绝，
  * 循环里不维护第二套越权判断，工具实现也无法用口头声明影响结果。
  */
-async function resolveBindingOf(input: LoopInput, prepared: PreparedToolCall): Promise<ScopeBinding | null> {
+async function resolveBindingOf(input: AgentState, prepared: PreparedToolCall): Promise<ScopeBinding | null> {
   if (!prepared.scope) return null
   try {
     return await prepared.scope.resolveBinding(prepared.parsedInput, {
@@ -198,12 +193,13 @@ function policyToolOf(prepared: PreparedToolCall): PolicyContext['tool'] {
     id: prepared.toolId,
     sideEffect: prepared.sideEffect,
     approval: prepared.approval,
+    ...(prepared.requiresApproval ? { requiresApproval: true } : {}),
     ...(prepared.scope ? { scope: prepared.scope } : {})
   }
 }
 
 /** 工具声明多个权限能力时取最严格结果；策略在每次判定时现读，不随 run 冻结。 */
-function permissionOf(input: LoopInput, prepared: PreparedToolCall): PolicyContext['permission'] {
+function permissionOf(input: AgentState, prepared: PreparedToolCall): PolicyContext['permission'] {
   const resolver = input.permissionResolver
   const capabilities = prepared.capabilities ?? []
   if (resolver === undefined || capabilities.length === 0) return undefined
@@ -217,7 +213,7 @@ function permissionOf(input: LoopInput, prepared: PreparedToolCall): PolicyConte
 }
 
 /** 审批等待可能跨越宿主状态变化：执行前重解析绑定并重跑同一策略，绑定不离开判定边界。 */
-async function evaluatePolicy(input: LoopInput, prepared: PreparedToolCall): Promise<PolicyDecision> {
+async function evaluatePolicy(input: AgentState, prepared: PreparedToolCall): Promise<PolicyDecision> {
   const binding = await resolveBindingOf(input, prepared)
   const permission = permissionOf(input, prepared)
   return input.policy.decide({
@@ -230,13 +226,16 @@ async function evaluatePolicy(input: LoopInput, prepared: PreparedToolCall): Pro
 }
 
 /** 工具调用策略完全交给策略引擎；预算提醒只注入上下文，不改变工具可见性。 */
-async function decideInvocationPolicy(input: LoopInput, prepared: PreparedToolCall): Promise<PolicyDecision> {
+async function decideInvocationPolicy(
+  input: AgentState,
+  prepared: PreparedToolCall
+): Promise<PolicyDecision> {
   return evaluatePolicy(input, prepared)
 }
 
 /** 审批等待失败时收回挂起的调用：取消补记 denied 终态，其它异常原样上抛。 */
 async function requestApproval(
-  input: LoopInput,
+  input: AgentState,
   call: ProviderToolCall,
   prepared: PreparedToolCall,
   recordId: string
@@ -275,7 +274,7 @@ async function requestApproval(
 
 /** 批准后重跑同一策略引擎；只有 deny 才会改变决定，allow 继续执行。 */
 async function recheckAfterApproval(
-  input: LoopInput,
+  input: AgentState,
   call: ProviderToolCall,
   prepared: PreparedToolCall,
   recordId: string
@@ -302,7 +301,7 @@ async function recheckAfterApproval(
  * 返回 ready 表示授权完成，started 由实际的批次启动点推进。
  */
 async function authorizeInvocation(
-  input: LoopInput,
+  input: AgentState,
   call: ProviderToolCall,
   prepared: PreparedToolCall
 ): Promise<InvocationAuthorization> {
@@ -348,7 +347,7 @@ async function authorizeInvocation(
 }
 
 /** 执行结果只推进一次终态；outputHash、错误码与审计诊断按成功与否分别写入。 */
-async function finishInvocation(input: LoopInput, recordId: string, outcome: ExecuteOutcome): Promise<void> {
+async function finishInvocation(input: AgentState, recordId: string, outcome: ExecuteOutcome): Promise<void> {
   await input.invocations.mark(
     recordId,
     outcome.ok ? 'succeeded' : 'failed',
@@ -372,18 +371,18 @@ export function messageSource(input: {
   return 'input'
 }
 
-function resolveVersion(input: LoopInput, toolId: string): string {
+function resolveVersion(input: AgentState, toolId: string): string {
   return input.registry.resolve(toolId)?.version ?? '1.0.0'
 }
 
 /** 未注册或未声明并发类别的工具按 exclusive 处理：无法证明可并行时不并行。 */
-function concurrencyOf(input: LoopInput, call: ProviderToolCall): 'safe' | 'exclusive' {
+function concurrencyOf(input: AgentState, call: ProviderToolCall): 'safe' | 'exclusive' {
   return input.registry.resolve(call.name)?.concurrency ?? 'exclusive'
 }
 
 /** 连续 safe 调用合成一批；exclusive 调用单独成批，充当前后批次之间的屏障。 */
 function toolGroupAt(
-  input: LoopInput,
+  input: AgentState,
   calls: readonly ProviderToolCall[],
   start: number
 ): readonly ProviderToolCall[] {
@@ -439,13 +438,16 @@ function toolArguments(value: string): unknown {
 
 /** 推理阶段先以 pending 状态生成 operation 展示快照，事件与 UI 共用同一份结构。 */
 function operationForCall(
-  input: LoopInput,
+  input: AgentState,
   call: ProviderToolCall,
   stepIndex: number,
   parsedInput: unknown
 ): AgentOperation {
   const spec = input.registry.resolve(call.name)
-  const presentation = operationPresentation(call.name, parsedInput, 'pending', spec?.presentation)
+  const valid = spec?.inputSchema.safeParse(parsedInput)
+  const presentation =
+    (valid?.success && spec?.ui ? safeToolView(() => spec.ui!.pending(valid.data)) : undefined) ??
+    operationPresentation(call.name, parsedInput, 'pending', spec?.presentation)
   return createAgentOperation({
     id: call.id,
     runId: input.runId,
@@ -464,9 +466,17 @@ function operationForCall(
   })
 }
 
+function failureView(input: AgentState, call: ProviderToolCall, code: string) {
+  const spec = input.registry.resolve(call.name)
+  const render = spec?.ui?.failure
+  if (!render) return undefined
+  const validated = spec.inputSchema.safeParse(toolArguments(call.argumentsJson))
+  return safeToolView(() => render(validated.success ? validated.data : undefined, { code }))
+}
+
 /** operation 状态变更与事件成对提交，每次 upsert 后返回新快照供槽位继续更新。 */
 async function changeOperation(
-  input: LoopInput,
+  input: AgentState,
   operation: AgentOperation,
   patch: AgentOperationPatch,
   event: 'updated' | 'finished' = 'updated'
@@ -485,7 +495,7 @@ async function changeOperation(
  * 授权可能串行等待审批；返回的槽位由调用方按原调用顺序收集。
  */
 export async function prepareInvocation(
-  input: LoopInput,
+  input: AgentState,
   call: ProviderToolCall,
   stepIndex: number,
   remainingContextTokens: number
@@ -544,7 +554,7 @@ export async function prepareInvocation(
 }
 
 /** started 状态先落库再发事件：事件出现时审计已能对账，执行体随后才能启动。 */
-export async function startSlot(input: LoopInput, slot: ExecutableSlot): Promise<void> {
+export async function startSlot(input: AgentState, slot: ExecutableSlot): Promise<void> {
   await input.invocations.mark(slot.recordId, 'started')
   slot.operation = await changeOperation(input, slot.operation, {
     status: 'running',
@@ -554,7 +564,7 @@ export async function startSlot(input: LoopInput, slot: ExecutableSlot): Promise
 }
 
 /** 执行结果回填到槽位；并发执行只改变完成顺序，不改变调用槽位的记录顺序。 */
-export async function executeSlot(input: LoopInput, slot: ExecutableSlot): Promise<ExecuteOutcome> {
+export async function executeSlot(input: AgentState, slot: ExecutableSlot): Promise<ExecuteOutcome> {
   const outcome = await input.registry.executePrepared(slot.prepared, {
     runId: input.runId,
     callId: slot.call.id,
@@ -572,7 +582,7 @@ export async function executeSlot(input: LoopInput, slot: ExecutableSlot): Promi
 
 /** 工具结果消息进入历史时登记持久 seq，摘要压缩按它核对被替换源消息。 */
 function pushToolResultMessage(
-  input: LoopInput,
+  input: AgentState,
   history: AgentMessage[] | undefined,
   call: ProviderToolCall,
   result: unknown,
@@ -590,7 +600,7 @@ function pushToolResultMessage(
  * 无需执行的结果只补发 result 与消息，让模型看到的工具消息序列保持连续。
  */
 export async function recordSlot(
-  input: LoopInput,
+  input: AgentState,
   slot: ToolSlot,
   history?: AgentMessage[],
   toolResultSeqs?: Map<string, number>
@@ -601,6 +611,7 @@ export async function recordSlot(
       input,
       slot.operation,
       {
+        ...(failed ? failureView(input, slot.call, slot.result.code) : {}),
         status: slot.result.code === 'AGENT_RUN_CANCELLED' ? 'cancelled' : failed ? 'failed' : 'completed',
         endedAt: input.clock.now(),
         errorCode: failed ? slot.result.code : null
@@ -618,6 +629,7 @@ export async function recordSlot(
     input,
     slot.operation,
     {
+      ...(outcome.ok ? outcome.view : failureView(input, slot.call, outcome.code)),
       status: outcome.ok ? 'completed' : 'failed',
       endedAt: input.clock.now(),
       errorCode: outcome.ok ? null : outcome.code
@@ -636,7 +648,7 @@ export async function recordSlot(
 
 /** 授权完成但批次在启动前中断：调用不再执行，按取消留下终态结果而不是悬空的 started。 */
 async function settleCancelledSlot(
-  input: LoopInput,
+  input: AgentState,
   slot: ToolSlot,
   history?: AgentMessage[],
   toolResultSeqs?: Map<string, number>
@@ -654,6 +666,7 @@ async function settleCancelledSlot(
     input,
     slot.operation,
     {
+      ...failureView(input, slot.call, result.code),
       status: 'cancelled',
       endedAt: input.clock.now(),
       errorCode: result.code
@@ -676,7 +689,7 @@ interface RecordedOutcomes {
  * 每个结果记录前重读中断状态，只决定 run 的终态，不跳过本批剩余结果。
  */
 async function recordSlots(
-  input: LoopInput,
+  input: AgentState,
   slots: readonly ToolSlot[],
   history: AgentMessage[],
   toolResultSeqs?: Map<string, number>
@@ -712,7 +725,7 @@ function compactedBytes(callId: string): number {
  * 运行时与重放使用同一条确定性规则，不做会让 run 失败的硬拒绝。
  */
 async function enforceToolResultBudget(
-  input: LoopInput,
+  input: AgentState,
   history: AgentMessage[],
   fromIndex: number,
   toolResultSeqs: ReadonlyMap<string, number>
@@ -757,7 +770,7 @@ async function enforceToolResultBudget(
  * 收集本批成功调用声明的图片。声明函数抛错只丢这一批图：回传是增强，
  * 不能因为某个工具写错 mediaOutputs 就让整轮运行失败。
  */
-function collectSlotMedia(input: LoopInput, slots: readonly ToolSlot[]): ToolMediaOutput[] {
+function collectSlotMedia(input: AgentState, slots: readonly ToolSlot[]): ToolMediaOutput[] {
   const items: ToolMediaOutput[] = []
   for (const slot of slots) {
     if (slot.kind !== 'executable') continue
@@ -794,7 +807,7 @@ export function runtimeMediaSection(items: readonly ToolMediaOutput[]): ContextS
  * 返回非空表示本 run 在此终止，不再启动后续批次。
  */
 async function runToolGroup(
-  input: LoopInput,
+  input: AgentState,
   group: readonly ProviderToolCall[],
   stepIndex: number,
   history: AgentMessage[],
@@ -847,7 +860,7 @@ async function runToolGroup(
 
 /** 工具批次的追加上下文在全部调用结果落库后注入，保证重放的未闭合调用检查通过。 */
 async function appendToolAdditionalContexts(
-  input: LoopInput,
+  input: AgentState,
   history: AgentMessage[],
   contexts: readonly string[]
 ): Promise<void> {
@@ -867,7 +880,7 @@ async function appendToolAdditionalContexts(
 
 /** 按原调用顺序处理一次 assistant 消息的全部工具调用；返回非空表示本 run 在此终止。 */
 export async function runToolBatches(
-  input: LoopInput,
+  input: AgentState,
   calls: readonly ProviderToolCall[],
   stepIndex: number,
   history: AgentMessage[],

@@ -1,13 +1,13 @@
 import { hashCanonical } from '@agent2live/contracts'
+import { AgentRuntimeError } from '../agent/errors'
 import {
-  AgentRuntimeError,
   serializableMessages,
   type AgentImagePart,
   type AgentMessage,
-  type PersistedAgentEvent,
   type ProviderResponseFormat,
   type ProviderToolCall
-} from '../contracts'
+} from '../loop/messages'
+import { type PersistedAgentEvent } from '../events/types'
 import { chainEventHash } from '../events/emitter'
 import { contextSummaryMessageText, summaryMessageHash } from '../context/summary'
 import { applyCompaction, compactedAssistantText } from '../persistence/compaction'

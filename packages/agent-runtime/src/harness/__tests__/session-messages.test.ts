@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentDefinition, AgentRunRecord, PersistedAgentEvent } from '../../contracts'
+import type { AgentDefinition } from '../../agent/definitions'
+import type { AgentRunRecord } from '../../ports/store'
+import type { PersistedAgentEvent } from '../../events/types'
 import { projectSessionMessages } from '../session-messages'
 
 const run: AgentRunRecord = {

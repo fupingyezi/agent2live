@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { chainEventHash, createChunkEmitter, type EnvelopeDraft } from '../emitter'
 import { verifyEventChain } from '../../replay/rebuild'
-import type { LiveAgentEvent, PersistedAgentEvent } from '../../contracts'
+import type { LiveAgentEvent, PersistedAgentEvent } from '../types'
 
 function harness(start?: { lastSeq: number; lastHash: string | null }) {
   const durable: PersistedAgentEvent[] = []

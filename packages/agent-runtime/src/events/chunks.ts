@@ -1,8 +1,8 @@
 import type { AgentOperation } from '../operations/model'
 import type { LoadedSkill, SkillRejectionReason } from '../skills/types'
-import type { ContextTruncation } from './context'
-import type { AgentUsage, ProviderResponseFormat, ProviderToolCall } from './messages'
-import type { AgentOutputIssue } from './output'
+import type { ContextTruncation } from '../context/types'
+import type { AgentUsage, ProviderResponseFormat, ProviderToolCall } from '../loop/messages'
+import type { AgentOutputIssue } from '../output/types'
 
 /** 子 run 的终态；pipeline 子结果与阶段摘要共用，pending 不属于终态。 */
 export type AgentChildTerminalStatus = 'completed' | 'failed' | 'cancelled' | 'unknown_outcome'

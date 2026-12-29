@@ -1,4 +1,5 @@
-import type { AgentRunStore, Clock, IdGenerator, ToolInvocationRecorder } from '../contracts'
+import type { AgentRunStore, ToolInvocationRecorder } from '../ports/store'
+import type { Clock, IdGenerator } from '../ports/runtime'
 
 /**
  * 审计记录写入运行 store；记录 id 由宿主生成，run 归属在构造时绑定。

@@ -1,4 +1,4 @@
-import type { AgentImagePart } from './messages'
+import type { AgentImagePart } from '../loop/messages'
 
 export interface Clock {
   now(): number

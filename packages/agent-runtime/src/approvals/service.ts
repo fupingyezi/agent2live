@@ -1,10 +1,6 @@
-import {
-  AgentRuntimeError,
-  type AgentRunStore,
-  type Clock,
-  type IdGenerator,
-  type PendingApproval
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentRunStore, type PendingApproval } from '../ports/store'
+import { type Clock, type IdGenerator } from '../ports/runtime'
 
 /** 超时轮询间隔；注入时钟与真实时间任一到达截止都会触发。 */
 const TIMEOUT_POLL_MS = 10

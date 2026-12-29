@@ -1,4 +1,4 @@
-import type { AgentUsage } from '../contracts'
+import type { AgentUsage } from '../loop/messages'
 
 /** 把 provider 上报的缓存命中输入 token 收敛到 [0, inputTokens]；未上报按 0。 */
 export function cachedInputTokensOf(usage: Pick<AgentUsage, 'inputTokens' | 'cachedInputTokens'>): number {

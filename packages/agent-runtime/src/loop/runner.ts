@@ -1,16 +1,14 @@
 import { hashCanonical, type AgentChildResultOutput, type AgentProposalOutput } from '@agent2live/contracts'
 import { effectiveMaxOutputTokens, resolveMessageBudget } from '../budget/resolve'
+import { AgentRuntimeError } from '../agent/errors'
+import { serializableMessages, type AgentMessage } from './messages'
 import {
-  AgentRuntimeError,
-  serializableMessages,
-  type AgentMessage,
   type AgentProviderCapabilities,
-  type NonPipelineAgentDefinition,
   type ProviderChatInput,
   type ProviderChatResult,
-  type ProviderToolSpec,
-  type ToolWorkflowStep
-} from '../contracts'
+  type ProviderToolSpec
+} from '../ports/provider'
+import { type NonPipelineAgentDefinition, type ToolWorkflowStep } from '../agent/definitions'
 import { resolveCompactionStrategy } from '../context/compaction-strategy'
 import { chronologicalMessages, retainedUserText } from '../context/history'
 import {
@@ -20,6 +18,7 @@ import {
   type ContextStepInput
 } from '../context/manager'
 import { compileOutputContract, type CompiledOutputContract } from '../output/contract'
+import { estimateToolTokens } from '../context/tool-budget'
 import { toolSpecOf } from '../tools/definition'
 import { applyDegradedBy, emitFinalChunk } from './final-output'
 import { requestChatWithRetry, type ChatAttemptResult } from './model-call'
@@ -44,7 +43,7 @@ import {
   startSlot,
   type RuntimeMediaTracker
 } from './tool-batch'
-import { cancelled, checkpointBody, messageBudgetOf, type LoopInput, type LoopOutcome } from './types'
+import { cancelled, checkpointBody, messageBudgetOf, type AgentState, type LoopOutcome } from './types'
 
 /** 输出被截断后的自动续写次数上限。 */
 const DEFAULT_OUTPUT_CONTINUATIONS = 3
@@ -67,7 +66,7 @@ interface WorkflowStepResult {
 
 /** 串行执行单个声明步骤：参数校验/授权失败按拒绝结果回填，执行超时保留 unknownOutcome 语义。 */
 async function runWorkflowStep(
-  input: LoopInput,
+  input: AgentState,
   step: ToolWorkflowStep,
   stepIndex: number
 ): Promise<WorkflowStepResult> {
@@ -120,7 +119,7 @@ function workflowOutputOf(
 }
 
 /** 工作流最终输出只来自最后一步工具结果；完成守卫在 schema 通过后执行，拒绝时不产出 proposal。 */
-async function finalizeWorkflow(input: LoopInput, lastOutput: unknown): Promise<LoopOutcome> {
+async function finalizeWorkflow(input: AgentState, lastOutput: unknown): Promise<LoopOutcome> {
   const validated = input.definition.outputSchema.safeParse(lastOutput)
   if (!validated.success) {
     await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_SCHEMA_INVALID', retryable: false })
@@ -136,7 +135,7 @@ async function finalizeWorkflow(input: LoopInput, lastOutput: unknown): Promise<
 }
 
 /** 工作流按声明顺序串行执行，前一步失败立即终止；最终输出只由最后一步工具结果产生。 */
-async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
+async function runToolWorkflow(input: AgentState): Promise<LoopOutcome> {
   const steps = input.definition.toolWorkflow ?? []
   let lastOutput: unknown = null
   for (const step of steps) {
@@ -155,7 +154,7 @@ async function runToolWorkflow(input: LoopInput): Promise<LoopOutcome> {
 
 /** 预算耗尽的统一失败收敛：先落带账本快照的 budget.exhausted，再落 error。 */
 async function failBudgetExhausted(
-  input: LoopInput,
+  input: AgentState,
   status: Extract<BudgetStatus, { stage: 'exhausted' }>
 ): Promise<LoopOutcome> {
   const code = budgetErrorCode(status.reason)
@@ -182,7 +181,7 @@ interface LoopResources {
 
 /** 循环期间的累积状态：历史、持久 seq 映射、媒体追踪、压缩管理器与续写/修复计数。 */
 interface ModelLoopState {
-  input: LoopInput
+  agent: AgentState
   provider: { connectionId: string; modelId: string }
   resources: LoopResources
   history: AgentMessage[]
@@ -199,6 +198,7 @@ interface ModelLoopState {
 
 /** 单步装配结果：当前步输入、模型可见上下文和本步生效的预算提醒。 */
 interface StepContext {
+  toolSpecs: ProviderToolSpec[]
   stepInput: {
     steers: string[]
     injected: string[]
@@ -234,7 +234,7 @@ interface TurnRequest {
 
 /** 能力协商与上下文预算只解析一次，后续步骤共享同一份契约和预算口径。 */
 async function resolveLoopResources(
-  input: LoopInput,
+  input: AgentState,
   provider: { connectionId: string; modelId: string }
 ): Promise<LoopResources> {
   const outputContract =
@@ -259,7 +259,7 @@ async function resolveLoopResources(
 
 /** ContextManager 持有历史/seq 映射与预算对象的引用，摘要和折叠直接作用于循环累积状态。 */
 function createLoopContextManager(
-  input: LoopInput,
+  input: AgentState,
   provider: { connectionId: string; modelId: string },
   resources: LoopResources,
   state: Pick<ModelLoopState, 'history' | 'toolResultSeqs' | 'assistantSeqs' | 'messageEventSeq'>
@@ -294,7 +294,7 @@ function createLoopContextManager(
 
 /** 初始化本 run 的历史副本与持久 seq 映射；origin map 让后续压缩事件能记录来源事件定位。 */
 function createModelLoopState(
-  input: LoopInput,
+  input: AgentState,
   provider: { connectionId: string; modelId: string },
   resources: LoopResources
 ): ModelLoopState {
@@ -304,14 +304,14 @@ function createModelLoopState(
   const toolResultSeqs = new Map(input.initialToolResultSeqs ?? [])
   const messageEventSeq = new WeakMap<AgentMessage, number>()
   const assistantSeqs = new Map<number, AgentMessage>(input.initialAssistantSeqs)
-  const stateInput: LoopInput = {
+  const stateInput: AgentState = {
     ...input,
     capabilities: resources.capabilities,
     messageBudgetTokens: resources.messageBudgetTokens,
     messageEventSeq
   }
   const baseState = {
-    input: stateInput,
+    agent: stateInput,
     provider,
     resources,
     history,
@@ -334,7 +334,7 @@ function createModelLoopState(
 async function prepareStep(
   state: ModelLoopState
 ): Promise<{ kind: 'outcome'; outcome: LoopOutcome } | { kind: 'ok'; step: StepContext }> {
-  const input = state.input
+  const input = state.agent
   input.budget.advanceStep()
   const budgetStatus = input.budget.status()
   if (budgetStatus.stage === 'exhausted') {
@@ -353,7 +353,11 @@ async function prepareStep(
   // 预算提醒只随步注入模型上下文，不改变工具可见性或检查点计数。
   const budgetReminder = budgetReminderSection({ status: budgetStatus })
   // 压缩先于边界检查点：检查点链尾落在压缩事件之后，按它恢复得到同一份历史。
-  const compactedAtStep = await state.contextManager.compactAtStep()
+  const toolSpecs = input.registry
+    .listFor(input.allowedTools ?? input.definition.allowedTools)
+    .map(toolSpecOf)
+  const toolTokens = estimateToolTokens(toolSpecs)
+  const compactedAtStep = await state.contextManager.compactAtStep(toolTokens)
   if (!compactedAtStep.ok) {
     await input.emitter.emit({ kind: 'error', code: compactedAtStep.code, retryable: false })
     return { kind: 'outcome', outcome: { status: 'failed', code: compactedAtStep.code } }
@@ -364,6 +368,7 @@ async function prepareStep(
   await input.emitter.emit({ kind: 'status', phase: 'thinking', stepIndex })
   const mediaSection = runtimeMediaSection(state.runtimeMedia.latest())
   const assembledResult = await state.contextManager.assembleStep({
+    toolTokens,
     steers: stepInput.steers,
     injected: stepInput.injected,
     ...(mediaSection === null ? {} : { runtimeMedia: mediaSection }),
@@ -381,7 +386,7 @@ async function prepareStep(
   }
   return {
     kind: 'ok',
-    step: { stepInput, stepIndex, assembled: assembledResult.assembled, budgetReminder }
+    step: { toolSpecs, stepInput, stepIndex, assembled: assembledResult.assembled, budgetReminder }
   }
 }
 
@@ -397,7 +402,7 @@ async function emitStepUserMessage(
   ordered: ReturnType<typeof chronologicalMessages>,
   retainedText: string | undefined
 ): Promise<number> {
-  const input = state.input
+  const input = state.agent
   const userMessage = ordered.user
   const source = messageSource(step.stepInput)
   const sessionUserText = source === 'input' ? (input.sessionUserText?.trim() ?? '') : ''
@@ -430,10 +435,8 @@ async function emitStepUserMessage(
 
 /** 组装工具清单、请求格式与 hash；user 事件发出后再取 seq，确保后续上下文消息能回链到该事件。 */
 async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<TurnRequest> {
-  const input = state.input
-  const toolSpecs = input.registry
-    .listFor(input.allowedTools ?? input.definition.allowedTools)
-    .map(toolSpecOf)
+  const input = state.agent
+  const toolSpecs = step.toolSpecs
   const toolSchemaHash = hashCanonical(toolSpecs)
   const systemHash = hashCanonical(input.definition.systemPrompt)
   const responseFormat = responseFormatOf()
@@ -478,10 +481,10 @@ function requestTurnChat(
   step: StepContext,
   turn: TurnRequest
 ): Promise<ChatAttemptResult> {
-  return requestChatWithRetry(state.input, {
-    runId: state.input.runId,
+  return requestChatWithRetry(state.agent, {
+    runId: state.agent.runId,
     stepIndex: step.stepIndex,
-    definitionId: state.input.definition.id,
+    definitionId: state.agent.definition.id,
     connectionId: state.provider.connectionId,
     modelId: state.provider.modelId,
     messages: [...turn.ordered.system, ...turn.ordered.conversation],
@@ -512,7 +515,7 @@ function appendContextUser(
 async function handleContextOverflow(state: ModelLoopState, turn: TurnRequest): Promise<LoopOutcome | null> {
   const overflow = await state.contextManager.compactAfterOverflow()
   if (!overflow.ok) {
-    await state.input.emitter.emit({ kind: 'error', code: overflow.code, retryable: false })
+    await state.agent.emitter.emit({ kind: 'error', code: overflow.code, retryable: false })
     return { status: 'failed', code: overflow.code }
   }
   appendContextUser(state, turn.userMessage, turn.retainedText, turn.emittedUserSeq)
@@ -525,7 +528,7 @@ async function recordUsage(
   response: ProviderChatResult,
   assembled: AssembledLoopContext
 ): Promise<LoopOutcome | null> {
-  const input = state.input
+  const input = state.agent
   input.budget.resetCompactionFailures()
   input.budget.chargeUsage(response.usage)
   state.contextManager.observeUsage(response.usage, assembled.estimatedTokens)
@@ -547,7 +550,7 @@ async function continueAfterLength(
   turn: TurnRequest,
   response: ProviderChatResult
 ): Promise<LoopOutcome | null> {
-  const input = state.input
+  const input = state.agent
   if (state.outputContinuations >= DEFAULT_OUTPUT_CONTINUATIONS) {
     await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
     return { status: 'failed', code: 'AGENT_OUTPUT_TRUNCATED' }
@@ -598,7 +601,7 @@ async function handleToolCallsTurn(
   state.messageEventSeq.set(assistant, emittedAssistantSeq)
   state.assistantSeqs.set(emittedAssistantSeq, assistant)
   return runToolBatches(
-    state.input,
+    { ...state.agent, allowedTools: turn.toolSpecs.map((tool) => tool.name) },
     toolCalls,
     step.stepIndex,
     state.history,
@@ -617,7 +620,7 @@ async function repairRejectedOutput(
   emittedAssistantSeq: number,
   parsed: Extract<Awaited<ReturnType<typeof parseFinalOutput>>, { ok: false }>
 ): Promise<LoopOutcome | null> {
-  const input = state.input
+  const input = state.agent
   const maxOutputRepairs = input.definition.outputRepairAttempts ?? 1
   if (parsed.issues.some((issue) => issue.code === 'invalid_json') && outputLooksTruncated(responseText)) {
     await input.emitter.emit({ kind: 'error', code: 'AGENT_OUTPUT_TRUNCATED', retryable: false })
@@ -659,7 +662,7 @@ async function finalizeModelOutput(
   state: ModelLoopState,
   output: Extract<Awaited<ReturnType<typeof parseFinalOutput>>, { ok: true }>['output']
 ): Promise<LoopOutcome> {
-  const input = state.input
+  const input = state.agent
   // 守卫只在 schema/动态 guard 已通过后运行：拒绝时不产生 proposal/child result。
   const guard = await evaluateCompletionGuard(input)
   if (!guard.ok) return { status: 'failed', code: guard.code }
@@ -688,11 +691,11 @@ async function handleFinalText(
   emittedAssistantSeq: number
 ): Promise<LoopOutcome | null> {
   const parsed = await parseFinalOutput(
-    state.input.definition,
+    state.agent.definition,
     responseText,
-    state.input.isChild,
-    state.input.snapshot,
-    state.input.completionGuard !== undefined
+    state.agent.isChild,
+    state.agent.snapshot,
+    state.agent.completionGuard !== undefined
   )
   if (!parsed.ok) {
     return repairRejectedOutput(state, step, turn, responseText, emittedAssistantSeq, parsed)
@@ -707,7 +710,7 @@ async function handleModelResponse(
   turn: TurnRequest,
   response: ProviderChatResult
 ): Promise<LoopOutcome | null> {
-  const input = state.input
+  const input = state.agent
   const usageOutcome = await recordUsage(state, response, step.assembled)
   if (usageOutcome) return usageOutcome
   const finishFailure = await finishReasonFailure(input, response)
@@ -740,7 +743,7 @@ async function handleModelResponse(
 
 /** 单轮循环要么返回 run 终态，要么返回 null 让外层继续下一步；所有状态修改留在 state 中。 */
 async function runIteration(state: ModelLoopState): Promise<LoopOutcome | null> {
-  if (cancelled(state.input.signal)) return { status: 'cancelled' }
+  if (cancelled(state.agent.signal)) return { status: 'cancelled' }
   const prepared = await prepareStep(state)
   if (prepared.kind === 'outcome') return prepared.outcome
   const turn = await prepareTurn(state, prepared.step)
@@ -751,7 +754,7 @@ async function runIteration(state: ModelLoopState): Promise<LoopOutcome | null> 
 }
 
 /** model 模式每轮重新装配上下文并调用模型，直到模型给出无工具调用的结构化输出。 */
-export async function runLoop(input: LoopInput): Promise<LoopOutcome> {
+export async function runLoop(input: AgentState): Promise<LoopOutcome> {
   if (cancelled(input.signal)) return { status: 'cancelled' }
   if (input.definition.kind === 'workflow') return runToolWorkflow(input)
   if (!input.provider) return { status: 'failed', code: 'AGENT_PROVIDER_REQUIRED' }

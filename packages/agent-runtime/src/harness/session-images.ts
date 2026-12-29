@@ -1,6 +1,8 @@
 import type { AgentSessionImage } from '@agent2live/contracts'
 import { MEDIA_TOKEN_ESTIMATE } from '../context/tokens'
-import type { AgentMessage, AgentRunRecord, PersistedAgentEvent } from '../contracts'
+import type { AgentMessage } from '../loop/messages'
+import type { AgentRunRecord } from '../ports/store'
+import type { PersistedAgentEvent } from '../events/types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

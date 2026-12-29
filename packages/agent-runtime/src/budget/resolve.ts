@@ -1,4 +1,4 @@
-import type { AgentDefinitionLimits } from '../contracts'
+import type { AgentDefinitionLimits } from '../agent/definitions'
 import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 
 /** 单次请求的默认输出上限；未知模型回落到保守值。 */

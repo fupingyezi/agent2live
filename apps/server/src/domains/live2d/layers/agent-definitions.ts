@@ -38,7 +38,7 @@ import {
   type ContextSection,
   type SingleAgentDefinition
 } from '@agent2live/agent-runtime'
-import { CALCULATOR_ID } from '../../../application/tools/basic-tools'
+import { CALCULATOR_ID } from '../../../platform/agent/tool-selection'
 import {
   LAYERS_DECOMPOSE_TOOL_ID,
   LAYERS_IMPORT_PSD_TOOL_ID,

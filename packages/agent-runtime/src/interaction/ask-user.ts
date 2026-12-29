@@ -42,19 +42,17 @@ export type UserAnswers = z.infer<typeof userAnswersSchema>
 export type SuspendForUser = (input: AskUserInput) => Promise<UserAnswers>
 
 export function createAskUserTool(suspend: SuspendForUser): ToolHandle {
-  return defineTool(
-    {
-      id: 'agent.ask_user',
-      version: '1.0.0',
-      description: '向本地操作者提出结构化问题并等待回答；不能替代审批。',
-      inputSchema: askUserInputSchema,
-      outputSchema: userAnswersSchema,
-      sideEffect: 'none',
-      approval: 'never',
-      timeoutMs: 600_000,
-      maxOutputBytes: 16_384,
-      concurrency: 'exclusive'
-    },
-    (input) => suspend(input)
-  )
+  return defineTool({
+    id: 'agent.ask_user',
+    version: '1.0.0',
+    description: '向本地操作者提出结构化问题并等待回答；不能替代审批。',
+    inputSchema: askUserInputSchema,
+    outputSchema: userAnswersSchema,
+    sideEffect: 'none',
+    approval: 'never',
+    timeoutMs: 600_000,
+    maxOutputBytes: 16_384,
+    concurrency: 'exclusive',
+    execute: (input) => suspend(input)
+  })
 }

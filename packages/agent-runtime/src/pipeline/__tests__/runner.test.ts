@@ -2,14 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
 import type { AgentProposalOutput } from '@agent2live/contracts'
-import type {
-  AgentRunRecord,
-  PersistedAgentEvent,
-  PipelineAgentDefinition,
-  PipelineChildResult
-} from '../../contracts'
+import type { AgentRunRecord } from '../../ports/store'
+import type { PersistedAgentEvent } from '../../events/types'
+import type { PipelineAgentDefinition, PipelineChildResult } from '../../agent/definitions'
 import { createChunkEmitter } from '../../events/emitter'
-import type { IdGenerator } from '../../contracts'
+import type { IdGenerator } from '../../ports/runtime'
 import { readStageJournal } from '../context'
 import { runPipeline } from '../runner'
 import { createRolloutBudget } from '../../budget/rollout-budget'

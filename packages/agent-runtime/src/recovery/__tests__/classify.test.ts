@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { AgentRunStatus } from '@agent2live/contracts'
-import type { PersistedAgentEvent } from '../../contracts'
+import type { PersistedAgentEvent } from '../../events/types'
 import { defineTool, type ToolHandle, type ToolSideEffect } from '../../tools/definition'
 import { classifyInterruption, toolSideEffects } from '../classify'
 
@@ -57,21 +57,19 @@ function thrown(fn: () => unknown): unknown {
 }
 
 function tool(id: string, sideEffect: ToolSideEffect): ToolHandle {
-  return defineTool(
-    {
-      id,
-      version: '1.0.0',
-      description: id,
-      inputSchema: z.object({}),
-      outputSchema: z.object({}),
-      sideEffect,
-      approval: 'never',
-      timeoutMs: 1000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async () => ({})
-  )
+  return defineTool({
+    id,
+    version: '1.0.0',
+    description: id,
+    inputSchema: z.object({}),
+    outputSchema: z.object({}),
+    sideEffect,
+    approval: 'never',
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async () => ({})
+  })
 }
 
 describe('classifyInterruption', () => {

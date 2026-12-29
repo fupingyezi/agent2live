@@ -11768,7 +11768,8 @@
                       "web",
                       "sandbox",
                       "task",
-                      "memory"
+                      "memory",
+                      "bash"
                     ]
                   },
                   "enabled": {
@@ -41606,9 +41607,10 @@
                 "web",
                 "sandbox",
                 "task",
-                "memory"
+                "memory",
+                "bash"
               ],
-              "description": "取值：`files` 文件；`web` 联网；`sandbox` 沙箱；`task` 待办；`memory` 记忆。"
+              "description": "取值：`files` 文件；`web` 联网；`sandbox` 沙箱；`task` 待办；`memory` 记忆；`bash` Bash 命令沙箱。"
             },
             "enabled": {
               "type": "boolean"

@@ -12,7 +12,6 @@ import {
   HARNESS_BUILTIN_TOOL_IDS,
   LEASE_TTL_MS,
   createAgentHarness,
-  createSandboxTools,
   toolSideEffects,
   type AgentBaseVerifier,
   type AgentDefinition,
@@ -34,7 +33,7 @@ import {
 } from '@agent2live/agent-runtime'
 import { ProviderError } from '@agent2live/providers'
 import type { AgentDomainRegistration, AgentInvocationTracker } from '../../platform/agent/contracts'
-import { PET_BASIC_TOOLS } from '../tools/basic-tools'
+import { getAllBaseTools } from '../tools/base'
 import { AppError } from '../../platform/errors'
 import type { AssetService } from '../../platform/services/assets'
 import type { AuditService } from '../../platform/services/audit'
@@ -284,6 +283,7 @@ export function createAgentRuntime(input: {
    */
   toolFilter?: HarnessDeps['toolFilter']
   approvalPreviews?: Map<string, string>
+  baseTools?: readonly ToolHandle[]
   extraTools?: readonly ToolHandle[] | (() => readonly ToolHandle[])
 }): AgentRuntimeBundle {
   const domains = input.domains ?? []
@@ -296,7 +296,7 @@ export function createAgentRuntime(input: {
   const invocationIds = new Map<string, string>()
   const toolSource = input.toolSource ?? null
   // 运行期只有宿主注册的执行工具；启动同步会替换外部工具集合，句柄始终从同一列表派生。
-  const { hostToolHandles, toolIds } = hostTools(input.sandbox, domains)
+  const { hostToolHandles, toolIds } = hostTools(input.baseTools ?? getAllBaseTools(input.sandbox), domains)
   const extraToolsSource = input.extraTools
   const readExtraTools =
     typeof extraToolsSource === 'function'
@@ -529,9 +529,8 @@ export function createAgentRuntime(input: {
   }
 }
 
-function hostTools(sandbox: SandboxBackend, domains: readonly AgentDomainRegistration[]) {
-  const sandboxTools = createSandboxTools(sandbox)
-  const hostToolHandles: ToolHandle[] = [...sandboxTools, ...PET_BASIC_TOOLS.map(({ handle }) => handle)]
+function hostTools(baseTools: readonly ToolHandle[], domains: readonly AgentDomainRegistration[]) {
+  const hostToolHandles: ToolHandle[] = [...baseTools]
   const toolIds = new Set<string>([...hostToolHandles.map((tool) => tool.id), ...HARNESS_INJECTED_TOOL_IDS])
   for (const domain of domains) {
     for (const tool of domain.tools) {

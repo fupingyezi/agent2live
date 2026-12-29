@@ -1,5 +1,6 @@
 import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
-import { AgentRuntimeError, type PersistedAgentEvent } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type PersistedAgentEvent } from '../events/types'
 import { toolInternalsOf, type ToolHandle, type ToolSideEffect } from '../tools/definition'
 
 /** 重启后运行的中断分类：可安全继续、等待外部输入或结果不可判定。 */

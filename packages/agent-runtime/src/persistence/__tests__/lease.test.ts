@@ -7,27 +7,26 @@ import {
   createAgentHarness,
   type AgentHarness
 } from '../../harness/harness'
+import { AgentRuntimeError } from '../../agent/errors'
 import {
-  AgentRuntimeError,
   type AgentDefinition,
   type ChildAgentDefinition,
-  type PipelineAgentDefinition,
-  type AgentProviderGateway,
+  type PipelineAgentDefinition
+} from '../../agent/definitions'
+import { type AgentProviderGateway, type ProviderChatInput } from '../../ports/provider'
+import {
   type AgentRunRecord,
   type AgentRunStore,
-  type AgentSessionImage,
-  type AgentSessionMemory,
   type AgentSessionRecord,
   type AgentSkillBindingRecord,
-  type EventSink,
-  type IdGenerator,
   type NewAgentRunRecord,
   type NewAgentSessionRecord,
   type PendingApproval,
-  type PersistedAgentEvent,
-  type ProviderChatInput,
   type ToolCallRecord
-} from '../../contracts'
+} from '../../ports/store'
+import { type AgentSessionImage, type AgentSessionMemory } from '@agent2live/contracts'
+import { type EventSink, type PersistedAgentEvent } from '../../events/types'
+import { type IdGenerator } from '../../ports/runtime'
 import type { ApprovalGate } from '../../interaction/approval'
 import { verifyEventChain } from '../../replay/rebuild'
 import { defineTool, type AgentToolGateway } from '../../tools/definition'
@@ -95,38 +94,34 @@ const slowWriteDefinition: AgentDefinition = {
   limits: {}
 }
 
-const writeTool = defineTool(
-  {
-    id: 'test.lease.write',
-    version: '1.0.0',
-    description: '写入',
-    inputSchema: z.object({}),
-    outputSchema: z.object({ ok: z.boolean() }),
-    sideEffect: 'workspace-write',
-    approval: 'always',
-    timeoutMs: 1000,
-    maxOutputBytes: 1024,
-    concurrency: 'safe'
-  },
-  async () => ({ ok: true })
-)
+const writeTool = defineTool({
+  id: 'test.lease.write',
+  version: '1.0.0',
+  description: '写入',
+  inputSchema: z.object({}),
+  outputSchema: z.object({ ok: z.boolean() }),
+  sideEffect: 'workspace-write',
+  approval: 'always',
+  timeoutMs: 1000,
+  maxOutputBytes: 1024,
+  concurrency: 'safe',
+  execute: async () => ({ ok: true })
+})
 
 /** 阻塞到 run 被中止的副作用工具：让 started 事件与调用行停留在执行中。 */
 function slowWriteTool(onExecute: () => void) {
-  return defineTool(
-    {
-      id: 'test.lease.slow',
-      version: '1.0.0',
-      description: '慢速副作用工具',
-      inputSchema: z.object({}),
-      outputSchema: z.object({ ok: z.boolean() }),
-      sideEffect: 'workspace-write',
-      approval: 'never',
-      timeoutMs: 600_000,
-      maxOutputBytes: 1024,
-      concurrency: 'exclusive'
-    },
-    async (_input, context) => {
+  return defineTool({
+    id: 'test.lease.slow',
+    version: '1.0.0',
+    description: '慢速副作用工具',
+    inputSchema: z.object({}),
+    outputSchema: z.object({ ok: z.boolean() }),
+    sideEffect: 'workspace-write',
+    approval: 'never',
+    timeoutMs: 600_000,
+    maxOutputBytes: 1024,
+    concurrency: 'exclusive',
+    execute: async (_input, context) => {
       onExecute()
       await new Promise<never>((_resolve, reject) => {
         if (context.signal.aborted) {
@@ -139,7 +134,7 @@ function slowWriteTool(onExecute: () => void) {
       })
       throw new Error('unreachable')
     }
-  )
+  })
 }
 
 function slowWriteGateway(): AgentProviderGateway {

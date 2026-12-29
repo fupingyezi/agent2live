@@ -65,21 +65,19 @@ function fakeSandbox(): SandboxBackend {
 }
 
 function fakeDomainTool(id = 'test.domain.tool'): ToolHandle {
-  return defineTool(
-    {
-      id,
-      version: '1.0.0',
-      description: 'domain tool',
-      inputSchema: z.object({}),
-      outputSchema: z.object({ ok: z.boolean() }),
-      sideEffect: 'none',
-      approval: 'never',
-      timeoutMs: 1000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async () => ({ ok: true })
-  )
+  return defineTool({
+    id,
+    version: '1.0.0',
+    description: 'domain tool',
+    inputSchema: z.object({}),
+    outputSchema: z.object({ ok: z.boolean() }),
+    sideEffect: 'none',
+    approval: 'never',
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async () => ({ ok: true })
+  })
 }
 
 function fakeDomainDefinition(overrides: Record<string, unknown> = {}): AgentDefinition {
@@ -1161,23 +1159,21 @@ describe('createAgentRuntime domain composition', () => {
   })
 })
 
-const appErrorTool = defineTool(
-  {
-    id: 'test.apperror.tool',
-    version: '1.0.0',
-    description: 'throws a host AppError',
-    inputSchema: z.object({}),
-    outputSchema: z.object({}),
-    sideEffect: 'none',
-    approval: 'never',
-    timeoutMs: 1000,
-    maxOutputBytes: 1024,
-    concurrency: 'safe'
-  },
-  async () => {
+const appErrorTool = defineTool({
+  id: 'test.apperror.tool',
+  version: '1.0.0',
+  description: 'throws a host AppError',
+  inputSchema: z.object({}),
+  outputSchema: z.object({}),
+  sideEffect: 'none',
+  approval: 'never',
+  timeoutMs: 1000,
+  maxOutputBytes: 1024,
+  concurrency: 'safe',
+  execute: async () => {
     throw new AppError('LAYER_OPERATION_INVALID', { detail: 'mask too small', secret: 'raw' })
   }
-)
+})
 
 const appErrorDefinition: AgentDefinition = {
   id: 'test.apperror.agent',

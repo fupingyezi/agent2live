@@ -1,14 +1,11 @@
 import { SESSION_MEMORY_LIMITS, type AgentSessionImage, type AgentSessionMemory } from '@agent2live/contracts'
-import {
-  AgentRuntimeError,
-  type AgentDefinition,
-  type AgentMessage,
-  type AgentRunRecord,
-  type AgentRunStore,
-  type ContextTruncation,
-  type MediaResolver,
-  type PersistedAgentEvent
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentDefinition } from '../agent/definitions'
+import { type AgentMessage } from '../loop/messages'
+import { type AgentRunRecord, type AgentRunStore } from '../ports/store'
+import { type ContextTruncation } from '../context/types'
+import { type MediaResolver } from '../ports/runtime'
+import { type PersistedAgentEvent } from '../events/types'
 import {
   MEDIA_TOKEN_ESTIMATE,
   SESSION_COMPACT_RATIO,

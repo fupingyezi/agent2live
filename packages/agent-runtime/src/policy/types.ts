@@ -1,6 +1,6 @@
 import type { PermissionCapability, PermissionDecision } from '@agent2live/contracts'
 import type { ToolApproval, ToolSideEffect } from '../tools/definition'
-import type { AgentDefinition } from './definitions'
+import type { AgentDefinition } from '../agent/definitions'
 
 /** 宿主解析出的资源绑定：资源自身与它所属的根 scope，baseHash 是宿主读取的当前状态。 */
 export interface ScopeBinding {
@@ -46,6 +46,7 @@ export interface PolicyContext {
     id: string
     sideEffect: ToolSideEffect
     approval: ToolApproval
+    requiresApproval?: boolean
     scope?: ToolScope
   }
   /** 调用方先执行 tool.scope.resolveBinding；解析抛错时传 null。 */

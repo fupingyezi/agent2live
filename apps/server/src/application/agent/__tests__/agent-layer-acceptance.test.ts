@@ -133,21 +133,19 @@ describe('agent layer static invariants', () => {
 })
 
 // 工作流定义不调用 Provider，输出即最后一步的工具结果；模型定义用固定响应覆盖用量证据。
-const echoTool = defineTool(
-  {
-    id: 'acceptance.echo',
-    version: '1.0.0',
-    description: 'returns a fixed result',
-    inputSchema: z.object({}).strict(),
-    outputSchema: z.object({ ok: z.boolean() }).strict(),
-    sideEffect: 'none',
-    approval: 'never',
-    timeoutMs: 5_000,
-    maxOutputBytes: 1024,
-    concurrency: 'safe'
-  },
-  async () => ({ ok: true })
-)
+const echoTool = defineTool({
+  id: 'acceptance.echo',
+  version: '1.0.0',
+  description: 'returns a fixed result',
+  inputSchema: z.object({}).strict(),
+  outputSchema: z.object({ ok: z.boolean() }).strict(),
+  sideEffect: 'none',
+  approval: 'never',
+  timeoutMs: 5_000,
+  maxOutputBytes: 1024,
+  concurrency: 'safe',
+  execute: async () => ({ ok: true })
+})
 
 const workflowDefinition: AgentDefinition = {
   id: 'acceptance.workflow',

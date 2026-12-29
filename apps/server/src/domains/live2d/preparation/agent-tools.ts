@@ -119,22 +119,20 @@ export function createPreparationBoardToolHandles(input: {
       }
     }
   })
-  const generate = defineTool(
-    {
-      id: LIVE2D_BOARD_GENERATE_TOOL_ID,
-      version: LIVE2D_PREPARATION_AGENT_TOOL_VERSION,
-      description: '按冻结的角色板提示词生成单角色主视图与角色板参考图。',
-      inputSchema: live2dBoardGenerateInputSchema,
-      outputSchema: live2dBoardGenerationSchema,
-      sideEffect: 'external',
-      approval: 'never',
-      capabilities: ['network'],
-      scope,
-      timeoutMs: 900_000,
-      maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,
-      concurrency: 'exclusive'
-    },
-    async (value, context) => input.generate(value, { runId: context.runId, signal: context.signal })
-  )
+  const generate = defineTool({
+    id: LIVE2D_BOARD_GENERATE_TOOL_ID,
+    version: LIVE2D_PREPARATION_AGENT_TOOL_VERSION,
+    description: '按冻结的角色板提示词生成单角色主视图与角色板参考图。',
+    inputSchema: live2dBoardGenerateInputSchema,
+    outputSchema: live2dBoardGenerationSchema,
+    sideEffect: 'external',
+    approval: 'never',
+    capabilities: ['network'],
+    scope,
+    timeoutMs: 900_000,
+    maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,
+    concurrency: 'exclusive',
+    execute: async (value, context) => input.generate(value, { runId: context.runId, signal: context.signal })
+  })
   return [generate]
 }

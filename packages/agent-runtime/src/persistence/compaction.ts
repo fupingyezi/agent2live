@@ -1,5 +1,5 @@
 import { autoCompactThresholdTokens, estimateHistoryTokens } from '../context/tokens'
-import type { AgentMessage } from '../contracts'
+import type { AgentMessage } from '../loop/messages'
 
 /** 保留原文的最近工具结果条数；更早的结果折叠为占位文本。 */
 export const COMPACTION_KEEP_RECENT = 4

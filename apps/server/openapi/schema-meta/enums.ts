@@ -77,12 +77,13 @@ export const enumValueMeanings: Record<string, Record<string, string>> = {
     'artwork.prompt.suggestion': '提示词助手',
     'live2d.layers.optimize': '图层优化'
   },
-  'files|web|sandbox|task|memory': {
+  'files|web|sandbox|task|memory|bash': {
     files: '文件',
     web: '联网',
     sandbox: '沙箱',
     task: '待办',
-    memory: '记忆'
+    memory: '记忆',
+    bash: 'Bash 命令沙箱'
   },
   'pet|project|debug': { pet: '桌宠', project: '立绘项目', debug: '调试会话' },
   'open|done|cancelled': { open: '待办', done: '已完成', cancelled: '已取消' },

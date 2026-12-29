@@ -1,14 +1,14 @@
+import type { AgentChildTerminalStatus } from '../events/chunks'
+import type { AgentRunRecord } from '../ports/store'
+import type { PersistedAgentEvent } from '../events/types'
 import type {
-  AgentChildTerminalStatus,
-  AgentRunRecord,
-  PersistedAgentEvent,
   PipelineAgentDefinition,
   PipelineChildDelivery,
   PipelineChildResult
-} from '../contracts'
+} from '../agent/definitions'
 import type { RolloutBudget } from '../budget/rollout-budget'
 import type { ChunkEmitter } from '../events/emitter'
-import type { Clock } from '../contracts'
+import type { Clock } from '../ports/runtime'
 import type { CompletionGuardResult, LoopOutcome } from '../loop/engine'
 
 /** 子 run 只接收冻结任务与上下文；slotId 在一个 pipeline 内唯一并形成幂等键。 */

@@ -226,22 +226,20 @@ export function createCustomToolService(options: CustomToolServiceOptions): Cust
       if (!converted.ok) {
         throw new AppError('REQUEST_INVALID', { reason: converted.reason })
       }
-      return defineTool(
-        {
-          id: `custom.${manifest.id}`,
-          version: manifest.version,
-          description: manifest.description,
-          inputSchema: converted.schema,
-          outputSchema: z.unknown(),
-          parametersJson: converted.parametersJson,
-          sideEffect: manifest.sideEffect,
-          approval: manifest.approval,
-          capabilities: ['network'],
-          timeoutMs: manifest.execution.timeoutMs,
-          maxOutputBytes: MAX_OUTPUT_BYTES,
-          concurrency: 'exclusive'
-        },
-        async (input, context) => {
+      return defineTool({
+        id: `custom.${manifest.id}`,
+        version: manifest.version,
+        description: manifest.description,
+        inputSchema: converted.schema,
+        outputSchema: z.unknown(),
+        parametersJson: converted.parametersJson,
+        sideEffect: manifest.sideEffect,
+        approval: manifest.approval,
+        capabilities: ['network'],
+        timeoutMs: manifest.execution.timeoutMs,
+        maxOutputBytes: MAX_OUTPUT_BYTES,
+        concurrency: 'exclusive',
+        execute: async (input, context) => {
           const headers: Record<string, string> = {}
           for (const [name, reference] of Object.entries(manifest.execution.headers)) {
             headers[name] = await secrets.resolve(reference.slice('secret:'.length))
@@ -281,7 +279,7 @@ export function createCustomToolService(options: CustomToolServiceOptions): Cust
             clearTimeout(timer)
           }
         }
-      )
+      })
     })
   }
 

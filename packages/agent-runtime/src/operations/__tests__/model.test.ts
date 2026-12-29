@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { createAgentOperation, updateAgentOperation } from '../model'
+import { agentOperationDtoSchema, agentOperationKindSchema } from '@agent2live/contracts'
+import { AGENT_OPERATION_KINDS, createAgentOperation, updateAgentOperation } from '../model'
 import { operationPresentation } from '../presentation'
 
 function operation() {
@@ -22,6 +23,11 @@ function operation() {
 }
 
 describe('AgentOperation', () => {
+  it('shares the wire operation kinds including delegation', () => {
+    expect(AGENT_OPERATION_KINDS).toEqual(agentOperationKindSchema.options)
+    expect(agentOperationDtoSchema.parse({ ...operation(), kind: 'delegate' }).kind).toBe('delegate')
+  })
+
   it('increments revision for every update without mutating the prior snapshot', () => {
     const initial = operation()
     const running = updateAgentOperation(initial, { status: 'running' })

@@ -1,66 +1,21 @@
-export const AGENT_OPERATION_KINDS = [
-  'read',
-  'edit',
-  'delete',
-  'move',
-  'search',
-  'execute',
-  'think',
-  'fetch',
-  'other'
-] as const
+import {
+  agentOperationKindSchema,
+  agentOperationStatusSchema,
+  type AgentOperationContentDto,
+  type AgentOperationDto,
+  type AgentOperationKindDto,
+  type AgentOperationStatusDto
+} from '@agent2live/contracts'
 
-export type AgentOperationKind = (typeof AGENT_OPERATION_KINDS)[number]
-
-export const AGENT_OPERATION_STATUSES = [
-  'streaming-input',
-  'pending',
-  'running',
-  'waiting-approval',
-  'waiting-user',
-  'completed',
-  'failed',
-  'cancelled'
-] as const
-
-export type AgentOperationStatus = (typeof AGENT_OPERATION_STATUSES)[number]
-
-export type AgentOperationContent =
-  | { type: 'text'; text: string; format: 'plain' | 'markdown' }
-  | { type: 'terminal'; command: string; output: string | null; exitCode: number | null }
-  | {
-      type: 'code'
-      filename: string | null
-      language: string | null
-      text: string | null
-      showSource: boolean
-    }
-  | { type: 'diff'; path: string; oldText: string | null; newText: string }
-  | { type: 'image'; assetId: string | null; mimeType: string | null; filename: string | null }
-  | { type: 'file'; assetId: string | null; mimeType: string | null; filename: string | null }
-
-export interface AgentOperationLocation {
-  path: string
-  line: number | null
-  column: number | null
-}
-
-export interface AgentOperation {
-  readonly id: string
-  readonly runId: string
-  readonly turnIndex: number
-  readonly stepIndex: number
-  readonly parentOperationId: string | null
-  readonly kind: AgentOperationKind
-  readonly status: AgentOperationStatus
-  readonly title: string
-  readonly subtitle: string | null
+export const AGENT_OPERATION_KINDS = agentOperationKindSchema.options
+export const AGENT_OPERATION_STATUSES = agentOperationStatusSchema.options
+export type AgentOperationKind = AgentOperationKindDto
+export type AgentOperationStatus = AgentOperationStatusDto
+export type AgentOperationContent = AgentOperationContentDto
+export type AgentOperationLocation = AgentOperationDto['locations'][number]
+export type AgentOperation = Readonly<Omit<AgentOperationDto, 'content' | 'locations'>> & {
   readonly content: readonly AgentOperationContent[]
   readonly locations: readonly AgentOperationLocation[]
-  readonly revision: number
-  readonly startedAt: number | null
-  readonly endedAt: number | null
-  readonly errorCode: string | null
 }
 
 export type CreateAgentOperationInput = Omit<AgentOperation, 'revision'>

@@ -152,22 +152,20 @@ function rigDocumentScope(
 }
 
 function createRigValidateTool(input: RigAgentToolDeps): ToolHandle {
-  return defineTool(
-    {
-      id: RIG_VALIDATE_TOOL_ID,
-      version: LIVE2D_RIG_AGENT_TOOL_VERSION,
-      description:
-        '校验类型化绑定操作是否可应用：返回 block（非法范围、重复 id、未知图层、父链环、AI 修改 binder state 等）与 warning（目标部件范围外、文档质量提示）；不写文档、不落候选。',
-      inputSchema: rigValidateInputSchema,
-      outputSchema: rigValidateResultSchema,
-      sideEffect: 'read',
-      approval: 'never',
-      scope: rigDocumentScope(input, RIG_VALIDATE_TOOL_ID),
-      timeoutMs: READ_TIMEOUT_MS,
-      maxOutputBytes: READ_MAX_OUTPUT_BYTES,
-      concurrency: 'safe'
-    },
-    async (value, context) => {
+  return defineTool({
+    id: RIG_VALIDATE_TOOL_ID,
+    version: LIVE2D_RIG_AGENT_TOOL_VERSION,
+    description:
+      '校验类型化绑定操作是否可应用：返回 block（非法范围、重复 id、未知图层、父链环、AI 修改 binder state 等）与 warning（目标部件范围外、文档质量提示）；不写文档、不落候选。',
+    inputSchema: rigValidateInputSchema,
+    outputSchema: rigValidateResultSchema,
+    sideEffect: 'read',
+    approval: 'never',
+    scope: rigDocumentScope(input, RIG_VALIDATE_TOOL_ID),
+    timeoutMs: READ_TIMEOUT_MS,
+    maxOutputBytes: READ_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    execute: async (value, context) => {
       const document = input.documents.get(value.documentId)
       if (document.kind !== 'rig') {
         throw new AppError('REQUEST_INVALID', { reason: 'rig.validate requires a rig document' })
@@ -201,7 +199,7 @@ function createRigValidateTool(input: RigAgentToolDeps): ToolHandle {
         issues: evaluation.issues
       }
     }
-  )
+  })
 }
 
 /**
@@ -209,49 +207,45 @@ function createRigValidateTool(input: RigAgentToolDeps): ToolHandle {
  * 两者都不写入绑定文档；候选写入发生在运行收尾阶段，用户接受后才进入文档历史。
  */
 export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly ToolHandle[] {
-  const readState = defineTool(
-    {
-      id: RIG_READ_STATE_TOOL_ID,
-      version: LIVE2D_RIG_AGENT_TOOL_VERSION,
-      description: '读取绑定工程的参数、网格位置、父变形器、部件与图层兼容性。',
-      inputSchema: rigReadStateInputSchema,
-      outputSchema: rigStateSummarySchema,
-      sideEffect: 'read',
-      approval: 'never',
-      scope: rigDocumentScope(input, RIG_READ_STATE_TOOL_ID),
-      timeoutMs: READ_TIMEOUT_MS,
-      maxOutputBytes: READ_MAX_OUTPUT_BYTES,
-      concurrency: 'safe'
-    },
-    async (value, context) => {
+  const readState = defineTool({
+    id: RIG_READ_STATE_TOOL_ID,
+    version: LIVE2D_RIG_AGENT_TOOL_VERSION,
+    description: '读取绑定工程的参数、网格位置、父变形器、部件与图层兼容性。',
+    inputSchema: rigReadStateInputSchema,
+    outputSchema: rigStateSummarySchema,
+    sideEffect: 'read',
+    approval: 'never',
+    scope: rigDocumentScope(input, RIG_READ_STATE_TOOL_ID),
+    timeoutMs: READ_TIMEOUT_MS,
+    maxOutputBytes: READ_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    execute: async (value, context) => {
       const summary = readRigStateSummary(input.documents, value)
       const project = parseRigState(input.documents.get(value.documentId)).psd2live
       if (project && input.previews.readMeshes)
         summary.meshes = await input.previews.readMeshes(project.sha256, context.signal)
       return summary
     }
-  )
+  })
 
   // 预览只读隔离工程，既不创建候选也不写绑定文档，因此不需要审批。
-  const previewProposals = defineTool(
-    {
-      id: RIG_PREVIEW_PROPOSALS_TOOL_ID,
-      version: LIVE2D_RIG_AGENT_TOOL_VERSION,
-      description: '在隔离 PSD2Live 工程中渲染绑定操作的前后预览并登记图片资产。',
-      inputSchema: rigPreviewProposalsInputSchema,
-      outputSchema: rigPreviewProposalsResultSchema,
-      sideEffect: 'read',
-      approval: 'never',
-      scope: rigDocumentScope(input, RIG_PREVIEW_PROPOSALS_TOOL_ID, (value) =>
-        validatePreviewInput(input.documents, value, RIG_PREVIEW_PROPOSALS_TOOL_ID)
-      ),
-      timeoutMs: PREVIEW_TIMEOUT_MS,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      // 前后图是绑定候选的视觉证据；不声明 mediaOutputs 时模型只能看到资产 id。
-      mediaOutputs: (output) => previewMedia(input.assets, output)
-    },
-    async (value, context) => {
+  const previewProposals = defineTool({
+    id: RIG_PREVIEW_PROPOSALS_TOOL_ID,
+    version: LIVE2D_RIG_AGENT_TOOL_VERSION,
+    description: '在隔离 PSD2Live 工程中渲染绑定操作的前后预览并登记图片资产。',
+    inputSchema: rigPreviewProposalsInputSchema,
+    outputSchema: rigPreviewProposalsResultSchema,
+    sideEffect: 'read',
+    approval: 'never',
+    scope: rigDocumentScope(input, RIG_PREVIEW_PROPOSALS_TOOL_ID, (value) =>
+      validatePreviewInput(input.documents, value, RIG_PREVIEW_PROPOSALS_TOOL_ID)
+    ),
+    timeoutMs: PREVIEW_TIMEOUT_MS,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    // 前后图是绑定候选的视觉证据；不声明 mediaOutputs 时模型只能看到资产 id。
+    mediaOutputs: (output) => previewMedia(input.assets, output),
+    execute: async (value, context) => {
       const document = input.documents.get(value.documentId)
       if (document.kind !== 'rig') {
         throw new AppError('REQUEST_INVALID', { reason: 'rig.preview_proposals requires a rig document' })
@@ -274,7 +268,7 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
         previewUrls: rendered.previewUrls.slice(0, 8)
       }
     }
-  )
+  })
 
   return [readState, previewProposals, createRigValidateTool(input)]
 }

@@ -11,12 +11,10 @@ import {
 } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
-  HARNESS_BUILTIN_TOOL_IDS,
-  SANDBOX_APPEND_SCRIPT_TOOL_ID,
-  SANDBOX_EXECUTE_TOOL_ID,
   SKILL_TOOL_IDS,
   type SandboxBackend,
-  type SkillStore
+  type SkillStore,
+  type ToolHandle
 } from '@agent2live/agent-runtime'
 import { createLogger } from '@agent2live/logging'
 import type { Clock } from '../platform/services/clock'
@@ -66,7 +64,7 @@ import { assertValidAgentCatalog, collectAgentDefinitions } from '../application
 import { createFileArtifactStore } from '../application/agent/artifacts'
 import { PET_BUILTIN_AGENTS } from '../application/agent/builtins'
 import { createExternalAgentService, type ExternalAgentService } from '../application/agent/external-agents'
-import { PET_BASIC_TOOL_IDS } from '../application/tools/basic-tools'
+import { getAllBaseTools, getHostToolIds, createWebResearch } from '../application/tools/base'
 import { utilitiesSource } from '../application/tools/utilities'
 import { createMcpClientFactory } from '../application/mcp/client'
 import {
@@ -77,11 +75,9 @@ import {
 import { createDiskSkillStore, type DiskSkillStore } from '../application/skills/store'
 import { createSkillInstaller, type SkillInstaller } from '../application/skills/installer'
 import { FileGrantService } from '../platform/services/file-grants'
-import { createFileTools } from '../application/tools/files'
-import { createWebResearch } from '../application/tools/web'
 import { createToolSettings } from '../application/tools/tool-settings'
 import { UserTaskService, USER_TASK_JOB_TYPE } from '../application/tools/user-tasks'
-import { createUserTaskTools } from '../application/tools/user-task-tools'
+import { SandboxShell } from '@agent2live/sandbox-runtime'
 import { createMacSandboxManager } from '../application/sandbox/manager'
 import { createExtensionManagementService, type ExtensionManagementService } from '../application/extensions'
 import { createCustomToolService, type CustomToolService } from '../application/extensions/custom-tools'
@@ -336,16 +332,12 @@ function isPsdRejection(error: unknown): boolean {
 
 function validateDomains(
   agentDomains: Parameters<typeof collectAgentDefinitions>[0],
-  moreTools: readonly { id: string }[]
+  baseTools: readonly ToolHandle[]
 ) {
   return assertValidAgentCatalog({
     definitions: collectAgentDefinitions(agentDomains),
     toolIds: [
-      SANDBOX_APPEND_SCRIPT_TOOL_ID,
-      SANDBOX_EXECUTE_TOOL_ID,
-      ...HARNESS_BUILTIN_TOOL_IDS,
-      ...PET_BASIC_TOOL_IDS,
-      ...moreTools.map((tool) => tool.id),
+      ...getHostToolIds(baseTools),
       ...agentDomains.flatMap((domain) => domain.tools.map((tool) => tool.id))
     ],
     skillToolIds: SKILL_TOOL_IDS
@@ -361,6 +353,7 @@ function createAssistantServices(
   idempotency: IdempotencyService
 ) {
   const { db, clock } = deps
+  const bash = new SandboxShell()
   const webResearch = createWebResearch({ db, toolSource })
   const userTasks = new UserTaskService({ db, clock, idempotency })
   const toolSettings = createToolSettings({
@@ -368,10 +361,16 @@ function createAssistantServices(
     files: fileGrants,
     web: webResearch,
     sandbox,
+    bash,
     permission: (key) => permissions.decisionOf(key)
   })
-  const moreTools = [...createFileTools(fileGrants), ...webResearch.tools, ...createUserTaskTools(userTasks)]
-  return { webResearch, userTasks, toolSettings, moreTools }
+  const baseTools = getAllBaseTools(sandbox, {
+    files: fileGrants,
+    tasks: userTasks,
+    web: webResearch.tools,
+    shell: bash
+  })
+  return { webResearch, userTasks, toolSettings, baseTools }
 }
 
 function createExternalTasks(deps: ExternalTaskServiceDeps): ExternalTaskService {
@@ -736,7 +735,7 @@ export function createServices(deps: ServiceDeps): Services {
     characters,
     briefs
   })
-  const { webResearch, userTasks, toolSettings, moreTools } = createAssistantServices(
+  const { webResearch, userTasks, toolSettings, baseTools } = createAssistantServices(
     deps,
     toolSource,
     sandbox,
@@ -754,7 +753,7 @@ export function createServices(deps: ServiceDeps): Services {
   // 组合根是唯一知道全部域的地方：定义的每个白名单工具都必须在这里真的注册过，
   // 否则运行会在第一次调用该工具时才发现，而那时用户已经等了整个上下文。
   const agentDomains = [artworkDomain, live2dDomain, petDomain]
-  const catalogIssues = validateDomains(agentDomains, moreTools)
+  const catalogIssues = validateDomains(agentDomains, baseTools)
   warnAgentCatalogIssues(toolSourceLog, catalogIssues)
   const agent = createAgentRuntime({
     db,
@@ -770,7 +769,8 @@ export function createServices(deps: ServiceDeps): Services {
     toolSource,
     toolFilter: toolSettings.filter,
     approvalPreviews: toolSettings.previews,
-    extraTools: () => [...moreTools, ...customTools.currentHandles()],
+    baseTools,
+    extraTools: () => customTools.currentHandles(),
     audit,
     logger: toolSourceLog,
     domains: agentDomains

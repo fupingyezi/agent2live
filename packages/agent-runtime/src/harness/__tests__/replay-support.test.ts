@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentChunkBody, PersistedAgentEvent } from '../../contracts'
+import type { AgentChunkBody } from '../../events/chunks'
+import type { PersistedAgentEvent } from '../../events/types'
 import { recoverLastCheckpoint, toolResultSeqsOf } from '../replay-support'
 
 function eventOf(seq: number, kind: AgentChunkBody['kind'], payload: unknown): PersistedAgentEvent {

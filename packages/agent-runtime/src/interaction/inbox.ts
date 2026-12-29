@@ -1,4 +1,4 @@
-import { AgentRuntimeError } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
 
 export interface StepInputs {
   steers: string[]

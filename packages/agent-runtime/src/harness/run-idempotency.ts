@@ -1,4 +1,5 @@
-import { AgentRuntimeError, type AgentRunRecord } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentRunRecord } from '../ports/store'
 
 /**
  * 幂等键只能复现同一份请求：输入 hash、Provider 选择、会话与因果任一不同都说明键被复用。

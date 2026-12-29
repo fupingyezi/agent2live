@@ -835,7 +835,8 @@ describe('live2d rig optimize single-agent edge cases', () => {
       return chatResult(
         '',
         [toolCall(`budget-${seq}`, RIG_READ_STATE_TOOL_ID, { documentId: fixture.documentId })],
-        usage(300_000, 0)
+        // Aggregate spend fixture; keep input usage independent of context-window calibration.
+        usage(10, 300_000)
       )
     })
     try {

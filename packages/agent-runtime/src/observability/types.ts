@@ -1,10 +1,6 @@
-import type {
-  AgentDefinitionLimits,
-  AgentRunRecord,
-  PersistedAgentEvent,
-  PendingApproval,
-  ToolCallRecord
-} from '../contracts'
+import type { AgentDefinitionLimits } from '../agent/definitions'
+import type { AgentRunRecord, PendingApproval, ToolCallRecord } from '../ports/store'
+import type { PersistedAgentEvent } from '../events/types'
 import type { ToolSideEffect } from '../tools/definition'
 
 /** 预算快照只需要定义里的 token 上限；未配置时按 null 展示。 */

@@ -1034,89 +1034,83 @@ export async function inspectSelectionMask(
 }
 
 function createCropLayerTool(input: LayerAgentToolDeps): ToolHandle {
-  return defineTool(
-    {
-      id: LAYER_CROP_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '按可选区域裁剪目标图层的原生像素或预览图，返回可查看的裁剪资产与原始尺寸；region 使用图层本地坐标，传 operations 可裁剪候选新增或替换后的图层。',
-      inputSchema: layerCropInputSchema,
-      outputSchema: layerCropResultSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_CROP_TOOL_ID, {
-        validate: (state, value) => {
-          const parsed = layerCropInputSchema.safeParse(value)
-          if (!parsed.success) return
-          const candidate = candidateLayerState(state, parsed.data.operations, LAYER_CROP_TOOL_ID)
-          requireKnownLayerIds(candidate, [parsed.data.layerId], LAYER_CROP_TOOL_ID)
-        }
-      }),
-      timeoutMs: previewTimeoutMs,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = layerCropResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        return [{ assetId: parsed.data.assetId, mimeType: 'image/png' as const, label: '图层裁剪' }]
+  return defineTool({
+    id: LAYER_CROP_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '按可选区域裁剪目标图层的原生像素或预览图，返回可查看的裁剪资产与原始尺寸；region 使用图层本地坐标，传 operations 可裁剪候选新增或替换后的图层。',
+    inputSchema: layerCropInputSchema,
+    outputSchema: layerCropResultSchema,
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_CROP_TOOL_ID, {
+      validate: (state, value) => {
+        const parsed = layerCropInputSchema.safeParse(value)
+        if (!parsed.success) return
+        const candidate = candidateLayerState(state, parsed.data.operations, LAYER_CROP_TOOL_ID)
+        requireKnownLayerIds(candidate, [parsed.data.layerId], LAYER_CROP_TOOL_ID)
       }
+    }),
+    timeoutMs: previewTimeoutMs,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    mediaOutputs: (output) => {
+      const parsed = layerCropResultSchema.safeParse(output)
+      if (!parsed.success) return []
+      return [{ assetId: parsed.data.assetId, mimeType: 'image/png' as const, label: '图层裁剪' }]
     },
-    async (value) => cropLayerImage(input, value)
-  )
+    execute: async (value) => cropLayerImage(input, value)
+  })
 }
 
 function createReferenceLayerTool(input: LayerAgentToolDeps): ToolHandle {
-  return defineTool(
-    {
-      id: LAYER_REFERENCE_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '按可选区域裁剪分层用原画，返回可查看的原画参考资产与原始尺寸；只登记查看证据，不修改图层。',
-      inputSchema: layerReferenceInputSchema,
-      outputSchema: layerReferenceResultSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_REFERENCE_TOOL_ID),
-      timeoutMs: previewTimeoutMs,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = layerReferenceResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        return [{ assetId: parsed.data.assetId, mimeType: 'image/png' as const, label: '原画参考' }]
-      }
+  return defineTool({
+    id: LAYER_REFERENCE_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description: '按可选区域裁剪分层用原画，返回可查看的原画参考资产与原始尺寸；只登记查看证据，不修改图层。',
+    inputSchema: layerReferenceInputSchema,
+    outputSchema: layerReferenceResultSchema,
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_REFERENCE_TOOL_ID),
+    timeoutMs: previewTimeoutMs,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    mediaOutputs: (output) => {
+      const parsed = layerReferenceResultSchema.safeParse(output)
+      if (!parsed.success) return []
+      return [{ assetId: parsed.data.assetId, mimeType: 'image/png' as const, label: '原画参考' }]
     },
-    async (value) => referenceArtImage(input, value)
-  )
+    execute: async (value) => referenceArtImage(input, value)
+  })
 }
 
 function createSplitByOcclusionTool(input: LayerAgentToolDeps): ToolHandle {
-  return defineTool(
-    {
-      id: LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '沿参照物图层的不透明轮廓把目标图层拆成前片（a）与后片（b）两个同画布片段，可用生成补全资产填补被遮挡侧。',
-      inputSchema: layerSplitByOcclusionInputSchema,
-      outputSchema: layerSplitByOcclusionResultSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_SPLIT_BY_OCCLUSION_TOOL_ID),
-      timeoutMs: 120_000,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = layerSplitByOcclusionResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        return parsed.data.fragments.map((fragment) => ({
-          assetId: fragment.previewAssetId,
-          mimeType: 'image/png' as const,
-          label: fragment.slot === 'a' ? '遮挡前片' : '遮挡后片'
-        }))
-      }
+  return defineTool({
+    id: LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '沿参照物图层的不透明轮廓把目标图层拆成前片（a）与后片（b）两个同画布片段，可用生成补全资产填补被遮挡侧。',
+    inputSchema: layerSplitByOcclusionInputSchema,
+    outputSchema: layerSplitByOcclusionResultSchema,
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_SPLIT_BY_OCCLUSION_TOOL_ID),
+    timeoutMs: 120_000,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    mediaOutputs: (output) => {
+      const parsed = layerSplitByOcclusionResultSchema.safeParse(output)
+      if (!parsed.success) return []
+      return parsed.data.fragments.map((fragment) => ({
+        assetId: fragment.previewAssetId,
+        mimeType: 'image/png' as const,
+        label: fragment.slot === 'a' ? '遮挡前片' : '遮挡后片'
+      }))
     },
-    async (value, context: ToolContext) => splitLayerByOcclusion(input, value, { runId: context.runId })
-  )
+    execute: async (value, context: ToolContext) =>
+      splitLayerByOcclusion(input, value, { runId: context.runId })
+  })
 }
 
 function recordValue(value: unknown): Record<string, unknown> | null {
@@ -1153,91 +1147,85 @@ export async function splitLayerByPathFromRun(
 }
 
 function createSplitByPathTool(input: LayerAgentToolDeps): ToolHandle {
-  return defineTool(
-    {
-      id: LAYER_SPLIT_BY_PATH_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '按本次运行冻结的用户切分线把目标图层拆成前片（a）与后片（b）两个同画布片段；只接受 documentId 与 layerId，不接收坐标。',
-      inputSchema: layerSplitByPathInputSchema,
-      outputSchema: layerSplitResultSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_SPLIT_BY_PATH_TOOL_ID),
-      timeoutMs: 120_000,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = layerSplitResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        return parsed.data.fragments.map((fragment) => ({
-          assetId: fragment.previewAssetId,
-          mimeType: 'image/png' as const,
-          label: fragment.slot === 'a' ? '前片' : '后片'
-        }))
-      }
+  return defineTool({
+    id: LAYER_SPLIT_BY_PATH_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '按本次运行冻结的用户切分线把目标图层拆成前片（a）与后片（b）两个同画布片段；只接受 documentId 与 layerId，不接收坐标。',
+    inputSchema: layerSplitByPathInputSchema,
+    outputSchema: layerSplitResultSchema,
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_SPLIT_BY_PATH_TOOL_ID),
+    timeoutMs: 120_000,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    mediaOutputs: (output) => {
+      const parsed = layerSplitResultSchema.safeParse(output)
+      if (!parsed.success) return []
+      return parsed.data.fragments.map((fragment) => ({
+        assetId: fragment.previewAssetId,
+        mimeType: 'image/png' as const,
+        label: fragment.slot === 'a' ? '前片' : '后片'
+      }))
     },
-    async (value, context: ToolContext) =>
+    execute: async (value, context: ToolContext) =>
       splitLayerByPathFromRun(input, value, context.snapshot, { runId: context.runId })
-  )
+  })
 }
 
 function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
-  const intersectMask = defineTool(
-    {
-      id: LAYER_INTERSECT_MASK_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '把用户选区 mask 映射到目标图层本地坐标并与图层像素求交，返回目标图层尺寸的 mask 资产、包围盒与越界比例。',
-      inputSchema: layerIntersectMaskInputSchema,
-      outputSchema: layerMaskIntersectionSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_INTERSECT_MASK_TOOL_ID),
-      timeoutMs: previewTimeoutMs,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = layerMaskIntersectionSchema.safeParse(output)
-        if (!parsed.success) return []
-        return [
-          {
-            assetId: parsed.data.maskAssetId,
-            mimeType: 'image/png',
-            label: '选区交集蒙版'
-          }
-        ]
-      }
+  const intersectMask = defineTool({
+    id: LAYER_INTERSECT_MASK_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '把用户选区 mask 映射到目标图层本地坐标并与图层像素求交，返回目标图层尺寸的 mask 资产、包围盒与越界比例。',
+    inputSchema: layerIntersectMaskInputSchema,
+    outputSchema: layerMaskIntersectionSchema,
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_INTERSECT_MASK_TOOL_ID),
+    timeoutMs: previewTimeoutMs,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    mediaOutputs: (output) => {
+      const parsed = layerMaskIntersectionSchema.safeParse(output)
+      if (!parsed.success) return []
+      return [
+        {
+          assetId: parsed.data.maskAssetId,
+          mimeType: 'image/png',
+          label: '选区交集蒙版'
+        }
+      ]
     },
-    async (value, context: ToolContext) => intersectLayerMask(input, value, { runId: context.runId })
-  )
+    execute: async (value, context: ToolContext) => intersectLayerMask(input, value, { runId: context.runId })
+  })
 
-  const splitByColor = defineTool(
-    {
-      id: LAYER_SPLIT_BY_COLOR_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '按选区内的感知色差或亮度把目标图层拆成两个同画布片段，返回可直接用于声明式操作的像素、预览与蒙版资产。',
-      inputSchema: layerSplitByColorInputSchema,
-      outputSchema: layerSplitByColorResultSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_SPLIT_BY_COLOR_TOOL_ID),
-      timeoutMs: 120_000,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = layerSplitByColorResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        return parsed.data.fragments.map((fragment) => ({
-          assetId: fragment.previewAssetId,
-          mimeType: 'image/png' as const,
-          label: `颜色片段 ${fragment.slot}`
-        }))
-      }
+  const splitByColor = defineTool({
+    id: LAYER_SPLIT_BY_COLOR_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '按选区内的感知色差或亮度把目标图层拆成两个同画布片段，返回可直接用于声明式操作的像素、预览与蒙版资产。',
+    inputSchema: layerSplitByColorInputSchema,
+    outputSchema: layerSplitByColorResultSchema,
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_SPLIT_BY_COLOR_TOOL_ID),
+    timeoutMs: 120_000,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    mediaOutputs: (output) => {
+      const parsed = layerSplitByColorResultSchema.safeParse(output)
+      if (!parsed.success) return []
+      return parsed.data.fragments.map((fragment) => ({
+        assetId: fragment.previewAssetId,
+        mimeType: 'image/png' as const,
+        label: `颜色片段 ${fragment.slot}`
+      }))
     },
-    async (value, context: ToolContext) => splitLayerByColor(input, value, { runId: context.runId })
-  )
+    execute: async (value, context: ToolContext) => splitLayerByColor(input, value, { runId: context.runId })
+  })
 
   const splitByPath = createSplitByPathTool(input)
 
@@ -1245,22 +1233,20 @@ function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly Too
 }
 
 function createLayerValidateTool(input: LayerAgentToolDeps): ToolHandle {
-  return defineTool(
-    {
-      id: LAYER_VALIDATE_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '校验声明式图层操作是否可安全应用：返回 block（锁定层、资产、切分线、未知图层等阻断项）与 warning（目标范围外、文档质量提示）；不写文档、不落候选。',
-      inputSchema: layerValidateInputSchema,
-      outputSchema: layerValidateResultSchema,
-      sideEffect: 'read',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_VALIDATE_TOOL_ID),
-      timeoutMs: readTimeoutMs,
-      maxOutputBytes: READ_MAX_OUTPUT_BYTES,
-      concurrency: 'safe'
-    },
-    async (value, context) => {
+  return defineTool({
+    id: LAYER_VALIDATE_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '校验声明式图层操作是否可安全应用：返回 block（锁定层、资产、切分线、未知图层等阻断项）与 warning（目标范围外、文档质量提示）；不写文档、不落候选。',
+    inputSchema: layerValidateInputSchema,
+    outputSchema: layerValidateResultSchema,
+    sideEffect: 'read',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_VALIDATE_TOOL_ID),
+    timeoutMs: readTimeoutMs,
+    maxOutputBytes: READ_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    execute: async (value, context) => {
       const result = await input.validateProposal({
         runId: context.runId,
         snapshot: context.snapshot,
@@ -1274,7 +1260,7 @@ function createLayerValidateTool(input: LayerAgentToolDeps): ToolHandle {
         issues: result.issues
       }
     }
-  )
+  })
 }
 
 function facialPlanFromSnapshot(snapshot: unknown) {
@@ -1621,108 +1607,118 @@ function enforceFacialGenerateGuard(
  * 候选写入只发生在运行收尾阶段，由编辑运行服务统一记录。
  */
 export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
-  const readDocument = defineTool(
-    {
-      id: LAYER_DOCUMENT_READ_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '读取当前图层文档的图层索引、包围盒、锁定与可见性摘要，以及少量缩略图引用；传 operations 可查看套用候选操作后的候选状态。',
-      inputSchema: layerDocumentReadInputSchema,
-      outputSchema: layerDocumentSummarySchema,
-      sideEffect: 'read',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_DOCUMENT_READ_TOOL_ID),
-      timeoutMs: readTimeoutMs,
-      maxOutputBytes: READ_MAX_OUTPUT_BYTES,
-      concurrency: 'safe'
-    },
-    async (value) => readLayerDocumentSummary(input.documents, value)
-  )
+  const readDocument = defineTool({
+    id: LAYER_DOCUMENT_READ_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '读取当前图层文档的图层索引、包围盒、锁定与可见性摘要，以及少量缩略图引用；传 operations 可查看套用候选操作后的候选状态。',
+    inputSchema: layerDocumentReadInputSchema,
+    outputSchema: layerDocumentSummarySchema,
+    sideEffect: 'read',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_DOCUMENT_READ_TOOL_ID),
+    timeoutMs: readTimeoutMs,
+    maxOutputBytes: READ_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    execute: async (value) => readLayerDocumentSummary(input.documents, value)
+  })
 
-  const inspectSelection = defineTool(
-    {
-      id: LAYER_SELECTION_INSPECT_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description: '检查文档坐标选区 mask 的尺寸、包围盒与覆盖率；mask 尺寸必须等于画布。',
-      inputSchema: layerSelectionInspectInputSchema,
-      outputSchema: layerSelectionInspectionSchema,
-      sideEffect: 'read',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_SELECTION_INSPECT_TOOL_ID),
-      timeoutMs: inspectTimeoutMs,
-      maxOutputBytes: INSPECT_MAX_OUTPUT_BYTES,
-      concurrency: 'safe'
-    },
-    async (value) => inspectSelectionMask(input, value)
-  )
+  const inspectSelection = defineTool({
+    id: LAYER_SELECTION_INSPECT_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description: '检查文档坐标选区 mask 的尺寸、包围盒与覆盖率；mask 尺寸必须等于画布。',
+    inputSchema: layerSelectionInspectInputSchema,
+    outputSchema: layerSelectionInspectionSchema,
+    sideEffect: 'read',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_SELECTION_INSPECT_TOOL_ID),
+    timeoutMs: inspectTimeoutMs,
+    maxOutputBytes: INSPECT_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    execute: async (value) => inspectSelectionMask(input, value)
+  })
 
-  const locateLayer = defineTool(
-    {
-      id: LAYER_LOCATE_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '在原画上叠加目标图层包围盒与文档坐标选区遮罩，返回合成图以及选区落在目标层内外的比例；传 operations 可定位候选新增或移动后的图层。',
-      inputSchema: layerLocateInputSchema,
-      outputSchema: layerLocateResultSchema,
-      // 只登记一张证据图，不改文档；与预览同属候选类副作用。
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_LOCATE_TOOL_ID, {
-        validate: (state, value) => {
-          const parsed = layerLocateInputSchema.safeParse(value)
-          if (!parsed.success || parsed.data.layerIds === undefined) return
-          const candidate = candidateLayerState(state, parsed.data.operations, LAYER_LOCATE_TOOL_ID)
-          requireKnownLayerIds(candidate, parsed.data.layerIds, LAYER_LOCATE_TOOL_ID)
-        }
-      }),
-      timeoutMs: previewTimeoutMs,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = layerLocateResultSchema.safeParse(output)
-        if (!parsed.success || parsed.data.overlayAssetId === null) return []
-        return [
-          {
-            assetId: parsed.data.overlayAssetId,
-            mimeType: 'image/png',
-            label: '选区在原画上的位置'
-          }
-        ]
+  const locateLayer = defineTool({
+    id: LAYER_LOCATE_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '在原画上叠加目标图层包围盒与文档坐标选区遮罩，返回合成图以及选区落在目标层内外的比例；传 operations 可定位候选新增或移动后的图层。',
+    inputSchema: layerLocateInputSchema,
+    outputSchema: layerLocateResultSchema,
+    // 只登记一张证据图，不改文档；与预览同属候选类副作用。
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_LOCATE_TOOL_ID, {
+      validate: (state, value) => {
+        const parsed = layerLocateInputSchema.safeParse(value)
+        if (!parsed.success || parsed.data.layerIds === undefined) return
+        const candidate = candidateLayerState(state, parsed.data.operations, LAYER_LOCATE_TOOL_ID)
+        requireKnownLayerIds(candidate, parsed.data.layerIds, LAYER_LOCATE_TOOL_ID)
       }
+    }),
+    timeoutMs: previewTimeoutMs,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    mediaOutputs: (output) => {
+      const parsed = layerLocateResultSchema.safeParse(output)
+      if (!parsed.success || parsed.data.overlayAssetId === null) return []
+      return [
+        {
+          assetId: parsed.data.overlayAssetId,
+          mimeType: 'image/png',
+          label: '选区在原画上的位置'
+        }
+      ]
     },
-    async (value) => locateLayerOnArtwork(input, value)
-  )
+    execute: async (value) => locateLayerOnArtwork(input, value)
+  })
 
-  const previewLayer = defineTool(
-    {
-      id: LAYER_PREVIEW_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '按声明式操作渲染修改前后的合成预览并登记为内容寻址资产，同时输出替换像素或新增图层的独立图层预览，便于核对合成后不可见的拆分结果。',
-      inputSchema: layerPreviewInputSchema,
-      outputSchema: layerPreviewResultSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_PREVIEW_TOOL_ID),
-      timeoutMs: previewTimeoutMs,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      // 预览的价值就在像素本身：不声明这两张图，自检只能对着操作 JSON 猜。
-      mediaOutputs: (output) => {
-        const parsed = layerPreviewResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        return [
-          { assetId: parsed.data.beforeAssetId, mimeType: 'image/png', label: '修改前' },
-          { assetId: parsed.data.afterAssetId, mimeType: 'image/png', label: '修改后' },
-          ...(parsed.data.layerPreviews ?? []).map((preview) => ({
-            assetId: preview.assetId,
-            mimeType: 'image/png' as const,
-            label: `图层 ${preview.layerId}`
+  const previewLayer = defineTool({
+    id: LAYER_PREVIEW_TOOL_ID,
+    ui: {
+      pending: () => ({ kind: 'read', title: '生成图层预览', subtitle: null, content: [] }),
+      success: (_, output) => ({
+        kind: 'read',
+        title: '生成图层预览',
+        subtitle: `${output.width} × ${output.height}`,
+        content: [
+          { type: 'image', assetId: output.beforeAssetId, mimeType: 'image/png', filename: '修改前' },
+          { type: 'image', assetId: output.afterAssetId, mimeType: 'image/png', filename: '修改后' },
+          ...(output.layerPreviews ?? []).map((item) => ({
+            type: 'image' as const,
+            assetId: item.assetId,
+            mimeType: 'image/png',
+            filename: '图层预览'
           }))
         ]
-      }
+      })
     },
-    async (value) => {
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '按声明式操作渲染修改前后的合成预览并登记为内容寻址资产，同时输出替换像素或新增图层的独立图层预览，便于核对合成后不可见的拆分结果。',
+    inputSchema: layerPreviewInputSchema,
+    outputSchema: layerPreviewResultSchema,
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_PREVIEW_TOOL_ID),
+    timeoutMs: previewTimeoutMs,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    // 预览的价值就在像素本身：不声明这两张图，自检只能对着操作 JSON 猜。
+    mediaOutputs: (output) => {
+      const parsed = layerPreviewResultSchema.safeParse(output)
+      if (!parsed.success) return []
+      return [
+        { assetId: parsed.data.beforeAssetId, mimeType: 'image/png', label: '修改前' },
+        { assetId: parsed.data.afterAssetId, mimeType: 'image/png', label: '修改后' },
+        ...(parsed.data.layerPreviews ?? []).map((preview) => ({
+          assetId: preview.assetId,
+          mimeType: 'image/png' as const,
+          label: `图层 ${preview.layerId}`
+        }))
+      ]
+    },
+    execute: async (value) => {
       const document = input.documents.get(value.documentId)
       if (document.kind !== 'layers') {
         throw new AppError('REQUEST_INVALID', { reason: 'layer.preview requires a layers document' })
@@ -1747,115 +1743,107 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
         ...(rendered.layerPreviews.length === 0 ? {} : { layerPreviews: rendered.layerPreviews })
       }
     }
-  )
+  })
 
-  const generateAsset = defineTool(
-    {
-      id: LAYER_ASSET_GENERATE_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description: '为局部修补生成新的像素资产；外部生成需要用户逐次批准。',
-      inputSchema: layerAssetGenerateInputSchema,
-      outputSchema: layerGeneratedAssetSchema,
-      sideEffect: 'external',
-      approval: 'always',
-      capabilities: ['network'],
-      scope: layersDocumentScope(input.documents, LAYER_ASSET_GENERATE_TOOL_ID, {
-        validate: (state, value, context) => {
-          validateGenerateInput(input.assets, state, value)
-          if (context !== undefined) enforcePreparedFacialPartGuard(input, value, context.run.id)
-        }
-      }),
-      timeoutMs: GENERATE_TIMEOUT_MS,
-      maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,
-      concurrency: 'exclusive',
-      // 生成结果落在资产库后才回传；资产元数据缺失或类型不是位图时静默跳过。
-      mediaOutputs: (output) => {
-        const parsed = layerGeneratedAssetSchema.safeParse(output)
-        if (!parsed.success) return []
-        try {
-          const asset = input.assets.getAsset(parsed.data.assetId)
-          const mimeType = imageMimeTypeOf(asset.mediaType)
-          return mimeType ? [{ assetId: asset.id, mimeType, label: '生成的像素' }] : []
-        } catch {
-          return []
-        }
+  const generateAsset = defineTool({
+    id: LAYER_ASSET_GENERATE_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description: '为局部修补生成新的像素资产；外部生成需要用户逐次批准。',
+    inputSchema: layerAssetGenerateInputSchema,
+    outputSchema: layerGeneratedAssetSchema,
+    sideEffect: 'external',
+    approval: 'always',
+    capabilities: ['network'],
+    scope: layersDocumentScope(input.documents, LAYER_ASSET_GENERATE_TOOL_ID, {
+      validate: (state, value, context) => {
+        validateGenerateInput(input.assets, state, value)
+        if (context !== undefined) enforcePreparedFacialPartGuard(input, value, context.run.id)
+      }
+    }),
+    timeoutMs: GENERATE_TIMEOUT_MS,
+    maxOutputBytes: GENERATE_MAX_OUTPUT_BYTES,
+    concurrency: 'exclusive',
+    // 生成结果落在资产库后才回传；资产元数据缺失或类型不是位图时静默跳过。
+    mediaOutputs: (output) => {
+      const parsed = layerGeneratedAssetSchema.safeParse(output)
+      if (!parsed.success) return []
+      try {
+        const asset = input.assets.getAsset(parsed.data.assetId)
+        const mimeType = imageMimeTypeOf(asset.mediaType)
+        return mimeType ? [{ assetId: asset.id, mimeType, label: '生成的像素' }] : []
+      } catch {
+        return []
       }
     },
-    async (value, context) => {
+    execute: async (value, context) => {
       enforceGenerateReferenceAllowlist(context.snapshot, value.referenceAssetIds)
       enforceFacialGenerateGuard(input, value, context)
       return input.generateAsset(value, { runId: context.runId, signal: context.signal })
     }
-  )
+  })
 
-  const boardList = defineTool(
-    {
-      id: BOARD_LIST_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description: '列出本次运行冻结的角色板只读参考资产，可按 role 过滤；返回资产 id、文案与尺寸。',
-      inputSchema: boardListInputSchema,
-      outputSchema: boardListResultSchema,
-      sideEffect: 'read',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, BOARD_LIST_TOOL_ID),
-      timeoutMs: readTimeoutMs,
-      maxOutputBytes: READ_MAX_OUTPUT_BYTES,
-      concurrency: 'safe'
-    },
-    async (value, context: ToolContext) => listBoardReferences(input.assets, value, context.snapshot)
-  )
+  const boardList = defineTool({
+    id: BOARD_LIST_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description: '列出本次运行冻结的角色板只读参考资产，可按 role 过滤；返回资产 id、文案与尺寸。',
+    inputSchema: boardListInputSchema,
+    outputSchema: boardListResultSchema,
+    sideEffect: 'read',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, BOARD_LIST_TOOL_ID),
+    timeoutMs: readTimeoutMs,
+    maxOutputBytes: READ_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    execute: async (value, context: ToolContext) => listBoardReferences(input.assets, value, context.snapshot)
+  })
 
-  const boardView = defineTool(
-    {
-      id: BOARD_VIEW_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '裁剪查看本次运行冻结的角色板参考资产并登记为本次运行可用的位图资产；可指定输出宽高以匹配新层包围盒。',
-      inputSchema: boardViewInputSchema,
-      outputSchema: boardViewResultSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, BOARD_VIEW_TOOL_ID),
-      timeoutMs: previewTimeoutMs,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = boardViewResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        return [{ assetId: parsed.data.viewAssetId, mimeType: 'image/png' as const, label: '角色板参考' }]
-      }
+  const boardView = defineTool({
+    id: BOARD_VIEW_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '裁剪查看本次运行冻结的角色板参考资产并登记为本次运行可用的位图资产；可指定输出宽高以匹配新层包围盒。',
+    inputSchema: boardViewInputSchema,
+    outputSchema: boardViewResultSchema,
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, BOARD_VIEW_TOOL_ID),
+    timeoutMs: previewTimeoutMs,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    mediaOutputs: (output) => {
+      const parsed = boardViewResultSchema.safeParse(output)
+      if (!parsed.success) return []
+      return [{ assetId: parsed.data.viewAssetId, mimeType: 'image/png' as const, label: '角色板参考' }]
     },
-    async (value, context: ToolContext) =>
+    execute: async (value, context: ToolContext) =>
       viewBoardReference(input, value, context.snapshot, { runId: context.runId })
-  )
+  })
 
-  const facialPrepare = defineTool(
-    {
-      id: LAYER_FACIAL_PREPARE_TOOL_ID,
-      version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
-      description:
-        '校验本次运行冻结的表情参考并准备可直接用于新图层的透明部件资产：合格的透明部件直接复用，同画布整脸参考可尝试提取线稿；不合格时返回仅作参考的原因。',
-      inputSchema: layerFacialPrepareInputSchema,
-      outputSchema: layerFacialPrepareResultSchema,
-      sideEffect: 'proposal',
-      approval: 'never',
-      scope: layersDocumentScope(input.documents, LAYER_FACIAL_PREPARE_TOOL_ID),
-      timeoutMs: 120_000,
-      maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
-      concurrency: 'safe',
-      mediaOutputs: (output) => {
-        const parsed = layerFacialPrepareResultSchema.safeParse(output)
-        if (!parsed.success) return []
-        return parsed.data.parts.map((part) => ({
-          assetId: part.previewAssetId,
-          mimeType: 'image/png' as const,
-          label: part.name
-        }))
-      }
+  const facialPrepare = defineTool({
+    id: LAYER_FACIAL_PREPARE_TOOL_ID,
+    version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
+    description:
+      '校验本次运行冻结的表情参考并准备可直接用于新图层的透明部件资产：合格的透明部件直接复用，同画布整脸参考可尝试提取线稿；不合格时返回仅作参考的原因。',
+    inputSchema: layerFacialPrepareInputSchema,
+    outputSchema: layerFacialPrepareResultSchema,
+    sideEffect: 'proposal',
+    approval: 'never',
+    scope: layersDocumentScope(input.documents, LAYER_FACIAL_PREPARE_TOOL_ID),
+    timeoutMs: 120_000,
+    maxOutputBytes: PREVIEW_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    mediaOutputs: (output) => {
+      const parsed = layerFacialPrepareResultSchema.safeParse(output)
+      if (!parsed.success) return []
+      return parsed.data.parts.map((part) => ({
+        assetId: part.previewAssetId,
+        mimeType: 'image/png' as const,
+        label: part.name
+      }))
     },
-    async (value, context: ToolContext) =>
+    execute: async (value, context: ToolContext) =>
       prepareFacialPart(input, value, context.snapshot, { runId: context.runId })
-  )
+  })
 
   return [
     readDocument,

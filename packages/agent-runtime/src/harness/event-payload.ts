@@ -1,4 +1,4 @@
-import type { PersistedAgentEvent } from '../contracts'
+import type { PersistedAgentEvent } from '../events/types'
 
 /** 事件负载只接受对象形态；恢复与审计解析对损坏负载保持 fail closed。 */
 export function eventRecord(event: PersistedAgentEvent): Record<string, unknown> | null {

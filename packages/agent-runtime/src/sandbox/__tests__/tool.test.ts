@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import type { AgentDefinition } from '../../contracts'
+import type { AgentDefinition } from '../../agent/definitions'
 import { createDefaultPolicyEngine } from '../../policy/engine'
 import { createToolRegistry } from '../../tools/registry'
 import type { ToolHandle } from '../../tools/definition'

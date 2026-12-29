@@ -2,28 +2,24 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { emptyAgentSessionState, hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
 import { createAgentHarness, type AgentHarness } from '../../harness/harness'
+import { AgentRuntimeError } from '../../agent/errors'
+import { serializableMessages } from '../../loop/messages'
+import { type AgentDefinition, type NonPipelineAgentDefinition } from '../../agent/definitions'
+import { type AgentProviderGateway, type ProviderChatInput } from '../../ports/provider'
 import {
-  AgentRuntimeError,
-  serializableMessages,
-  type AgentDefinition,
-  type NonPipelineAgentDefinition,
-  type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
-  type AgentSessionImage,
-  type AgentSessionMemory,
   type AgentSessionRecord,
   type AgentSkillBindingRecord,
-  type ContextProjection,
-  type EventSink,
-  type IdGenerator,
   type NewAgentRunRecord,
   type NewAgentSessionRecord,
   type PendingApproval,
-  type PersistedAgentEvent,
-  type ProviderChatInput,
   type ToolCallRecord
-} from '../../contracts'
+} from '../../ports/store'
+import { type AgentSessionImage, type AgentSessionMemory } from '@agent2live/contracts'
+import { type ContextProjection } from '../../context/types'
+import { type EventSink, type PersistedAgentEvent } from '../../events/types'
+import { type IdGenerator } from '../../ports/runtime'
 import { chainEventHash, type EnvelopeDraft } from '../../events/emitter'
 import { materializeSessionHistory, rebuildHistory, verifyReplay } from '../../replay/rebuild'
 

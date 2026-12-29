@@ -1,5 +1,7 @@
+import { safeToolView, type OperationPresentation } from '../operations/presentation'
 import { hashCanonical, type PermissionCapability } from '@agent2live/contracts'
-import { AgentRuntimeError, type ToolScope } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type ToolScope } from '../policy/types'
 import {
   toolInternalsOf,
   type ToolApproval,
@@ -23,7 +25,13 @@ import {
 } from './errors'
 
 export type ExecuteOutcome =
-  | { ok: true; output: unknown; outputHash: string; additionalContexts?: string[] }
+  | {
+      ok: true
+      output: unknown
+      outputHash: string
+      additionalContexts?: string[]
+      view?: OperationPresentation
+    }
   | {
       ok: false
       code: string
@@ -45,6 +53,7 @@ export interface PreparedToolCall {
   readonly toolVersion: string
   readonly sideEffect: ToolSideEffect
   readonly approval: ToolApproval
+  readonly requiresApproval?: boolean
   readonly capabilities?: readonly PermissionCapability[]
   readonly scope: ToolScope | undefined
   readonly parsedInput: unknown
@@ -58,6 +67,7 @@ export type PrepareOutcome =
 
 export interface ToolRegistryOptions {
   isEnabled?: (id: string) => boolean
+  unavailableIds?: ReadonlySet<string>
   readonly toolGuards?: readonly ToolGuard[]
   readonly normalizeError?: ToolErrorNormalizer
 }
@@ -141,6 +151,7 @@ function withAdditionalContexts(outcome: ExecuteOutcome, contexts: readonly stri
 function processRawOutput(
   spec: ToolSpecification<unknown, unknown>,
   rawOutput: unknown,
+  parsedInput: unknown,
   fail: (error: unknown, fallbackReason?: string) => ExecuteOutcome
 ): ExecuteOutcome {
   const validated = spec.outputSchema.safeParse(rawOutput)
@@ -152,7 +163,11 @@ function processRawOutput(
     return fail(error, 'project_failed')
   }
   const serialized = validateSerializedOutput(projected, spec.maxOutputBytes)
-  return serialized.ok ? { ok: true, output: projected, outputHash: '' } : outputInvalid(serialized.detail)
+  if (!serialized.ok) return outputInvalid(serialized.detail)
+  const view = spec.ui?.success
+    ? safeToolView(() => spec.ui!.success!(parsedInput, validated.data))
+    : undefined
+  return { ok: true, output: projected, outputHash: '', ...(view ? { view } : {}) }
 }
 
 function prepareCall(tool: RegisteredTool, parsedInput: unknown, inputHash: string): PreparedToolCall {
@@ -161,6 +176,7 @@ function prepareCall(tool: RegisteredTool, parsedInput: unknown, inputHash: stri
     toolVersion: tool.spec.version,
     sideEffect: tool.spec.sideEffect,
     approval: tool.spec.approval,
+    ...(tool.spec.requiresApproval ? { requiresApproval: true } : {}),
     capabilities: tool.spec.capabilities ?? [],
     scope: tool.spec.scope,
     parsedInput,
@@ -339,7 +355,7 @@ async function executeToolCore(
     return post(pipelineFailure(pipeline, error), false)
   }
   if (controls.timedOut()) return controls.timeoutOutcome()
-  const base = processRawOutput(tool.spec, rawOutput, (error, reason) =>
+  const base = processRawOutput(tool.spec, rawOutput, call.parsedInput, (error, reason) =>
     pipelineFailure(pipeline, error, reason)
   )
   return post(base, false)
@@ -429,7 +445,11 @@ export function createToolRegistry(
     },
     prepare(input) {
       const tool = byId(input.toolId, input.version)
-      if (!tool) return { ok: false, code: 'TOOL_NOT_FOUND' }
+      if (!tool)
+        return {
+          ok: false,
+          code: options.unavailableIds?.has(input.toolId) ? 'AGENT_TOOL_NOT_ALLOWED' : 'TOOL_NOT_FOUND'
+        }
       if (options.isEnabled?.(input.toolId) === false || !input.allowedTools.includes(input.toolId)) {
         return { ok: false, code: 'AGENT_TOOL_NOT_ALLOWED' }
       }

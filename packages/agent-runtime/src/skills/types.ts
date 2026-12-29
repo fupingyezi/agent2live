@@ -1,8 +1,5 @@
-/** 指向一个不可变 Skill 版本的引用；id 与 version 同时参与磁盘定位与审计。 */
-export interface SkillRef {
-  id: string
-  version: string
-}
+import type { SkillRef } from '@agent2live/contracts'
+export type { SkillRef } from '@agent2live/contracts'
 
 /** 宿主读取的单个 Skill 文件；文本与二进制互斥，由加载器按清单角色校验。 */
 export interface SkillFile {
@@ -52,6 +49,7 @@ export interface LoadedSkill {
   hash: string
   title: string
   description: string
+  invocation?: { model: boolean; user: boolean }
   instructions: string
   references: readonly string[]
   allowedTools: readonly string[]

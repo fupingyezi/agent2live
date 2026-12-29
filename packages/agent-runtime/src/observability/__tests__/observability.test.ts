@@ -4,7 +4,8 @@ import {
   agentRunReplayBundleSchema,
   type AgentActionLogEntry
 } from '@agent2live/contracts'
-import type { AgentRunRecord, PersistedAgentEvent, PendingApproval, ToolCallRecord } from '../../contracts'
+import type { AgentRunRecord, PendingApproval, ToolCallRecord } from '../../ports/store'
+import type { PersistedAgentEvent } from '../../events/types'
 import { chainEventHash, type EnvelopeDraft } from '../../events/emitter'
 import type { ToolSideEffect } from '../../tools/definition'
 import {

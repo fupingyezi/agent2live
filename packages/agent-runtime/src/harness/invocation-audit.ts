@@ -1,4 +1,6 @@
-import type { AgentRunStore, Clock, PersistedAgentEvent } from '../contracts'
+import type { AgentRunStore } from '../ports/store'
+import type { Clock } from '../ports/runtime'
+import type { PersistedAgentEvent } from '../events/types'
 import { eventRecord, stringField } from './event-payload'
 
 /** 已开始但未收敛的调用：身份与参数都来自 requested 事件，恢复重放只信任这两者。 */

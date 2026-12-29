@@ -1,9 +1,9 @@
 import type { z } from 'zod'
 import type { SkillRef } from '../skills/types'
-import type { AgentChildTerminalStatus } from './chunks'
-import type { ContextProjection } from './context'
+import type { AgentChildTerminalStatus } from '../events/chunks'
+import type { ContextProjection } from '../context/types'
 import type { ToolApproval } from '../tools/definition'
-import type { AgentOutputGuardInput, AgentOutputGuardResult } from './output'
+import type { AgentOutputGuardInput, AgentOutputGuardResult } from '../output/types'
 
 /**
  * 工作流步骤的输入来源：静态值，或从 run 固定快照派生的函数。

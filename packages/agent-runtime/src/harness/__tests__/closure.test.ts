@@ -2,27 +2,23 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { emptyAgentSessionState, hashCanonical, sha256Hex, type AgentRunStatus } from '@agent2live/contracts'
 import { createAgentHarness, type AgentHarness } from '../harness'
+import { AgentRuntimeError } from '../../agent/errors'
+import { type AgentDefinition } from '../../agent/definitions'
+import { type AgentProviderGateway, type ProviderChatInput } from '../../ports/provider'
 import {
-  AgentRuntimeError,
-  type AgentDefinition,
-  type AgentProviderGateway,
   type AgentRunRecord,
   type AgentRunStore,
-  type AgentSessionImage,
-  type AgentSessionMemory,
   type AgentSessionRecord,
   type AgentSkillBindingRecord,
-  type ArtifactStore,
-  type ContextProjection,
-  type EventSink,
   type NewAgentRunRecord,
   type NewAgentSessionRecord,
   type PendingApproval,
-  type PersistedAgentEvent,
-  type ProviderChatInput,
-  type SnapshotProvider,
   type ToolCallRecord
-} from '../../contracts'
+} from '../../ports/store'
+import { type AgentSessionImage, type AgentSessionMemory } from '@agent2live/contracts'
+import { type ArtifactStore, type SnapshotProvider } from '../../ports/runtime'
+import { type ContextProjection } from '../../context/types'
+import { type EventSink, type PersistedAgentEvent } from '../../events/types'
 import { verifyEventChain, verifyReplay } from '../../replay/rebuild'
 import { defineTool } from '../../tools/definition'
 
@@ -339,24 +335,22 @@ function setup(
       return { snapshot: options.snapshotValue ?? snapshot, baseHashes }
     }
   }
-  const echoTool = defineTool(
-    {
-      id: 'fixture.echo',
-      version: '1.0.0',
-      description: '回显输入',
-      inputSchema: z.object({ value: z.string() }),
-      outputSchema: z.object({ value: z.string() }),
-      sideEffect: 'proposal',
-      approval: 'always',
-      timeoutMs: 1000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async (value) => {
+  const echoTool = defineTool({
+    id: 'fixture.echo',
+    version: '1.0.0',
+    description: '回显输入',
+    inputSchema: z.object({ value: z.string() }),
+    outputSchema: z.object({ value: z.string() }),
+    sideEffect: 'proposal',
+    approval: 'always',
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async (value) => {
       executions.count += 1
       return value
     }
-  )
+  })
   const sink: EventSink = {
     async appendDurable(event) {
       await memory.store.appendEvent(event)

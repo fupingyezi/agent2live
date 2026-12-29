@@ -1392,7 +1392,8 @@ describe('live2d layer optimize runtime', () => {
       return chatResult(
         '',
         [toolCall(`step-${seq}`, LAYER_DOCUMENT_READ_TOOL_ID, { documentId: fixture.documentId })],
-        usage(300_000, 0)
+        // Aggregate spend fixture; keep input usage independent of context-window calibration.
+        usage(10, 300_000)
       )
     })
     try {

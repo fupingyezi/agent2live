@@ -11,13 +11,9 @@ import type {
   AgentToolCallDecision,
   AgentToolCallLog
 } from '@agent2live/contracts'
-import type {
-  AgentRunRecord,
-  CheckpointBudget,
-  PersistedAgentEvent,
-  PendingApproval,
-  ToolCallRecord
-} from '../contracts'
+import type { AgentRunRecord, PendingApproval, ToolCallRecord } from '../ports/store'
+import type { CheckpointBudget } from '../events/chunks'
+import type { PersistedAgentEvent } from '../events/types'
 import { eventRecord, stringField } from '../harness/event-payload'
 import { verifyEventChain } from '../replay/rebuild'
 import type { ToolSideEffect } from '../tools/definition'

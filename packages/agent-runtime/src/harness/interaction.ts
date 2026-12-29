@@ -4,15 +4,10 @@ import {
   type AgentAskUserAnswers,
   type AgentRunStatus
 } from '@agent2live/contracts'
-import {
-  AgentRuntimeError,
-  type AgentEventBus,
-  type AgentRunRecord,
-  type AgentRunStore,
-  type Clock,
-  type IdGenerator,
-  type PersistedAgentEvent
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentEventBus, type PersistedAgentEvent } from '../events/types'
+import { type AgentRunRecord, type AgentRunStore } from '../ports/store'
+import { type Clock, type IdGenerator } from '../ports/runtime'
 import type { ChunkEmitter } from '../events/emitter'
 import { askUserInputSchema, type AskUserInput, type UserAnswers } from '../interaction/ask-user'
 import { createRunInbox, type RunInbox } from '../interaction/inbox'

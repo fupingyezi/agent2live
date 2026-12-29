@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
-import { serializableMessages, type AgentMessage, type PersistedAgentEvent } from '../../contracts'
+import { serializableMessages, type AgentMessage } from '../../loop/messages'
+import { type PersistedAgentEvent } from '../../events/types'
 import { chainEventHash, type EnvelopeDraft } from '../../events/emitter'
 import { compactedAssistantText } from '../../persistence/compaction'
 import * as rebuildModule from '../rebuild'

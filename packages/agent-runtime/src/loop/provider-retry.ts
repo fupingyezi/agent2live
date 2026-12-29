@@ -1,4 +1,4 @@
-import { AgentRuntimeError } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
 
 export const DEFAULT_MAX_API_RETRIES = 2
 

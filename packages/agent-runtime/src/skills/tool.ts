@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AgentRuntimeError } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
 import {
   AGENT_TOOL_CONTRACT_OUTPUT_LIMIT,
   defineTool,
@@ -101,7 +101,8 @@ function activeSkillOf(skills: readonly LoadedSkill[], skillId: string): LoadedS
       (candidate) =>
         candidate.id === id &&
         (version === null || candidate.version === version) &&
-        candidate.status === 'active'
+        candidate.status === 'active' &&
+        candidate.invocation?.model !== false
     ) ?? null
   )
 }
@@ -114,20 +115,21 @@ export function createSkillReadReferenceTool(
   runtime: SkillRuntime,
   skills: readonly LoadedSkill[]
 ): ToolHandle {
-  return defineTool(
-    {
-      id: 'skill.read_reference',
-      version: '1.0.0',
-      description: '读取已加载 Skill 中声明的参考文件；超出剩余上下文预算的尾部会被截断并标记。',
-      inputSchema: skillReadReferenceInputSchema,
-      outputSchema: skillReadReferenceOutputSchema,
-      sideEffect: 'read',
-      approval: 'never',
-      timeoutMs: 5000,
-      maxOutputBytes: MAX_REFERENCE_OUTPUT_BYTES,
-      concurrency: 'safe'
-    },
-    async (input: SkillReadReferenceInput, context: ToolContext): Promise<SkillReadReferenceOutput> => {
+  return defineTool({
+    id: 'skill.read_reference',
+    version: '1.0.0',
+    description: '读取已加载 Skill 中声明的参考文件；超出剩余上下文预算的尾部会被截断并标记。',
+    inputSchema: skillReadReferenceInputSchema,
+    outputSchema: skillReadReferenceOutputSchema,
+    sideEffect: 'read',
+    approval: 'never',
+    timeoutMs: 5000,
+    maxOutputBytes: MAX_REFERENCE_OUTPUT_BYTES,
+    concurrency: 'safe',
+    execute: async (
+      input: SkillReadReferenceInput,
+      context: ToolContext
+    ): Promise<SkillReadReferenceOutput> => {
       const skill = activeSkillOf(skills, input.skillId)
       if (!skill) {
         throw new AgentRuntimeError('SKILL_NOT_FOUND', { skillId: input.skillId })
@@ -135,7 +137,7 @@ export function createSkillReadReferenceTool(
       const text = await runtime.readReference(skill, input.path)
       return boundedSkillText(text, skill.limits.maxReferenceBytes, context.budget.remainingContextTokens)
     }
-  )
+  })
 }
 
 /** 指令正文按需读取；清单只暴露名称、描述和参考路径，避免静态全文挤占每步上下文。 */
@@ -143,20 +145,21 @@ export function createSkillReadInstructionsTool(
   runtime: SkillRuntime,
   skills: readonly LoadedSkill[]
 ): ToolHandle {
-  return defineTool(
-    {
-      id: 'skill.read_instructions',
-      version: '1.0.0',
-      description: '读取已加载 Skill 的完整操作指令；在需要执行该 Skill 时调用。',
-      inputSchema: skillReadInstructionsInputSchema,
-      outputSchema: skillReadReferenceOutputSchema,
-      sideEffect: 'read',
-      approval: 'never',
-      timeoutMs: 5000,
-      maxOutputBytes: MAX_REFERENCE_OUTPUT_BYTES,
-      concurrency: 'safe'
-    },
-    async (input: SkillReadInstructionsInput, context: ToolContext): Promise<SkillReadReferenceOutput> => {
+  return defineTool({
+    id: 'skill.read_instructions',
+    version: '1.0.0',
+    description: '读取已加载 Skill 的完整操作指令；在需要执行该 Skill 时调用。',
+    inputSchema: skillReadInstructionsInputSchema,
+    outputSchema: skillReadReferenceOutputSchema,
+    sideEffect: 'read',
+    approval: 'never',
+    timeoutMs: 5000,
+    maxOutputBytes: MAX_REFERENCE_OUTPUT_BYTES,
+    concurrency: 'safe',
+    execute: async (
+      input: SkillReadInstructionsInput,
+      context: ToolContext
+    ): Promise<SkillReadReferenceOutput> => {
       const skill = activeSkillOf(skills, input.skillId)
       if (!skill) {
         throw new AgentRuntimeError('SKILL_NOT_FOUND', { skillId: input.skillId })
@@ -164,5 +167,5 @@ export function createSkillReadInstructionsTool(
       const text = await runtime.readInstructions(skill)
       return boundedSkillText(text, Number.MAX_SAFE_INTEGER, context.budget.remainingContextTokens)
     }
-  )
+  })
 }

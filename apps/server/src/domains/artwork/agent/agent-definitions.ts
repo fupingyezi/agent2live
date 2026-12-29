@@ -17,7 +17,7 @@ import type {
   WorkflowAgentDefinition
 } from '@agent2live/agent-runtime'
 import type { PreparedGeneration } from '../generation-request'
-import { PET_BASIC_TOOL_IDS } from '../../../application/tools/basic-tools'
+import { CORE_TOOL_IDS } from '../../../platform/agent/tool-selection'
 import {
   PROMPT_SUGGESTION_SYSTEM_PROMPT,
   PROMPT_SYNC_SYSTEM_PROMPT,
@@ -242,7 +242,7 @@ const suggestionDefinition: SingleAgentDefinition = {
   version: ARTWORK_AGENT_DEFINITION_VERSION,
   kind: 'single',
   systemPrompt: PROMPT_SUGGESTION_SYSTEM_PROMPT,
-  allowedTools: [...PET_BASIC_TOOL_IDS, 'web.search', 'web.fetch'],
+  allowedTools: [...CORE_TOOL_IDS, 'web.search', 'web.fetch'],
   toolApprovalOverrides: { 'web.search': 'never', 'web.fetch': 'never' },
   outputSchema: promptSuggestionOutputSchema,
   outputGuard: suggestionGuard,

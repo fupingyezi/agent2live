@@ -1,19 +1,15 @@
 import { hashCanonical, isTerminalRunStatus } from '@agent2live/contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { validateAgentDefinition } from '../agent/definition-validation'
+import { type AgentChildTerminalStatus } from '../events/chunks'
 import {
-  AgentRuntimeError,
-  validateAgentDefinition,
-  type AgentChildTerminalStatus,
   type AgentDefinition,
-  type AgentRunRecord,
   type ChildAgentDefinition,
   type PipelineAgentDefinition,
-  type AgentRunStore,
-  type ArtifactStore,
-  type Clock,
-  type IdGenerator,
-  type PipelineChildResult,
-  type SnapshotProvider
-} from '../contracts'
+  type PipelineChildResult
+} from '../agent/definitions'
+import { type AgentRunRecord, type AgentRunStore } from '../ports/store'
+import { type ArtifactStore, type Clock, type IdGenerator, type SnapshotProvider } from '../ports/runtime'
 import type { PipelineChildRunInput, PipelineChildRuntime } from '../pipeline/types'
 import type { HarnessState } from './harness-state'
 import { resolveRunSnapshot } from './snapshot'

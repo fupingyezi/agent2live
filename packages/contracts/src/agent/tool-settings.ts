@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 export const assistantTools = {
   'pet.direct_chat': ['files', 'web', 'sandbox', 'task', 'memory'],
-  'agent.debug.chat': ['files', 'web', 'sandbox', 'task'],
+  'agent.debug.chat': ['files', 'web', 'sandbox', 'task', 'bash'],
   'artwork.prompt.suggestion': ['web'],
   'live2d.layers.optimize': ['sandbox']
 } as const
@@ -15,7 +15,7 @@ export const toolSettingSchema = z
       'artwork.prompt.suggestion',
       'live2d.layers.optimize'
     ]),
-    feature: z.enum(['files', 'web', 'sandbox', 'task', 'memory']),
+    feature: z.enum(['files', 'web', 'sandbox', 'task', 'memory', 'bash']),
     enabled: z.boolean(),
     version: z.number().int().nonnegative()
   })

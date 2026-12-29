@@ -17,6 +17,7 @@ interface Dependencies {
   files: FileGrantService
   web: { available(): boolean; boundModelName(): string | null }
   sandbox: { availability(): Promise<{ available: boolean; reason?: string | null }> }
+  bash?: { availability(): Promise<{ available: boolean }> }
   permission: (name: PermissionCapability) => PermissionDecision
 }
 
@@ -39,6 +40,7 @@ function capability(feature: Feature): PermissionCapability | null {
       return 'files'
     case 'web':
       return 'network'
+    case 'bash':
     case 'sandbox':
       return 'commands'
     case 'memory':
@@ -54,7 +56,7 @@ function preferences(db: Database.Database) {
       .prepare('select enabled,version from agent_tool_settings where assistant=? and feature=?')
       .get(assistant, feature) as { enabled: number; version: number } | undefined
     return {
-      enabled: row ? !!row.enabled : feature !== 'web' && feature !== 'sandbox',
+      enabled: row ? !!row.enabled : feature !== 'web' && feature !== 'sandbox' && feature !== 'bash',
       version: row?.version ?? 0
     }
   }
@@ -110,11 +112,28 @@ async function statuses(deps: Dependencies, read: ReadPreference) {
   return result
 }
 
+const TOOL_FEATURES = new Map<string, Feature>([
+  ['files.list', 'files'],
+  ['files.read', 'files'],
+  ['files.search', 'files'],
+  ['web.search', 'web'],
+  ['web.fetch', 'web'],
+  ['sandbox.append_script', 'sandbox'],
+  ['sandbox.execute_script', 'sandbox'],
+  ['task.create', 'task'],
+  ['task.list', 'task'],
+  ['task.update', 'task'],
+  ['task.schedule', 'task'],
+  ['task.cancel', 'task'],
+  ['memory.search', 'memory'],
+  ['memory.get', 'memory'],
+  ['memory.propose_update', 'memory']
+])
+
 function checkTool(deps: Dependencies, read: ReadPreference, run: Run, ready: boolean, toolId: string) {
   if (toolId.startsWith('mcp.')) return toolId !== deps.web.boundModelName()
-  const feature = toolId.split('.')[0]!
-  if (!['files', 'web', 'sandbox', 'task', 'memory'].includes(feature)) return true
-  const name = feature as Feature
+  const name = TOOL_FEATURES.get(toolId)
+  if (name === undefined) return true
   if (Object.hasOwn(assistantTools, run.definitionId)) {
     if (!allowed(deps, read, run.definitionId, name)) return false
   } else {
@@ -131,11 +150,23 @@ export function createToolSettings(deps: Dependencies) {
   const { db } = deps
   const previews = new Map<string, string>()
   const { read, update } = preferences(db)
-  const list = () => statuses(deps, read)
+  const list = async () => {
+    const rows = await statuses(deps, read)
+    for (const row of rows) {
+      if (row.feature === 'bash' && row.enabled && row.reason === null)
+        row.reason = deps.bash ? await probe(deps.bash) : '命令沙箱不可用'
+    }
+    return rows
+  }
   const enabled = (id: string, feature: Feature) => allowed(deps, read, id, feature)
   async function filter(run: Run) {
+    const bashReady =
+      enabled(run.definitionId, 'bash') && deps.bash !== undefined && (await probe(deps.bash)) === null
     const ready = enabled(run.definitionId, 'sandbox') && (await probe(deps.sandbox)) === null
-    return (id: string) => checkTool(deps, read, run, ready, id)
+    return (id: string) =>
+      id === 'bash.exec'
+        ? bashReady && enabled(run.definitionId, 'bash')
+        : checkTool(deps, read, run, ready, id)
   }
   function pending() {
     const reviews: PendingToolReview[] = []

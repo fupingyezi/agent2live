@@ -3,13 +3,10 @@ import {
   type AgentSessionMessage,
   type AgentSessionMessageToolCall
 } from '@agent2live/contracts'
-import {
-  AgentRuntimeError,
-  type AgentDefinition,
-  type AgentRunRecord,
-  type AgentSurfaceOp,
-  type PersistedAgentEvent
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentDefinition } from '../agent/definitions'
+import { type AgentRunRecord } from '../ports/store'
+import { type AgentSurfaceOp, type PersistedAgentEvent } from '../events/types'
 
 /**
  * 唯一的会话消息投影层：把不可变事件链折叠成 surface 节点，再投影成 AgentSessionMessage。

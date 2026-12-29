@@ -1,6 +1,8 @@
 import { isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import { createApprovalService, type ApprovalService } from '../approvals/service'
-import { AgentRuntimeError, type AgentRunStore, type Clock, type IdGenerator } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentRunStore } from '../ports/store'
+import { type Clock, type IdGenerator } from '../ports/runtime'
 import type { ApprovalGate } from '../interaction/approval'
 
 /** 未声明时审批最长挂起时间：超时视为拒绝，避免 run 被无限期占用。 */

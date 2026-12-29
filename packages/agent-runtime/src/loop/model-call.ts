@@ -1,4 +1,4 @@
-import type { ProviderChatInput, ProviderChatResult } from '../contracts'
+import type { ProviderChatInput, ProviderChatResult } from '../ports/provider'
 import { pause } from '../harness/timing'
 import {
   apiRetryDelay,
@@ -8,7 +8,7 @@ import {
   isContextOverflowError
 } from './provider-retry'
 import { budgetErrorCode } from './step-budget'
-import { cancelled, type LoopInput } from './types'
+import { cancelled, type AgentState } from './types'
 
 /** 模型请求的最终尝试结果；context_overflow 交给循环层决定压缩策略而不是本地重试。 */
 export type ChatAttemptResult =
@@ -22,7 +22,7 @@ type RetryDecision = { kind: 'retry'; attempt: number } | { kind: 'done'; result
 
 /** 一次重试的判定与等待：不可重试/耗尽/取消/预算终止都收敛成 done，否则返回下一次尝试序号。 */
 async function nextChatAttempt(
-  input: LoopInput,
+  input: AgentState,
   request: Omit<ProviderChatInput, 'signal' | 'onDelta' | 'onReasoningDelta'>,
   error: unknown,
   attempt: number,
@@ -90,7 +90,7 @@ async function nextChatAttempt(
  * 首次尝试的增量照常投影；一旦进入重试，后续增量全部抑制，最终以 assistant.message 为准。
  */
 export async function requestChatWithRetry(
-  input: LoopInput,
+  input: AgentState,
   request: Omit<ProviderChatInput, 'signal' | 'onDelta' | 'onReasoningDelta'>
 ): Promise<ChatAttemptResult> {
   const maxRetries = DEFAULT_MAX_API_RETRIES

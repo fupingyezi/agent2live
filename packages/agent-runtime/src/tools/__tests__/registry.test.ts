@@ -2,24 +2,22 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { defineTool, toolSpecOf, type ToolSpecification } from '../definition'
 import { createToolRegistry, type PrepareInput } from '../registry'
-import { AgentRuntimeError } from '../../contracts'
+import { AgentRuntimeError } from '../../agent/errors'
 
 const echoExecute = vi.fn(async (input: { text: string }) => ({ text: input.text }))
-const echo = defineTool(
-  {
-    id: 'test.echo',
-    version: '1.0.0',
-    description: '回声工具',
-    inputSchema: z.object({ text: z.string().min(1) }).strict(),
-    outputSchema: z.object({ text: z.string() }).strict(),
-    sideEffect: 'none',
-    approval: 'never',
-    timeoutMs: 5000,
-    maxOutputBytes: 1024,
-    concurrency: 'safe'
-  },
-  echoExecute
-)
+const echo = defineTool({
+  id: 'test.echo',
+  version: '1.0.0',
+  description: '回声工具',
+  inputSchema: z.object({ text: z.string().min(1) }).strict(),
+  outputSchema: z.object({ text: z.string() }).strict(),
+  sideEffect: 'none',
+  approval: 'never',
+  timeoutMs: 5000,
+  maxOutputBytes: 1024,
+  concurrency: 'safe',
+  execute: echoExecute
+})
 
 function context() {
   return {
@@ -63,7 +61,7 @@ describe('ToolRegistry', () => {
       maxOutputBytes: 1024,
       concurrency: 'safe'
     }
-    const handle = defineTool(spec, async () => ({}))
+    const handle = defineTool({ ...spec, execute: async () => ({}) })
     expect(Object.isFrozen(handle)).toBe(true)
     expect(Object.isFrozen(spec)).toBe(false)
   })
@@ -81,21 +79,19 @@ describe('ToolRegistry', () => {
         count: z.number().int().positive()
       })
       .strict()
-    const handle = defineTool(
-      {
-        id: 'test.schema',
-        version: '1.0.0',
-        description: 'schema',
-        inputSchema: schema,
-        outputSchema: z.object({}),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => ({})
-    )
+    const handle = defineTool({
+      id: 'test.schema',
+      version: '1.0.0',
+      description: 'schema',
+      inputSchema: schema,
+      outputSchema: z.object({}),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => ({})
+    })
     const spec = toolSpecOf(registryWith(handle).resolve('test.schema')!)
     expect(spec.parametersJson).toMatchObject({
       type: 'object',
@@ -166,21 +162,19 @@ describe('ToolRegistry', () => {
 
   it('rejects duplicate id@version registrations', () => {
     const registry = registryWith()
-    const duplicate = defineTool(
-      {
-        id: 'test.echo',
-        version: '1.0.0',
-        description: '回声工具副本',
-        inputSchema: z.object({ text: z.string() }),
-        outputSchema: z.object({ text: z.string() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 5000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (input) => input
-    )
+    const duplicate = defineTool({
+      id: 'test.echo',
+      version: '1.0.0',
+      description: '回声工具副本',
+      inputSchema: z.object({ text: z.string() }),
+      outputSchema: z.object({ text: z.string() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 5000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (input) => input
+    })
     expect(() => registry.register(duplicate)).toThrowError(/TOOL_DUPLICATE/)
   })
 
@@ -217,21 +211,19 @@ describe('ToolRegistry', () => {
   })
 
   it('rejects non-canonicalizable arguments without throwing', () => {
-    const numeric = defineTool(
-      {
-        id: 'test.numeric_input',
-        version: '1.0.0',
-        description: 'numeric input',
-        inputSchema: z.object({ n: z.number() }),
-        outputSchema: z.object({ n: z.number() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (input) => input
-    )
+    const numeric = defineTool({
+      id: 'test.numeric_input',
+      version: '1.0.0',
+      description: 'numeric input',
+      inputSchema: z.object({ n: z.number() }),
+      outputSchema: z.object({ n: z.number() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (input) => input
+    })
     const registry = registryWith(numeric)
     expect(
       registry.prepare({
@@ -244,21 +236,19 @@ describe('ToolRegistry', () => {
   })
 
   it('guards canonical hashing for inputs that admit non-finite numbers', () => {
-    const permissive = defineTool(
-      {
-        id: 'test.permissive_input',
-        version: '1.0.0',
-        description: 'permissive input',
-        inputSchema: z.unknown(),
-        outputSchema: z.unknown(),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (input) => input
-    )
+    const permissive = defineTool({
+      id: 'test.permissive_input',
+      version: '1.0.0',
+      description: 'permissive input',
+      inputSchema: z.unknown(),
+      outputSchema: z.unknown(),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (input) => input
+    })
     const registry = registryWith(permissive)
     expect(
       registry.prepare({
@@ -304,21 +294,19 @@ describe('ToolRegistry', () => {
 
   it('applies the timeout to pre-execute hooks', async () => {
     const gatedExecute = vi.fn(async () => ({}))
-    const gated = defineTool(
-      {
-        id: 'test.hook_hang',
-        version: '1.0.0',
-        description: 'hook hang',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'workspace-write',
-        approval: 'never',
-        timeoutMs: 10,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      gatedExecute
-    )
+    const gated = defineTool({
+      id: 'test.hook_hang',
+      version: '1.0.0',
+      description: 'hook hang',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'workspace-write',
+      approval: 'never',
+      timeoutMs: 10,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: gatedExecute
+    })
     const registry = registryWith(gated)
     registry.attachHostHooks({
       preExecute: () => new Promise<void>(() => {})
@@ -334,21 +322,19 @@ describe('ToolRegistry', () => {
   })
 
   it('applies the timeout to post-execute hooks', async () => {
-    const gated = defineTool(
-      {
-        id: 'test.post_hook_hang',
-        version: '1.0.0',
-        description: 'post hook hang',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 10,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => ({})
-    )
+    const gated = defineTool({
+      id: 'test.post_hook_hang',
+      version: '1.0.0',
+      description: 'post hook hang',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 10,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => ({})
+    })
     const registry = registryWith(gated)
     registry.attachHostHooks({
       postExecute: () => new Promise<void>(() => {})
@@ -363,23 +349,21 @@ describe('ToolRegistry', () => {
   })
 
   it('preserves AgentRuntimeError codes thrown by tool bodies', async () => {
-    const throwing = defineTool(
-      {
-        id: 'test.throw',
-        version: '1.0.0',
-        description: 'throw',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => {
+    const throwing = defineTool({
+      id: 'test.throw',
+      version: '1.0.0',
+      description: 'throw',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => {
         throw new AgentRuntimeError('AGENT_ASK_TIMED_OUT')
       }
-    )
+    })
     const registry = registryWith(throwing)
     const outcome = await run(registry, {
       toolId: 'test.throw',
@@ -392,23 +376,21 @@ describe('ToolRegistry', () => {
 
   it('treats TOOL_TIMEOUT from external or workspace-write tool bodies as an unknown outcome', async () => {
     for (const sideEffect of ['external', 'workspace-write'] as const) {
-      const timingOut = defineTool(
-        {
-          id: `test.timeout_${sideEffect}`,
-          version: '1.0.0',
-          description: 'tool body reports its own timeout',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect,
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      const timingOut = defineTool({
+        id: `test.timeout_${sideEffect}`,
+        version: '1.0.0',
+        description: 'tool body reports its own timeout',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect,
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           throw new AgentRuntimeError('TOOL_TIMEOUT')
         }
-      )
+      })
       const registry = registryWith(timingOut)
       const outcome = await run(registry, {
         toolId: `test.timeout_${sideEffect}`,
@@ -425,23 +407,21 @@ describe('ToolRegistry', () => {
   })
 
   it('keeps plain TOOL_TIMEOUT for read-only tool bodies', async () => {
-    const timingOut = defineTool(
-      {
-        id: 'test.timeout_read',
-        version: '1.0.0',
-        description: 'read tool reports its own timeout',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'read',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => {
+    const timingOut = defineTool({
+      id: 'test.timeout_read',
+      version: '1.0.0',
+      description: 'read tool reports its own timeout',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'read',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => {
         throw new AgentRuntimeError('TOOL_TIMEOUT')
       }
-    )
+    })
     const registry = registryWith(timingOut)
 
     const outcome = await run(registry, {
@@ -457,25 +437,23 @@ describe('ToolRegistry', () => {
 
   it('aborts the tool signal on timeout and flags side-effect uncertainty', async () => {
     let observed: AbortSignal | null = null
-    const slow = defineTool(
-      {
-        id: 'test.slow',
-        version: '1.0.0',
-        description: 'slow',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'external',
-        approval: 'never',
-        timeoutMs: 10,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (_input, context) => {
+    const slow = defineTool({
+      id: 'test.slow',
+      version: '1.0.0',
+      description: 'slow',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'external',
+      approval: 'never',
+      timeoutMs: 10,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (_input, context) => {
         observed = context.signal
         await new Promise((resolve) => context.signal.addEventListener('abort', resolve, { once: true }))
         return {}
       }
-    )
+    })
     const registry = registryWith(slow)
     const outcome = await run(registry, {
       toolId: 'test.slow',
@@ -489,25 +467,23 @@ describe('ToolRegistry', () => {
 
   it('propagates a pre-aborted caller signal to the tool and blocks execution', async () => {
     let observed: AbortSignal | null = null
-    const cancellable = defineTool(
-      {
-        id: 'test.cancellable',
-        version: '1.0.0',
-        description: 'cancellable',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 5000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (_input, context) => {
+    const cancellable = defineTool({
+      id: 'test.cancellable',
+      version: '1.0.0',
+      description: 'cancellable',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 5000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (_input, context) => {
         observed = context.signal
         if (context.signal.aborted) throw new Error('caller aborted')
         return {}
       }
-    )
+    })
     const registry = registryWith(cancellable)
     const prepared = registry.prepare({
       toolId: 'test.cancellable',
@@ -524,21 +500,19 @@ describe('ToolRegistry', () => {
   })
 
   it('rejects outputs larger than maxOutputBytes', async () => {
-    const huge = defineTool(
-      {
-        id: 'test.huge',
-        version: '1.0.0',
-        description: 'huge',
-        inputSchema: z.object({}),
-        outputSchema: z.object({ text: z.string() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 8,
-        concurrency: 'safe'
-      },
-      async () => ({ text: 'x'.repeat(100) })
-    )
+    const huge = defineTool({
+      id: 'test.huge',
+      version: '1.0.0',
+      description: 'huge',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ text: z.string() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 8,
+      concurrency: 'safe',
+      execute: async () => ({ text: 'x'.repeat(100) })
+    })
     const registry = registryWith(huge)
     const outcome = await run(registry, {
       toolId: 'test.huge',
@@ -552,21 +526,19 @@ describe('ToolRegistry', () => {
   it('returns TOOL_OUTPUT_INVALID for outputs that cannot be serialized', async () => {
     const circular: Record<string, unknown> = {}
     circular.self = circular
-    const cyclic = defineTool(
-      {
-        id: 'test.cyclic',
-        version: '1.0.0',
-        description: 'cyclic',
-        inputSchema: z.object({}),
-        outputSchema: z.unknown(),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => circular
-    )
+    const cyclic = defineTool({
+      id: 'test.cyclic',
+      version: '1.0.0',
+      description: 'cyclic',
+      inputSchema: z.object({}),
+      outputSchema: z.unknown(),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => circular
+    })
     const registry = registryWith(cyclic)
     const outcome = await run(registry, {
       toolId: 'test.cyclic',
@@ -578,21 +550,19 @@ describe('ToolRegistry', () => {
   })
 
   it('rejects non-canonicalizable outputs without throwing', async () => {
-    const numeric = defineTool(
-      {
-        id: 'test.numeric_output',
-        version: '1.0.0',
-        description: 'numeric output',
-        inputSchema: z.object({}),
-        outputSchema: z.object({ n: z.number() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => ({ n: Infinity })
-    )
+    const numeric = defineTool({
+      id: 'test.numeric_output',
+      version: '1.0.0',
+      description: 'numeric output',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ n: z.number() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => ({ n: Infinity })
+    })
     const registry = registryWith(numeric)
     const outcome = await run(registry, {
       toolId: 'test.numeric_output',
@@ -604,21 +574,19 @@ describe('ToolRegistry', () => {
   })
 
   it('guards output hashing for values that admit non-finite numbers', async () => {
-    const permissive = defineTool(
-      {
-        id: 'test.permissive_output',
-        version: '1.0.0',
-        description: 'permissive output',
-        inputSchema: z.object({}),
-        outputSchema: z.object({ n: z.unknown() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => ({ n: Infinity })
-    )
+    const permissive = defineTool({
+      id: 'test.permissive_output',
+      version: '1.0.0',
+      description: 'permissive output',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ n: z.unknown() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => ({ n: Infinity })
+    })
     const registry = registryWith(permissive)
     const outcome = await run(registry, {
       toolId: 'test.permissive_output',
@@ -633,24 +601,22 @@ describe('ToolRegistry', () => {
 describe('ToolContext snapshot', () => {
   it('passes the frozen run snapshot to the tool executor', async () => {
     const seen: unknown[] = []
-    const snapshotTool = defineTool(
-      {
-        id: 'test.snapshot',
-        version: '1.0.0',
-        description: 'snapshot reader',
-        inputSchema: z.object({}).strict(),
-        outputSchema: z.object({ ok: z.boolean() }).strict(),
-        sideEffect: 'read',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (_input, toolContext) => {
+    const snapshotTool = defineTool({
+      id: 'test.snapshot',
+      version: '1.0.0',
+      description: 'snapshot reader',
+      inputSchema: z.object({}).strict(),
+      outputSchema: z.object({ ok: z.boolean() }).strict(),
+      sideEffect: 'read',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (_input, toolContext) => {
         seen.push(toolContext.snapshot)
         return { ok: true }
       }
-    )
+    })
     const registry = createToolRegistry()
     registry.register(snapshotTool)
     const prepared = registry.prepare({

@@ -2,7 +2,7 @@ import type { SkillRuntime } from '../skills/runtime'
 import type { LoadedSkill } from '../skills/types'
 import type { AgentToolGateway } from '../tools/definition'
 import { MCP_TOOL_NAME } from '@agent2live/contracts'
-import type { NonPipelineAgentDefinition } from '../contracts'
+import type { NonPipelineAgentDefinition } from '../agent/definitions'
 
 /** 展开已注册的服务工具，调试视图和执行、恢复使用同一份授权。 */
 export function resolveMcpToolIds(
@@ -33,8 +33,12 @@ export function withToolResultRead(allowedTools: readonly string[]): string[] {
 }
 
 export async function discoverToolIds(definition: NonPipelineAgentDefinition, gateway: AgentToolGateway) {
-  if (!definition.mcpServers?.length) return definition.allowedTools
-  await gateway.ready?.(definition.mcpServers)
+  const servers = new Set(definition.mcpServers ?? [])
+  for (const id of definition.allowedTools) {
+    if (MCP_TOOL_NAME.test(id)) servers.add(id.split('.')[1]!)
+  }
+  if (servers.size === 0) return definition.allowedTools
+  await gateway.ready?.([...servers])
   return resolveMcpToolIds(definition, gateway.list())
 }
 

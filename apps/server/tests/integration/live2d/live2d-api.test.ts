@@ -253,26 +253,24 @@ function proposalDefinition(): AgentDefinition {
 }
 
 function proposalTool(): ToolHandle {
-  return defineTool(
-    {
-      id: PROPOSAL_TOOL_ID,
-      version: PROPOSAL_DEFINITION_VERSION,
-      description: 'returns a deterministic preparation candidate for the requested document',
-      inputSchema: z.object({ documentId: z.string().min(1) }).strict(),
-      outputSchema: PROPOSAL_PAYLOAD,
-      sideEffect: 'none',
-      approval: 'never',
-      timeoutMs: 5_000,
-      maxOutputBytes: 8_192,
-      concurrency: 'safe'
-    },
-    async (input) => ({
+  return defineTool({
+    id: PROPOSAL_TOOL_ID,
+    version: PROPOSAL_DEFINITION_VERSION,
+    description: 'returns a deterministic preparation candidate for the requested document',
+    inputSchema: z.object({ documentId: z.string().min(1) }).strict(),
+    outputSchema: PROPOSAL_PAYLOAD,
+    sideEffect: 'none',
+    approval: 'never',
+    timeoutMs: 5_000,
+    maxOutputBytes: 8_192,
+    concurrency: 'safe',
+    execute: async (input) => ({
       candidate: {
         preparation: { schemaVersion: 'preparation/1', sourceDocumentId: input.documentId },
         acceptance: { passed: true }
       }
     })
-  )
+  })
 }
 
 /** 领域定义与内建工具注册到同一 Harness，但使用应用自己的数据库与数据目录。 */

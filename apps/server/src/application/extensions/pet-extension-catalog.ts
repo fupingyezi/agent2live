@@ -9,10 +9,11 @@ import {
   type PetResourceStatus
 } from '@agent2live/contracts'
 import { toolSpecOf, toolSpecOfHandle } from '@agent2live/agent-runtime'
-import { PET_BASIC_TOOLS, UTILITIES_SERVER_ID } from '../tools/basic-tools'
+import { CORE_TOOLS } from '../tools/basic-tools'
+import { UTILITIES_SERVER_ID } from '../../platform/agent/tool-selection'
 
 function builtinTools(): PetExtensionItem[] {
-  return PET_BASIC_TOOLS.map(({ name, handle }) => {
+  return CORE_TOOLS.map(({ name, handle }) => {
     const spec = toolSpecOfHandle(handle)!
     return {
       id: handle.id,

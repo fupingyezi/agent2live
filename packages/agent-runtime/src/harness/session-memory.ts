@@ -1,6 +1,8 @@
 import { hashCanonical, SESSION_MEMORY_LIMITS, type SessionMemoryFact } from '@agent2live/contracts'
 import { estimateHistoryTokens } from '../context/tokens'
-import type { AgentMessage, AgentRunRecord, PersistedAgentEvent } from '../contracts'
+import type { AgentMessage } from '../loop/messages'
+import type { AgentRunRecord } from '../ports/store'
+import type { PersistedAgentEvent } from '../events/types'
 import { materializeSessionHistory, rebuildHistory } from '../replay/rebuild'
 import { collectSessionImages, stripHistoricalImages } from './session-images'
 

@@ -7,21 +7,19 @@ describe('createToolRegistry host hooks', () => {
   it('attaches host hooks at construction and runs them around execution', async () => {
     const preExecute = vi.fn(async () => undefined)
     const postExecute = vi.fn(async () => undefined)
-    const tool = defineTool(
-      {
-        id: 'test.hooked',
-        version: '1.0.0',
-        description: 'hooked',
-        inputSchema: z.object({}),
-        outputSchema: z.object({ ok: z.boolean() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => ({ ok: true })
-    )
+    const tool = defineTool({
+      id: 'test.hooked',
+      version: '1.0.0',
+      description: 'hooked',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ ok: z.boolean() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => ({ ok: true })
+    })
     const registry = createToolRegistry([{ preExecute, postExecute }])
     registry.register(tool)
 

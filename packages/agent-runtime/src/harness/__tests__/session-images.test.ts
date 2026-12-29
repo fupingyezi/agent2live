@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentRunRecord, PersistedAgentEvent } from '../../contracts'
+import type { AgentRunRecord } from '../../ports/store'
+import type { PersistedAgentEvent } from '../../events/types'
 import { collectSessionImages, selectSessionImages, stripHistoricalImages } from '../session-images'
 
 function run(): AgentRunRecord {

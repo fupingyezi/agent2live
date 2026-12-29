@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
 import { z } from 'zod'
 import { assembleContext, createProjectionCache, estimateTokens } from '../assembler'
-import type { ContextProjection } from '../../contracts'
+import type { ContextProjection } from '../types'
 import { compileOutputContract } from '../../output/contract'
 
 const projection: ContextProjection = {

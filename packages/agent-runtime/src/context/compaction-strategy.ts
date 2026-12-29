@@ -1,12 +1,8 @@
 import { hashCanonical } from '@agent2live/contracts'
-import {
-  AgentRuntimeError,
-  serializableMessages,
-  type AgentChunkBody,
-  type AgentMessage,
-  type AgentProviderCapabilities,
-  type AgentProviderGateway
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { serializableMessages, type AgentMessage } from '../loop/messages'
+import { type AgentChunkBody } from '../events/chunks'
+import { type AgentProviderCapabilities, type AgentProviderGateway } from '../ports/provider'
 import type { ChunkEmitter } from '../events/emitter'
 import { compileOutputContract } from '../output/contract'
 import { compactAssistantHistory, compactHistory } from '../persistence/compaction'

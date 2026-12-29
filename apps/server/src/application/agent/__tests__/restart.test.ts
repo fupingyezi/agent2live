@@ -444,20 +444,18 @@ function workflowDefinition(id: string, toolId: string): AgentDefinition {
 /** 执行体在收到取消信号前保持挂起：测试用一次中断来结束崩溃现场，避免遗留真实定时器。 */
 function blockingTool(id: string, sideEffect: ToolSideEffect) {
   const state = { started: false }
-  const handle = defineTool(
-    {
-      id,
-      version: '1.0.0',
-      description: 'blocks until the run is aborted',
-      inputSchema: z.object({}).strict(),
-      outputSchema: z.object({ ok: z.boolean() }).strict(),
-      sideEffect,
-      approval: 'never',
-      timeoutMs: 5_000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async (_input, context) => {
+  const handle = defineTool({
+    id,
+    version: '1.0.0',
+    description: 'blocks until the run is aborted',
+    inputSchema: z.object({}).strict(),
+    outputSchema: z.object({ ok: z.boolean() }).strict(),
+    sideEffect,
+    approval: 'never',
+    timeoutMs: 5_000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async (_input, context) => {
       state.started = true
       if (!context.signal.aborted) {
         await new Promise<void>((resolve) => {
@@ -466,26 +464,24 @@ function blockingTool(id: string, sideEffect: ToolSideEffect) {
       }
       return { ok: true }
     }
-  )
+  })
   return { handle, started: () => state.started }
 }
 
 function approvalTool(id: string): ToolHandle {
-  return defineTool(
-    {
-      id,
-      version: '1.0.0',
-      description: 'requires a decision',
-      inputSchema: z.object({}).strict(),
-      outputSchema: z.object({ ok: z.boolean() }).strict(),
-      sideEffect: 'workspace-write',
-      approval: 'always',
-      timeoutMs: 5_000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async () => ({ ok: true })
-  )
+  return defineTool({
+    id,
+    version: '1.0.0',
+    description: 'requires a decision',
+    inputSchema: z.object({}).strict(),
+    outputSchema: z.object({ ok: z.boolean() }).strict(),
+    sideEffect: 'workspace-write',
+    approval: 'always',
+    timeoutMs: 5_000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async () => ({ ok: true })
+  })
 }
 
 describe('waiting_user restart recovery', () => {
@@ -1528,24 +1524,22 @@ describe('replay continuity on restart', () => {
     await seedReplayHistory(runtime, runId, replayDefinition)
     let executed = 0
     const calls: ProviderChatInput[] = []
-    const readTool = defineTool(
-      {
-        id: 'test.restart.read',
-        version: '1.0.0',
-        description: 'read tool',
-        inputSchema: z.object({ n: z.number() }),
-        outputSchema: z.object({ value: z.number() }),
-        sideEffect: 'read',
-        approval: 'never',
-        timeoutMs: 1_000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => {
+    const readTool = defineTool({
+      id: 'test.restart.read',
+      version: '1.0.0',
+      description: 'read tool',
+      inputSchema: z.object({ n: z.number() }),
+      outputSchema: z.object({ value: z.number() }),
+      sideEffect: 'read',
+      approval: 'never',
+      timeoutMs: 1_000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => {
         executed += 1
         return { value: 1 }
       }
-    )
+    })
     const harness = runtime.startHarness({
       definitions: [replayDefinition],
       tools: [readTool],

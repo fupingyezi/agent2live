@@ -1,13 +1,8 @@
 import { hashCanonical } from '@agent2live/contracts'
-import {
-  AgentRuntimeError,
-  type AgentImagePart,
-  type AgentMessage,
-  type ContextProjection,
-  type ContextSection,
-  type ContextTruncation,
-  type MediaResolver
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentImagePart, type AgentMessage } from '../loop/messages'
+import { type ContextProjection, type ContextSection, type ContextTruncation } from './types'
+import { type MediaResolver } from '../ports/runtime'
 import type { CompiledOutputContract } from '../output/contract'
 import { estimateHistoryTokens, estimateTokens, mediaTokenEstimate } from './tokens'
 

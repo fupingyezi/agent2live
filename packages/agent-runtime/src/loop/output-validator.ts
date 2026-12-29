@@ -1,6 +1,8 @@
 import { hashCanonical, type AgentChildResultOutput, type AgentProposalOutput } from '@agent2live/contracts'
-import type { AgentOutputIssue, NonPipelineAgentDefinition, ProviderChatResult } from '../contracts'
-import type { LoopInput, LoopOutcome } from './types'
+import type { AgentOutputIssue } from '../output/types'
+import type { NonPipelineAgentDefinition } from '../agent/definitions'
+import type { ProviderChatResult } from '../ports/provider'
+import type { AgentState, LoopOutcome } from './types'
 
 export const OUTPUT_CONTINUATION_PROMPT = [
   'Your previous response reached the Provider output limit.',
@@ -227,7 +229,7 @@ export async function parseFinalOutput(
  * 降级时把失败子 run 列表带回调用方，由输出重封与审计使用。
  */
 export async function evaluateCompletionGuard(
-  input: LoopInput
+  input: AgentState
 ): Promise<{ ok: true; degradedBy?: string[] } | { ok: false; code: string }> {
   const result = await input.completionGuard?.()
   if (!result) return { ok: true }
@@ -242,7 +244,7 @@ export async function evaluateCompletionGuard(
 
 /** 内容审查拒绝是稳定失败：provider 未抛错时也按专属错误码收敛。 */
 export async function finishReasonFailure(
-  input: LoopInput,
+  input: AgentState,
   response: ProviderChatResult
 ): Promise<LoopOutcome | null> {
   if (response.finishReason !== 'content_filter') return null

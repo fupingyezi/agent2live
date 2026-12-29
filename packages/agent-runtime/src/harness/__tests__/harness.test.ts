@@ -19,35 +19,38 @@ import {
   type AgentHarness,
   type HarnessDeps
 } from '../harness'
+import { AgentRuntimeError } from '../../agent/errors'
+import { canTransition } from '../../agent/status'
+import { serializableMessages, type AgentImagePart, type ProviderToolCall } from '../../loop/messages'
 import {
-  AgentRuntimeError,
-  canTransition,
-  serializableMessages,
   type AgentDefinition,
   type ChildAgentDefinition,
   type PipelineAgentDefinition,
-  type SingleAgentDefinition,
+  type SingleAgentDefinition
+} from '../../agent/definitions'
+import {
   type AgentEventBus,
-  type AgentImagePart,
+  type AgentStreamItem,
+  type EventSink,
+  type PersistedAgentEvent
+} from '../../events/types'
+import {
   type AgentProviderGateway,
+  type ProviderChatInput,
+  type ProviderChatResult
+} from '../../ports/provider'
+import {
   type AgentRunRecord,
   type AgentRunStore,
-  type AgentSessionImage,
-  type AgentSessionMemory,
   type AgentSessionRecord,
   type AgentSkillBindingRecord,
-  type AgentStreamItem,
-  type ArtifactStore,
-  type EventSink,
   type NewAgentRunRecord,
   type NewAgentSessionRecord,
   type PendingApproval,
-  type PersistedAgentEvent,
-  type ProviderChatInput,
-  type ProviderChatResult,
-  type ProviderToolCall,
   type ToolCallRecord
-} from '../../contracts'
+} from '../../ports/store'
+import { type AgentSessionImage, type AgentSessionMemory } from '@agent2live/contracts'
+import { type ArtifactStore } from '../../ports/runtime'
 import { chainEventHash, type EnvelopeDraft } from '../../events/emitter'
 import * as packageEntry from '../../index'
 import type { ApprovalGate, ApprovalResult } from '../../interaction/approval'
@@ -459,21 +462,19 @@ describe('createAgentHarness', () => {
     const ready = new Promise<void>((resolve) => {
       release = resolve
     })
-    const mcpTool = defineTool(
-      {
-        id: 'mcp.test.echo@1',
-        version: '1.0.0',
-        description: 'mcp echo',
-        inputSchema: z.object({}),
-        outputSchema: z.object({ ok: z.boolean() }).strict(),
-        sideEffect: 'external',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'exclusive'
-      },
-      async () => ({ ok: true })
-    )
+    const mcpTool = defineTool({
+      id: 'mcp.test.echo@1',
+      version: '1.0.0',
+      description: 'mcp echo',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ ok: z.boolean() }).strict(),
+      sideEffect: 'external',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'exclusive',
+      execute: async () => ({ ok: true })
+    })
     const mcpDefinition: AgentDefinition = {
       ...workflowDefinition,
       id: 'test.mcp.workflow',
@@ -1426,21 +1427,19 @@ describe('bounded session history', () => {
       },
       { text: '{"ok":true}', toolCalls: [], usage: null, providerRequestId: null }
     ]
-    const tool = defineTool(
-      {
-        id: 'test.session.blob',
-        version: '1.0.0',
-        description: 'large session result',
-        inputSchema: z.object({}),
-        outputSchema: z.object({ blob: z.string() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1_000,
-        maxOutputBytes: 2_000,
-        concurrency: 'safe'
-      },
-      async () => ({ blob: 'y'.repeat(800) })
-    )
+    const tool = defineTool({
+      id: 'test.session.blob',
+      version: '1.0.0',
+      description: 'large session result',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ blob: z.string() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1_000,
+      maxOutputBytes: 2_000,
+      concurrency: 'safe',
+      execute: async () => ({ blob: 'y'.repeat(800) })
+    })
     const toolDefinition: AgentDefinition = {
       ...definition,
       id: 'test.session.compact-current-only',
@@ -1591,21 +1590,19 @@ describe('tool invocation audit', () => {
         updates.push({ id, status, patch })
       }
     }
-    const echoTool = defineTool(
-      {
-        id: 'test.echo',
-        version: '1.0.0',
-        description: '回显',
-        inputSchema: z.object({ value: z.number() }),
-        outputSchema: z.object({ value: z.number() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (value) => value
-    )
+    const echoTool = defineTool({
+      id: 'test.echo',
+      version: '1.0.0',
+      description: '回显',
+      inputSchema: z.object({ value: z.number() }),
+      outputSchema: z.object({ value: z.number() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (value) => value
+    })
     const echoDefinition: AgentDefinition = {
       ...definition,
       id: 'test.echo',
@@ -1756,24 +1753,22 @@ function approvalGatewayOf(): AgentProviderGateway {
 }
 
 function alwaysTool(onExecute: () => void = () => undefined) {
-  return defineTool(
-    {
-      id: 'test.always',
-      version: '1.0.0',
-      description: '需要审批的工具',
-      inputSchema: z.object({ value: z.number() }),
-      outputSchema: z.object({ value: z.number() }),
-      sideEffect: 'workspace-write',
-      approval: 'always',
-      timeoutMs: 1000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async (value) => {
+  return defineTool({
+    id: 'test.always',
+    version: '1.0.0',
+    description: '需要审批的工具',
+    inputSchema: z.object({ value: z.number() }),
+    outputSchema: z.object({ value: z.number() }),
+    sideEffect: 'workspace-write',
+    approval: 'always',
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async (value) => {
       onExecute()
       return value
     }
-  )
+  })
 }
 
 function toolResults(events: Map<string, PersistedAgentEvent[]>, runId: string): unknown[] {
@@ -2439,26 +2434,24 @@ describe('runtime interaction', () => {
 
 describe('loop outcome mapping', () => {
   it('marks unknown side-effect outcomes without retrying', async () => {
-    const slowTool = defineTool(
-      {
-        id: 'test.slow',
-        version: '1.0.0',
-        description: 'slow tool',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'external',
-        approval: 'never',
-        timeoutMs: 10,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (_input, context) => {
+    const slowTool = defineTool({
+      id: 'test.slow',
+      version: '1.0.0',
+      description: 'slow tool',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'external',
+      approval: 'never',
+      timeoutMs: 10,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (_input, context) => {
         await new Promise<void>((resolve) => {
           context.signal.addEventListener('abort', () => resolve(), { once: true })
         })
         return {}
       }
-    )
+    })
     const slowDefinition: AgentDefinition = {
       ...definition,
       id: 'test.slow',
@@ -2491,23 +2484,21 @@ describe('loop outcome mapping', () => {
   })
 
   it('maps a tool-reported timeout on an external effect to unknown_outcome', async () => {
-    const timingOut = defineTool(
-      {
-        id: 'test.tool_timeout',
-        version: '1.0.0',
-        description: 'tool reports its own timeout',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'external',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => {
+    const timingOut = defineTool({
+      id: 'test.tool_timeout',
+      version: '1.0.0',
+      description: 'tool reports its own timeout',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'external',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => {
         throw new AgentRuntimeError('TOOL_TIMEOUT')
       }
-    )
+    })
     const workflow: AgentDefinition = {
       ...definition,
       id: 'test.timeout_workflow',
@@ -3331,25 +3322,23 @@ describe('resume compaction continuity', () => {
     ...definition,
     id: 'test.compactionResume',
     allowedTools: ['test.blob'],
-    limits: { contextBudgetTokens: 1050 }
+    limits: { contextBudgetTokens: 1250 }
   }
 
   function resumeBlobTool(): ToolHandle {
-    return defineTool(
-      {
-        id: 'test.blob',
-        version: '1.0.0',
-        description: '大结果',
-        inputSchema: z.object({ index: z.number() }),
-        outputSchema: z.object({ blob: z.string() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 20_000,
-        concurrency: 'safe'
-      },
-      async ({ index }) => ({ blob: (index >= 6 ? 'y' : 'x').repeat(index >= 6 ? 800 : 20) })
-    )
+    return defineTool({
+      id: 'test.blob',
+      version: '1.0.0',
+      description: '大结果',
+      inputSchema: z.object({ index: z.number() }),
+      outputSchema: z.object({ blob: z.string() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 20_000,
+      concurrency: 'safe',
+      execute: async ({ index }) => ({ blob: (index >= 6 ? 'y' : 'x').repeat(index >= 6 ? 800 : 20) })
+    })
   }
 
   function blobCalls(first: number, count: number): ProviderToolCall[] {
@@ -3635,24 +3624,22 @@ describe('session prefix hardening', () => {
 describe('prepared tool call gate', () => {
   it('refuses to execute a forged prepared call outside the loop', async () => {
     let executions = 0
-    const guarded = defineTool(
-      {
-        id: 'test.gate',
-        version: '1.0.0',
-        description: '门禁工具',
-        inputSchema: z.object({ value: z.number() }),
-        outputSchema: z.object({ value: z.number() }),
-        sideEffect: 'workspace-write',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (input) => {
+    const guarded = defineTool({
+      id: 'test.gate',
+      version: '1.0.0',
+      description: '门禁工具',
+      inputSchema: z.object({ value: z.number() }),
+      outputSchema: z.object({ value: z.number() }),
+      sideEffect: 'workspace-write',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (input) => {
         executions += 1
         return input
       }
-    )
+    })
     const registry = createToolRegistry()
     registry.register(guarded)
     // 伪造调用没有经过 prepare，注册表无法把对象映射回真实工具，必须拒绝执行。
@@ -4740,24 +4727,22 @@ async function seedStartedInvocation(
 }
 
 function readingTool(onExecute: () => void) {
-  return defineTool(
-    {
-      id: 'test.read',
-      version: '1.0.0',
-      description: '只读工具',
-      inputSchema: z.object({ n: z.number() }),
-      outputSchema: z.object({ value: z.number() }),
-      sideEffect: 'read',
-      approval: 'never',
-      timeoutMs: 1000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async (input) => {
+  return defineTool({
+    id: 'test.read',
+    version: '1.0.0',
+    description: '只读工具',
+    inputSchema: z.object({ n: z.number() }),
+    outputSchema: z.object({ value: z.number() }),
+    sideEffect: 'read',
+    approval: 'never',
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async (input) => {
       onExecute()
       return { value: input.n }
     }
-  )
+  })
 }
 
 describe('controlled resume of interrupted tool calls', () => {
@@ -4769,24 +4754,22 @@ describe('controlled resume of interrupted tool calls', () => {
   }
 
   function sideEffectingTool(onExecute: () => void) {
-    return defineTool(
-      {
-        id: 'test.side.effecting',
-        version: '1.0.0',
-        description: '有副作用工具',
-        inputSchema: z.object({ n: z.number() }),
-        outputSchema: z.object({ value: z.number() }),
-        sideEffect: 'workspace-write',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (input) => {
+    return defineTool({
+      id: 'test.side.effecting',
+      version: '1.0.0',
+      description: '有副作用工具',
+      inputSchema: z.object({ n: z.number() }),
+      outputSchema: z.object({ value: z.number() }),
+      sideEffect: 'workspace-write',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (input) => {
         onExecute()
         return { value: input.n }
       }
-    )
+    })
   }
 
   it('re-executes an interrupted read-only call and continues the loop', async () => {
@@ -4893,24 +4876,22 @@ describe('controlled resume of interrupted tool calls', () => {
   it('continues with a failed result when re-execution fails', async () => {
     let executed = 0
     let chatCalls = 0
-    const failingReadTool = defineTool(
-      {
-        id: 'test.read',
-        version: '1.0.0',
-        description: '失败的只读工具',
-        inputSchema: z.object({ n: z.number() }),
-        outputSchema: z.object({ value: z.number() }),
-        sideEffect: 'read',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => {
+    const failingReadTool = defineTool({
+      id: 'test.read',
+      version: '1.0.0',
+      description: '失败的只读工具',
+      inputSchema: z.object({ n: z.number() }),
+      outputSchema: z.object({ value: z.number() }),
+      sideEffect: 'read',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => {
         executed += 1
         throw new AgentRuntimeError('TOOL_EXECUTION_BLOCKED')
       }
-    )
+    })
     const gateway: AgentProviderGateway = {
       async chat() {
         chatCalls += 1
@@ -5040,21 +5021,19 @@ describe('artifact.read builtin', () => {
 describe('host tool hooks', () => {
   it('executes host tool hooks through the harness', async () => {
     const hook = { postExecute: vi.fn(async () => undefined) }
-    const echo = defineTool(
-      {
-        id: 'test.hook',
-        version: '1.0.0',
-        description: 'hook',
-        inputSchema: z.object({}),
-        outputSchema: z.object({ ok: z.boolean() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => ({ ok: true })
-    )
+    const echo = defineTool({
+      id: 'test.hook',
+      version: '1.0.0',
+      description: 'hook',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ ok: z.boolean() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => ({ ok: true })
+    })
     let turn = 0
     const gateway: AgentProviderGateway = {
       async chat() {
@@ -5266,20 +5245,18 @@ describe('bounded session history trimming', () => {
 })
 
 function diagnosticTool(): ToolHandle {
-  return defineTool(
-    {
-      id: 'test.diag',
-      version: '1.0.0',
-      description: 'diagnostic tool',
-      inputSchema: z.object({}),
-      outputSchema: z.object({ value: z.number() }),
-      sideEffect: 'none',
-      approval: 'never',
-      timeoutMs: 1000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async () => {
+  return defineTool({
+    id: 'test.diag',
+    version: '1.0.0',
+    description: 'diagnostic tool',
+    inputSchema: z.object({}),
+    outputSchema: z.object({ value: z.number() }),
+    sideEffect: 'none',
+    approval: 'never',
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async () => {
       throw new AgentRuntimeError('SANDBOX_SCRIPT_FAILED', {
         detail: 'exit:3',
         exitCode: 3,
@@ -5287,7 +5264,7 @@ function diagnosticTool(): ToolHandle {
         secret: 'raw-secret'
       })
     }
-  )
+  })
 }
 
 const diagnosticDefinition: AgentDefinition = {

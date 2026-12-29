@@ -4,7 +4,7 @@ import type {
   ProviderFinishReason,
   ProviderResponseFormat,
   ProviderToolCall
-} from './messages'
+} from '../loop/messages'
 
 export interface ProviderToolSpec {
   name: string

@@ -1,4 +1,5 @@
-import type { AgentDefinition, AgentRunRecord } from '../contracts'
+import type { AgentDefinition } from '../agent/definitions'
+import type { AgentRunRecord } from '../ports/store'
 
 /**
  * 会话前缀的成员资格只由固定事实决定：根 run、已完成、完成时间不晚于当前 run 的创建时间。

@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { hashCanonical } from '@agent2live/contracts'
-import {
-  AgentRuntimeError,
-  serializableMessages,
-  type AgentChunkBody,
-  type AgentMessage,
-  type AgentProviderGateway,
-  type PersistedAgentEvent
-} from '../../contracts'
+import { AgentRuntimeError } from '../../agent/errors'
+import { serializableMessages, type AgentMessage } from '../../loop/messages'
+import { type AgentChunkBody } from '../../events/chunks'
+import { type AgentProviderGateway } from '../../ports/provider'
+import { type PersistedAgentEvent } from '../../events/types'
 import { createRunBudget } from '../../loop/step-budget'
 import { rebuildHistory } from '../../replay/rebuild'
 import type { ChunkEmitter } from '../../events/emitter'

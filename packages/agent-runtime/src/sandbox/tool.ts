@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AgentRuntimeError } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
 import { defineTool, type ToolContext, type ToolHandle } from '../tools/definition'
 import {
   SANDBOX_OUTPUT_NAME,
@@ -108,20 +108,27 @@ function draftFor(
 }
 
 function createAppendScriptTool(drafts: Map<string, ScriptDraft>): ToolHandle {
-  return defineTool(
-    {
-      id: SANDBOX_APPEND_SCRIPT_TOOL_ID,
-      version: '1.0.0',
-      description: '向本次运行的一次性脚本草稿追加一个紧凑分块；达到上限或语言变化会被拒绝。',
-      inputSchema: appendInputSchema,
-      outputSchema: appendOutputSchema,
-      sideEffect: 'none',
-      approval: 'never',
-      timeoutMs: 5000,
-      maxOutputBytes: 4096,
-      concurrency: 'exclusive'
+  return defineTool({
+    id: SANDBOX_APPEND_SCRIPT_TOOL_ID,
+    version: '1.0.0',
+    description: '向本次运行的一次性脚本草稿追加一个紧凑分块；达到上限或语言变化会被拒绝。',
+    inputSchema: appendInputSchema,
+    outputSchema: appendOutputSchema,
+    ui: {
+      pending: () => ({ kind: 'execute', title: '追加脚本草稿', subtitle: null, content: [] }),
+      success: (_, output) => ({
+        kind: 'execute',
+        title: '脚本草稿已更新',
+        subtitle: `${output.chars} 字符`,
+        content: []
+      })
     },
-    async (input, context) => {
+    sideEffect: 'none',
+    approval: 'never',
+    timeoutMs: 5000,
+    maxOutputBytes: 4096,
+    concurrency: 'exclusive',
+    execute: async (input, context) => {
       const draft = draftFor(drafts, context.runId, input.language)
       if (draft.source.length + input.source.length > SANDBOX_MAX_SCRIPT_CHARS) {
         throw inputInvalid(`script draft exceeds ${String(SANDBOX_MAX_SCRIPT_CHARS)} characters`)
@@ -134,44 +141,57 @@ function createAppendScriptTool(drafts: Map<string, ScriptDraft>): ToolHandle {
         chunks: draft.chunks
       }
     }
-  )
+  })
 }
 
 function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDraft>): ToolHandle {
   const previews = new WeakMap<object, string>()
-  return defineTool(
-    {
-      id: SANDBOX_EXECUTE_TOOL_ID,
-      version: '1.0.0',
-      description:
-        '在操作系统沙箱中运行一次性 TypeScript/JavaScript 脚本，可执行内联正文或先由 sandbox.append_script 累积的分块草稿；输入只读，仅 output 可写，禁网禁子进程。',
-      inputSchema: executeInputSchema,
-      outputSchema: sandboxManifestSchema,
-      // 脚本只能写 staging 产物与证据，读不到业务文档，因此产物必须经 proposal 接受流程才能进入正式文档，
-      // 批准只对本次展示的脚本和输入有效。
-      sideEffect: 'proposal',
-      capabilities: ['commands'],
-      approval: 'always',
-      approvalPreview(input, runId) {
-        const text = preview(drafts, input, runId)
-        previews.set(input, text)
-        return text
-      },
-      timeoutMs: SUSPENDED_TIMEOUT_MS,
-      maxOutputBytes: 256_000,
-      concurrency: 'exclusive',
-      // 沙箱产物都是图：不声明就等于脚本画的中间图永远进不了下一步。
-      mediaOutputs: (output) => {
-        const parsed = sandboxManifestSchema.safeParse(output)
-        if (!parsed.success) return []
-        return parsed.data.outputs.map((entry) => ({
+  return defineTool({
+    id: SANDBOX_EXECUTE_TOOL_ID,
+    version: '1.0.0',
+    description:
+      '在操作系统沙箱中运行一次性 TypeScript/JavaScript 脚本，可执行内联正文或先由 sandbox.append_script 累积的分块草稿；输入只读，仅 output 可写，禁网禁子进程。',
+    inputSchema: executeInputSchema,
+    outputSchema: sandboxManifestSchema,
+    ui: {
+      pending: () => ({ kind: 'execute', title: '运行隔离脚本', subtitle: null, content: [] }),
+      success: (_, output) => ({
+        kind: 'execute',
+        title: '脚本运行完成',
+        subtitle: `${output.outputs.length} 个产物`,
+        content: output.outputs.map((entry) => ({
+          type: 'image',
           assetId: entry.assetId,
           mimeType: entry.mediaType,
-          label: `脚本产物 ${entry.name}`
+          filename: entry.name
         }))
-      }
+      }),
+      failure: () => ({ kind: 'execute', title: '隔离脚本失败', subtitle: null, content: [] })
     },
-    async (input, context: ToolContext) => {
+    // 脚本只能写 staging 产物与证据，读不到业务文档，因此产物必须经 proposal 接受流程才能进入正式文档，
+    // 批准只对本次展示的脚本和输入有效。
+    sideEffect: 'proposal',
+    capabilities: ['commands'],
+    approval: 'always',
+    approvalPreview(input, runId) {
+      const text = preview(drafts, input, runId)
+      previews.set(input, text)
+      return text
+    },
+    timeoutMs: SUSPENDED_TIMEOUT_MS,
+    maxOutputBytes: 256_000,
+    concurrency: 'exclusive',
+    // 沙箱产物都是图：不声明就等于脚本画的中间图永远进不了下一步。
+    mediaOutputs: (output) => {
+      const parsed = sandboxManifestSchema.safeParse(output)
+      if (!parsed.success) return []
+      return parsed.data.outputs.map((entry) => ({
+        assetId: entry.assetId,
+        mimeType: entry.mediaType,
+        label: `脚本产物 ${entry.name}`
+      }))
+    },
+    execute: async (input, context: ToolContext) => {
       if (previews.get(input) !== preview(drafts, input, context.runId))
         throw inputInvalid('script preview required')
       previews.delete(input)
@@ -215,7 +235,7 @@ function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDr
       }
       return result.manifest
     }
-  )
+  })
 }
 
 /** 两个沙箱工具共享分块草稿；宿主统一注册工具集合，才能执行追加后的正文。 */

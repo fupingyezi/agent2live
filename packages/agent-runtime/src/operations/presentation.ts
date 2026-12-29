@@ -1,3 +1,5 @@
+import { agentOperationContentSchema, agentOperationKindSchema } from '@agent2live/contracts'
+import { z } from 'zod'
 import type { AgentOperationContent, AgentOperationKind, AgentOperationStatus } from './model'
 
 export interface OperationPresentation {
@@ -12,6 +14,32 @@ export interface ToolPresentationDeclaration {
   title(input: unknown): string
   subtitle?(input: unknown): string | null
   content?(input: unknown): AgentOperationContent[]
+}
+
+export interface ToolUI<I, O> {
+  pending(input: I): OperationPresentation
+  success?(input: I, output: O): OperationPresentation
+  failure?(input: I | undefined, error: { code: string }): OperationPresentation
+}
+
+const presentationSchema = z
+  .object({
+    kind: agentOperationKindSchema,
+    title: z.string().min(1).max(200),
+    subtitle: z.string().max(400).nullable(),
+    content: z.array(agentOperationContentSchema).max(64)
+  })
+  .strict()
+
+/** 展示代码异常或超限不能改变工具执行结果。 */
+export function safeToolView(render: () => OperationPresentation): OperationPresentation | undefined {
+  try {
+    const view = presentationSchema.safeParse(render())
+    if (view.success && Buffer.byteLength(JSON.stringify(view.data)) <= 64 * 1024) return view.data
+  } catch {
+    // 工具展示失败时使用运行时通用摘要。
+  }
+  return undefined
 }
 
 const COMMAND_TOOL = /^(bash|shell|exec_command|terminal)(?:\.|_|$)/i

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { toolParametersJson } from '@agent2live/agent-runtime'
-import { UTILITIES_SERVER_ID } from './basic-tools'
+import { UTILITIES_SERVER_ID } from '../../platform/agent/tool-selection'
 import type { McpToolCallResult } from '../mcp/client'
 import type { BuiltinMcpSource } from '../mcp/tool-server'
 

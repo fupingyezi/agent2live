@@ -1,16 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import {
-  AGENT_STATUS_TRANSITIONS,
-  canTransition,
-  isDurableChunk,
-  serializableMessages,
-  validateAgentDefinition,
-  type AgentChunkBody,
-  type AgentDefinition,
-  type AgentRunRecord,
-  type NewAgentRunRecord
-} from '../contracts'
+import { AGENT_STATUS_TRANSITIONS, canTransition } from '../agent/status'
+import { isDurableChunk, type AgentChunkBody } from '../events/chunks'
+import { serializableMessages } from '../loop/messages'
+import { validateAgentDefinition } from '../agent/definition-validation'
+import { type AgentDefinition } from '../agent/definitions'
+import { type AgentRunRecord, type NewAgentRunRecord } from '../ports/store'
 
 /** 校验器测试会故意构造非法组合，因此覆写用宽松字典，再断言成定义。 */
 function definition(overrides: Record<string, unknown> = {}): AgentDefinition {

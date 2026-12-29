@@ -1,8 +1,10 @@
-import type { PermissionCapability } from '@agent2live/contracts'
+import type { PermissionCapability, ToolSideEffect } from '@agent2live/contracts'
 import type { z } from 'zod'
 import { zodToJsonSchema } from 'zod-to-json-schema'
-import type { AgentRuntimeError, Clock, ToolScope } from '../contracts'
-import type { ToolPresentationDeclaration } from '../operations/presentation'
+import type { AgentRuntimeError } from '../agent/errors'
+import type { Clock } from '../ports/runtime'
+import type { ToolScope } from '../policy/types'
+import type { ToolPresentationDeclaration, ToolUI } from '../operations/presentation'
 
 export interface ToolContext {
   sessionId?: string
@@ -17,7 +19,7 @@ export interface ToolContext {
   snapshot: unknown
 }
 
-export type ToolSideEffect = 'none' | 'read' | 'proposal' | 'workspace-write' | 'external'
+export type { ToolSideEffect } from '@agent2live/contracts'
 export type ToolApproval = 'never' | 'policy' | 'always'
 
 /**
@@ -52,6 +54,8 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
   parametersJson?: Record<string, unknown>
   sideEffect: ToolSideEffect
   approval: ToolApproval
+  /** 不允许助手定义降低工具自身的审批要求。 */
+  requiresApproval?: boolean
   /** 宿主权限策略检查的能力集合；省略表示不参与 capability 审批。 */
   capabilities?: readonly PermissionCapability[]
   /** 未声明表示不限制资源作用域，也不要求 run 携带基底 hash。 */
@@ -66,6 +70,7 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
   mediaOutputs?: (output: unknown) => ToolMediaOutput[]
   /** 工具自有的展示语义；省略时 runtime 使用通用语义回退。 */
   presentation?: ToolPresentationDeclaration
+  ui?: ToolUI<Input, Output>
   resultKind?: ToolResultKind
   /** 把已通过 outputSchema 的工具输出投影为模型可见内容；省略时直接使用输出。 */
   projectContent?: (output: Output) => unknown
@@ -102,10 +107,12 @@ export function toolInternalsOf(handle: ToolHandle): ToolInternals | null {
   return internals.get(handle) ?? null
 }
 
-export function defineTool<Input, Output>(
-  spec: ToolSpecification<Input, Output>,
+export type Tool<Input = unknown, Output = unknown> = ToolSpecification<Input, Output> & {
   execute: ToolExecute<Input, Output>
-): ToolHandle {
+}
+
+export function defineTool<Input, Output>(tool: Tool<Input, Output>): ToolHandle {
+  const { execute, ...spec } = tool
   const frozenSpec = Object.freeze({ ...spec })
   const handle: ToolHandle = Object.freeze({ id: frozenSpec.id, version: frozenSpec.version })
   internals.set(handle, {

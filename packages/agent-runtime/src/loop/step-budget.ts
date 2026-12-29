@@ -1,13 +1,9 @@
 import { billableTokensOf, cachedInputTokensOf, type RolloutBudget } from '../budget/rollout-budget'
 import { resolveTokenBudget } from '../budget/resolve'
-import type {
-  AgentBudgetReason,
-  AgentUsage,
-  BudgetLedgerSnapshot,
-  CheckpointBudget,
-  ContextSection,
-  NonPipelineAgentDefinition
-} from '../contracts'
+import type { AgentBudgetReason, BudgetLedgerSnapshot, CheckpointBudget } from '../events/chunks'
+import type { AgentUsage } from './messages'
+import type { ContextSection } from '../context/types'
+import type { NonPipelineAgentDefinition } from '../agent/definitions'
 
 /** 达到预算上限 80% 时发一次提醒，让模型提前收敛。 */
 export const BUDGET_WARNING_RATIO = 0.8

@@ -9,24 +9,19 @@ import {
   createRunBudget,
   createRuntimeMediaTracker,
   runLoop,
-  type LoopInput
+  type AgentState
 } from '../engine'
 import { createToolRegistry } from '../../tools/registry'
 import { createToolResultReadTool } from '../../tools/tool-result'
 import { assembleContext, DEFAULT_CONTEXT_BUDGET_TOKENS } from '../../context/assembler'
-import { AgentRuntimeError, validateAgentDefinition } from '../../contracts'
-import type {
-  AgentProviderGateway,
-  ContextProjection,
-  NonPipelineAgentDefinition,
-  PersistedAgentEvent,
-  PolicyEngine,
-  ProviderChatInput,
-  ProviderChatResult,
-  ToolCallRecord,
-  ToolInvocationRecorder,
-  ToolScope
-} from '../../contracts'
+import { AgentRuntimeError } from '../../agent/errors'
+import { validateAgentDefinition } from '../../agent/definition-validation'
+import type { AgentProviderGateway, ProviderChatInput, ProviderChatResult } from '../../ports/provider'
+import type { ContextProjection } from '../../context/types'
+import type { NonPipelineAgentDefinition } from '../../agent/definitions'
+import type { PersistedAgentEvent } from '../../events/types'
+import type { PolicyEngine, ToolScope } from '../../policy/types'
+import type { ToolCallRecord, ToolInvocationRecorder } from '../../ports/store'
 import { createDefaultPolicyEngine } from '../../policy/engine'
 import type { ApprovalGate, ApprovalRequest } from '../../interaction/approval'
 import { verifyReplay } from '../../replay/rebuild'
@@ -117,26 +112,24 @@ const noopInvocations: ToolInvocationRecorder = {
 function loopToolRegistry() {
   const registry = createToolRegistry()
   registry.register(
-    defineTool(
-      {
-        id: 'test.loop',
-        version: '1.0.0',
-        description: '总是请求工具',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async () => ({})
-    )
+    defineTool({
+      id: 'test.loop',
+      version: '1.0.0',
+      description: '总是请求工具',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => ({})
+    })
   )
   return registry
 }
 
-function baseInput(overrides: Partial<LoopInput> = {}) {
+function baseInput(overrides: Partial<AgentState> = {}) {
   const { emitter, durable, live } = emitterOf()
   const effectiveDefinition = overrides.definition ?? definition()
   return {
@@ -169,7 +162,7 @@ function baseInput(overrides: Partial<LoopInput> = {}) {
         runtimeMedia,
         budgetReminder,
         outputContract
-      }: Parameters<LoopInput['assemble']>[0]) => {
+      }: Parameters<AgentState['assemble']>[0]) => {
         const assembled = await assembleContext({
           systemPrompt: active.systemPrompt,
           projection: active.projection,
@@ -209,22 +202,20 @@ interface FixtureToolOptions {
 }
 
 function fixtureTool(options: FixtureToolOptions, execute: () => Promise<Record<string, unknown>>) {
-  return defineTool(
-    {
-      id: options.id,
-      version: '1.0.0',
-      description: options.id,
-      inputSchema: z.object({}),
-      outputSchema: z.object({}),
-      sideEffect: options.sideEffect ?? 'read',
-      approval: 'never',
-      timeoutMs: options.timeoutMs ?? 5000,
-      maxOutputBytes: 1024,
-      concurrency: options.concurrency,
-      ...(options.mediaOutputs ? { mediaOutputs: options.mediaOutputs } : {})
-    },
-    execute
-  )
+  return defineTool({
+    id: options.id,
+    version: '1.0.0',
+    description: options.id,
+    inputSchema: z.object({}),
+    outputSchema: z.object({}),
+    sideEffect: options.sideEffect ?? 'read',
+    approval: 'never',
+    timeoutMs: options.timeoutMs ?? 5000,
+    maxOutputBytes: 1024,
+    concurrency: options.concurrency,
+    ...(options.mediaOutputs ? { mediaOutputs: options.mediaOutputs } : {}),
+    execute: execute
+  })
 }
 
 describe('createRunBudget', () => {
@@ -293,7 +284,7 @@ describe('createRunBudget', () => {
         throw new AgentRuntimeError('PROVIDER_INVALID_RESPONSE', { runId: 'arun_1' })
       }
     }
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_INVALID_RESPONSE' })
     const error = durable.find((event) => event.kind === 'error')
     expect(error?.payload).toMatchObject({ code: 'PROVIDER_INVALID_RESPONSE', retryable: false })
@@ -316,7 +307,7 @@ describe('createRunBudget', () => {
       definition: definition({ allowedTools: ['test.ping'] })
     })
 
-    await runLoop({ ...(input as unknown as LoopInput), gateway })
+    await runLoop({ ...(input as unknown as AgentState), gateway })
 
     const operations = durable.filter((event) => event.kind.startsWith('operation.'))
     expect(operations.map((event) => event.kind)).toEqual([
@@ -351,7 +342,7 @@ describe('createRunBudget', () => {
     ])
     const { input, durable } = baseInput({ registry, definition: definition({ allowedTools: [] }) })
 
-    await runLoop({ ...(input as unknown as LoopInput), gateway })
+    await runLoop({ ...(input as unknown as AgentState), gateway })
 
     const operations = durable
       .filter((event) => event.kind.startsWith('operation.'))
@@ -383,7 +374,7 @@ describe('createRunBudget', () => {
       definition: definition({ allowedTools: ['test.ping'] })
     })
     const budget = createRunBudget(definition().limits, { rolloutBudget })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway, budget })
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_BUDGET_ROLLOUT_BUDGET' })
     expect(calls).toHaveLength(2)
     // 每条 Provider 响应只记一次：1+1 与 2+2，合计 6 而不是 12。
@@ -444,7 +435,7 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['layer.preview'] }),
       registry
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     // 投影按启动快照求值，工具新产出的图只能经运行期媒体节进入下一次请求。
     const images = calls[1]?.messages.flatMap((message) => message.images ?? []) ?? []
@@ -461,7 +452,7 @@ describe('runLoop', () => {
       }
     ])
     const { input } = baseInput()
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toEqual({
       status: 'completed',
       output: {
@@ -488,7 +479,7 @@ describe('runLoop', () => {
       limits: { ...definition().limits, maxOutputTokens: 9_000 }
     })
     const { input, durable } = baseInput({ definition: activeDefinition })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(calls[0]).toMatchObject({ maxTokens: 9_000, responseFormat: 'json' })
     expect('promptCacheKey' in calls[0]!).toBe(false)
@@ -510,7 +501,7 @@ describe('runLoop', () => {
     }
     const { input } = baseInput()
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome.status).toBe('completed')
     expect(calls[0]?.maxTokens).toBe(65_536)
@@ -531,7 +522,7 @@ describe('runLoop', () => {
     })
     const { input } = baseInput({ definition: activeDefinition })
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome.status).toBe('completed')
     expect(calls[0]?.maxTokens).toBe(131_072)
@@ -550,7 +541,7 @@ describe('runLoop', () => {
         }
       }
     }
-    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).resolves.toEqual({
+    await expect(runLoop({ ...(input as unknown as AgentState), gateway })).resolves.toEqual({
       status: 'failed',
       code: 'AGENT_OUTPUT_TRUNCATED'
     })
@@ -582,7 +573,7 @@ describe('runLoop', () => {
     ])
     const { input } = baseInput()
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome).toMatchObject({
       status: 'completed',
@@ -615,7 +606,7 @@ describe('runLoop', () => {
     ])
     const { input } = baseInput()
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome).toMatchObject({
       status: 'completed',
@@ -650,7 +641,7 @@ describe('runLoop', () => {
     ])
     const { input } = baseInput()
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome).toMatchObject({
       status: 'completed',
@@ -683,7 +674,7 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['test.ping'] })
     })
 
-    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).resolves.toEqual({
+    await expect(runLoop({ ...(input as unknown as AgentState), gateway })).resolves.toEqual({
       status: 'failed',
       code: 'AGENT_OUTPUT_TRUNCATED'
     })
@@ -708,7 +699,7 @@ describe('runLoop', () => {
         }
       }
     }
-    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).resolves.toEqual({
+    await expect(runLoop({ ...(input as unknown as AgentState), gateway })).resolves.toEqual({
       status: 'failed',
       code: 'AGENT_OUTPUT_TRUNCATED'
     })
@@ -736,7 +727,7 @@ describe('runLoop', () => {
       registry,
       definition: definition({ allowedTools: ['test.ping'] })
     })
-    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).resolves.toMatchObject({
+    await expect(runLoop({ ...(input as unknown as AgentState), gateway })).resolves.toMatchObject({
       status: 'completed'
     })
     // 所有步骤统一走 json_object，输出契约由 system 文本约束。
@@ -752,7 +743,7 @@ describe('runLoop', () => {
       }
     }
     const { input, durable, live } = baseInput()
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     const deltas = live.filter((event) => event.kind === 'message.delta')
     expect(deltas.map((event) => (event.payload as { text: string }).text)).toEqual(['{"ans', 'wer":1}'])
@@ -766,24 +757,22 @@ describe('runLoop', () => {
     let executions = 0
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.stream',
-          version: '1.0.0',
-          description: '流式工具',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({}),
-          sideEffect: 'read',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.stream',
+        version: '1.0.0',
+        description: '流式工具',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({}),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return {}
         }
-      )
+      })
     )
     const responses: ProviderChatResult[] = [
       {
@@ -806,7 +795,7 @@ describe('runLoop', () => {
       registry,
       definition: definition({ allowedTools: ['test.stream'] })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(executions).toBe(0)
     expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
@@ -826,21 +815,19 @@ describe('runLoop', () => {
     const output = 'x'.repeat(35_000)
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.large',
-          version: '1.0.0',
-          description: 'large',
-          inputSchema: z.object({ id: z.string() }),
-          outputSchema: z.object({ text: z.string() }),
-          sideEffect: 'read',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: AGENT_TOOL_RESULT_MESSAGE_LIMIT,
-          concurrency: 'safe'
-        },
-        async () => ({ ok: true, text: output })
-      )
+      defineTool({
+        id: 'test.large',
+        version: '1.0.0',
+        description: 'large',
+        inputSchema: z.object({ id: z.string() }),
+        outputSchema: z.object({ text: z.string() }),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: AGENT_TOOL_RESULT_MESSAGE_LIMIT,
+        concurrency: 'safe',
+        execute: async () => ({ ok: true, text: output })
+      })
     )
     const { gateway, calls } = gatewayOf([
       {
@@ -859,7 +846,7 @@ describe('runLoop', () => {
       registry,
       definition: definition({ allowedTools: ['test.large'] })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     // 超预算的批次改为折叠最早的结果：run 继续，模型可凭 callId 读回原文。
     const compaction = durable.find((event) => event.kind === 'context.compacted')?.payload as
@@ -877,7 +864,7 @@ describe('runLoop', () => {
       { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
     ])
     const { input, durable } = baseInput({ baseHashes: { draft: 'd'.repeat(64) } })
-    await runLoop({ ...(input as unknown as LoopInput), gateway })
+    await runLoop({ ...(input as unknown as AgentState), gateway })
     const checkpoint = durable.find((event) => event.kind === 'checkpoint') as {
       payload: {
         baseHashes: Record<string, string>
@@ -937,7 +924,7 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['test.ping'] }),
       snapshotRefHash
     })
-    await runLoop({ ...(input as unknown as LoopInput), gateway })
+    await runLoop({ ...(input as unknown as AgentState), gateway })
     const checkpoints = durable.filter((event) => event.kind === 'checkpoint') as Array<{
       payload: { budget: Record<string, number>; snapshotRefHash: string | null }
     }>
@@ -977,7 +964,7 @@ describe('runLoop', () => {
       }
     ])
     const { input } = baseInput()
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toMatchObject({
       status: 'completed',
       output: { kind: 'proposal', payload: { answer: 7 } }
@@ -991,7 +978,7 @@ describe('runLoop', () => {
     const { input, durable } = baseInput({
       inbox: { claim: () => ({ steers: [], injected: ['locked layer A'] }) }
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     const userMessage = durable.find((event) => event.kind === 'user.message')
     expect(userMessage?.payload).toMatchObject({
@@ -1003,21 +990,19 @@ describe('runLoop', () => {
   it('executes a tool call then produces the final output', async () => {
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.double',
-          version: '1.0.0',
-          description: '翻倍',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async (value) => ({ value: value.value * 2 })
-      )
+      defineTool({
+        id: 'test.double',
+        version: '1.0.0',
+        description: '翻倍',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async (value) => ({ value: value.value * 2 })
+      })
     )
     const { gateway, calls } = gatewayOf([
       {
@@ -1037,7 +1022,7 @@ describe('runLoop', () => {
       registry,
       definition: definition({ allowedTools: ['test.double'] })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(calls).toHaveLength(2)
     expect(calls[1]!.messages.some((message) => message.role === 'tool' && message.toolCallId === 'c1')).toBe(
@@ -1070,21 +1055,19 @@ describe('runLoop', () => {
   it('emits request hashes that replay from the durable message events', async () => {
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.double',
-          version: '1.0.0',
-          description: '翻倍',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async (value) => ({ value: value.value * 2 })
-      )
+      defineTool({
+        id: 'test.double',
+        version: '1.0.0',
+        description: '翻倍',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async (value) => ({ value: value.value * 2 })
+      })
     )
     const { gateway } = gatewayOf([
       {
@@ -1099,7 +1082,7 @@ describe('runLoop', () => {
       registry,
       definition: definition({ allowedTools: ['test.double'] })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     const events = durable.map((event) => ({
       seq: event.seq,
@@ -1112,21 +1095,19 @@ describe('runLoop', () => {
   it('resends only the current projection after a tool result', async () => {
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.double',
-          version: '1.0.0',
-          description: '翻倍',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async (value) => ({ value: value.value * 2 })
-      )
+      defineTool({
+        id: 'test.double',
+        version: '1.0.0',
+        description: '翻倍',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async (value) => ({ value: value.value * 2 })
+      })
     )
     const { gateway, calls } = gatewayOf([
       {
@@ -1146,7 +1127,7 @@ describe('runLoop', () => {
       registry,
       definition: definition({ allowedTools: ['test.double'], projection })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     const secondRequest = calls[1]!
     expect(
@@ -1175,40 +1156,36 @@ describe('runLoop', () => {
     }
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.ok',
-          version: '1.0.0',
-          description: '成功',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => ({ value: 1 })
-      )
+      defineTool({
+        id: 'test.ok',
+        version: '1.0.0',
+        description: '成功',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => ({ value: 1 })
+      })
     )
     registry.register(
-      defineTool(
-        {
-          id: 'test.bad',
-          version: '1.0.0',
-          description: '抛错',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.bad',
+        version: '1.0.0',
+        description: '抛错',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           throw new Error('boom')
         }
-      )
+      })
     )
     const { gateway } = gatewayOf([
       {
@@ -1227,7 +1204,7 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['test.ok', 'test.bad'] }),
       invocations: recorder
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(begins).toHaveLength(2)
     expect(begins.map(({ toolId, toolVersion, callId }) => ({ toolId, toolVersion, callId }))).toEqual([
@@ -1255,45 +1232,41 @@ describe('runLoop', () => {
       releaseSlow = resolve
     })
     registry.register(
-      defineTool(
-        {
-          id: 'test.slow',
-          version: '1.0.0',
-          description: '慢但安全',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'read',
-          approval: 'never',
-          timeoutMs: 5000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.slow',
+        version: '1.0.0',
+        description: '慢但安全',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 5000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           started.push('slow-start')
           await slow
           return {}
         }
-      )
+      })
     )
     registry.register(
-      defineTool(
-        {
-          id: 'test.fast',
-          version: '1.0.0',
-          description: '快且安全',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'read',
-          approval: 'never',
-          timeoutMs: 5000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.fast',
+        version: '1.0.0',
+        description: '快且安全',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 5000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           started.push('fast-start')
           return {}
         }
-      )
+      })
     )
     const { gateway } = gatewayOf([
       {
@@ -1311,7 +1284,7 @@ describe('runLoop', () => {
       registry,
       definition: definition({ allowedTools: ['test.slow', 'test.fast'] })
     })
-    const run = runLoop({ ...(input as unknown as LoopInput), gateway })
+    const run = runLoop({ ...(input as unknown as AgentState), gateway })
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(started).toEqual(['slow-start', 'fast-start'])
     releaseSlow()
@@ -1328,20 +1301,18 @@ describe('runLoop', () => {
     const controller = new AbortController()
     const started: string[] = []
     const makeTool = (id: string) =>
-      defineTool(
-        {
-          id,
-          version: '1.0.0',
-          description: id,
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'read',
-          approval: 'never',
-          timeoutMs: 5000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id,
+        version: '1.0.0',
+        description: id,
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 5000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           started.push(id)
           await new Promise<void>((resolve) => {
             if (controller.signal.aborted) {
@@ -1352,7 +1323,7 @@ describe('runLoop', () => {
           })
           return {}
         }
-      )
+      })
     registry.register(makeTool('test.one'))
     registry.register(makeTool('test.two'))
     const { gateway } = gatewayOf([
@@ -1371,7 +1342,7 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['test.one', 'test.two'] }),
       signal: controller.signal
     })
-    const run = runLoop({ ...(input as unknown as LoopInput), gateway })
+    const run = runLoop({ ...(input as unknown as AgentState), gateway })
     for (let attempt = 0; attempt < 200 && started.length < 2; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 5))
     }
@@ -1444,7 +1415,7 @@ describe('runLoop', () => {
         allowedTools: ['test.safeFirst', 'test.exclusive', 'test.safeAfter']
       })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(overlapped).toBe(false)
     expect(log).toEqual([
@@ -1506,7 +1477,7 @@ describe('runLoop', () => {
       policy,
       definition: definition({ allowedTools: ['test.first', 'test.denied', 'test.third'] })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(executions).toEqual(['first', 'third'])
     const results = durable.filter((event) => event.kind === 'tool.result')
@@ -1565,7 +1536,7 @@ describe('runLoop', () => {
         limits: {}
       })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toEqual({ status: 'unknown_outcome', code: 'TOOL_TIMEOUT' })
     expect(executions).toEqual(['test.a', 'test.b', 'unknown', 'test.d'])
     const resultCalls = durable
@@ -1609,7 +1580,7 @@ describe('runLoop', () => {
         limits: {}
       })
     })
-    const run = runLoop({ ...(input as unknown as LoopInput), gateway })
+    const run = runLoop({ ...(input as unknown as AgentState), gateway })
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(started).toEqual([0, 1, 2, 3])
     release()
@@ -1637,24 +1608,22 @@ describe('runLoop', () => {
     let executions = 0
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.denied',
-          version: '1.0.0',
-          description: '策略拒绝',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'read',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.denied',
+        version: '1.0.0',
+        description: '策略拒绝',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return {}
         }
-      )
+      })
     )
     const denyPolicy: PolicyEngine = {
       decide: () => ({ outcome: 'deny', rule: 'SCOPE_KIND', code: 'TOOL_SCOPE_DENIED' })
@@ -1674,7 +1643,7 @@ describe('runLoop', () => {
       invocations: recorder,
       policy: denyPolicy
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(executions).toBe(0)
     expect(begins).toHaveLength(0)
@@ -1705,24 +1674,22 @@ describe('runLoop', () => {
     }
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.gated',
-          version: '1.0.0',
-          description: '需要审批',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'workspace-write',
-          approval: 'always',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.gated',
+        version: '1.0.0',
+        description: '需要审批',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'workspace-write',
+        approval: 'always',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return {}
         }
-      )
+      })
     )
     const { gateway } = gatewayOf([
       {
@@ -1738,7 +1705,7 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['test.gated'] }),
       invocations: recorder
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(executions).toBe(0)
     expect(marks).toEqual([{ id: 'atin_gated', status: 'denied' }])
@@ -1768,24 +1735,22 @@ describe('runLoop', () => {
     let executions = 0
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.gated',
-          version: '1.0.0',
-          description: '需要审批',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'always',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.gated',
+        version: '1.0.0',
+        description: '需要审批',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'workspace-write',
+        approval: 'always',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return { value: 1 }
         }
-      )
+      })
     )
     const gate: ApprovalGate = {
       async request(input) {
@@ -1808,7 +1773,7 @@ describe('runLoop', () => {
       invocations: recorder,
       approvalGate: gate
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(executions).toBe(1)
     expect(marks.map(({ status }) => status)).toEqual(['pending_approval', 'started', 'succeeded'])
@@ -1838,25 +1803,23 @@ describe('runLoop', () => {
     let executions = 0
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.scoped',
-          version: '1.0.0',
-          description: '作用域工具',
-          inputSchema: z.object({ layerId: z.string() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'read',
-          approval: 'never',
-          scope,
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.scoped',
+        version: '1.0.0',
+        description: '作用域工具',
+        inputSchema: z.object({ layerId: z.string() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'read',
+        approval: 'never',
+        scope,
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return { value: 1 }
         }
-      )
+      })
     )
     const { gateway } = gatewayOf([
       {
@@ -1872,7 +1835,7 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['test.scoped'] }),
       baseHashes: { artProject: 'b'.repeat(64) }
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(executions).toBe(1)
     expect(resolutions).toEqual([
@@ -1909,25 +1872,23 @@ describe('runLoop', () => {
     let executions = 0
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.foreign',
-          version: '1.0.0',
-          description: '越权工具',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'read',
-          approval: 'never',
-          scope,
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.foreign',
+        version: '1.0.0',
+        description: '越权工具',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'read',
+        approval: 'never',
+        scope,
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return {}
         }
-      )
+      })
     )
     const { gateway } = gatewayOf([
       {
@@ -1943,7 +1904,7 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['test.foreign'] }),
       invocations: recorder
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(executions).toBe(0)
     expect(denied).toEqual([{ callId: 'c1', rule: 'SCOPE_KIND', errorCode: 'TOOL_SCOPE_DENIED' }])
@@ -1977,22 +1938,20 @@ describe('runLoop', () => {
     }
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.unresolved',
-          version: '1.0.0',
-          description: '绑定解析失败',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'read',
-          approval: 'never',
-          scope,
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => ({})
-      )
+      defineTool({
+        id: 'test.unresolved',
+        version: '1.0.0',
+        description: '绑定解析失败',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'read',
+        approval: 'never',
+        scope,
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => ({})
+      })
     )
     const { gateway } = gatewayOf([
       {
@@ -2008,7 +1967,7 @@ describe('runLoop', () => {
       definition: definition({ allowedTools: ['test.unresolved'] }),
       invocations: recorder
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(denied).toEqual([{ callId: 'c1', rule: 'SCOPE_KIND', errorCode: 'TOOL_SCOPE_DENIED' }])
   })
@@ -2047,25 +2006,23 @@ describe('runLoop', () => {
     let executions = 0
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.changed',
-          version: '1.0.0',
-          description: '基底会变化',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'always',
-          scope,
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.changed',
+        version: '1.0.0',
+        description: '基底会变化',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'workspace-write',
+        approval: 'always',
+        scope,
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return { value: 1 }
         }
-      )
+      })
     )
     const gate: ApprovalGate = {
       async request() {
@@ -2088,7 +2045,7 @@ describe('runLoop', () => {
       approvalGate: gate,
       baseHashes: { artProject: 'b'.repeat(64) }
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(resolutions).toBe(2)
     expect(executions).toBe(0)
@@ -2128,24 +2085,22 @@ describe('runLoop', () => {
     let executions = 0
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.gated',
-          version: '1.0.0',
-          description: '需要审批',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'always',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.gated',
+        version: '1.0.0',
+        description: '需要审批',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'workspace-write',
+        approval: 'always',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return { value: 1 }
         }
-      )
+      })
     )
     const gate: ApprovalGate = {
       async request() {
@@ -2169,7 +2124,7 @@ describe('runLoop', () => {
       approvalGate: gate,
       signal: controller.signal
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toEqual({ status: 'cancelled' })
     expect(executions).toBe(0)
     expect(marks.map(({ id, status }) => ({ id, status }))).toEqual([
@@ -2203,21 +2158,19 @@ describe('runLoop', () => {
     }
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.gated',
-          version: '1.0.0',
-          description: '需要审批',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'always',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => ({ value: 1 })
-      )
+      defineTool({
+        id: 'test.gated',
+        version: '1.0.0',
+        description: '需要审批',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'workspace-write',
+        approval: 'always',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => ({ value: 1 })
+      })
     )
     const gate: ApprovalGate = {
       async request() {
@@ -2238,7 +2191,7 @@ describe('runLoop', () => {
       invocations: recorder,
       approvalGate: gate
     })
-    await expect(runLoop({ ...(input as unknown as LoopInput), gateway })).rejects.toMatchObject({
+    await expect(runLoop({ ...(input as unknown as AgentState), gateway })).rejects.toMatchObject({
       code: 'AGENT_APPROVAL_STORE_FAILED'
     })
     expect(marks.map(({ id, status }) => ({ id, status }))).toEqual([
@@ -2257,7 +2210,7 @@ describe('runLoop', () => {
       { text: '{"nope":true}', toolCalls: [], usage: null, providerRequestId: null }
     ])
     const { input } = baseInput()
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_OUTPUT_SCHEMA_INVALID' })
   })
 
@@ -2269,7 +2222,7 @@ describe('runLoop', () => {
     const { input, durable } = baseInput({
       definition: definition({ outputRepairAttempts: 1 })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toMatchObject({ status: 'completed', output: { payload: { answer: 42 } } })
     expect(calls).toHaveLength(2)
     expect(
@@ -2307,7 +2260,7 @@ describe('runLoop', () => {
     const { input } = baseInput({
       definition: definition({ outputSchema: arrayOutput, outputRepairAttempts: 1 })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toMatchObject({ status: 'completed' })
     const repair = calls[1]!.messages.find(
       (message) => message.role === 'user' && message.text.includes('Field schemas')
@@ -2336,30 +2289,28 @@ describe('runLoop', () => {
         }
       })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toMatchObject({ status: 'completed', output: { payload: { answer: 1 } } })
   })
 
   it('records a failed tool result but keeps looping when the tool rejects', async () => {
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.bad',
-          version: '1.0.0',
-          description: '总失败',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.bad',
+        version: '1.0.0',
+        description: '总失败',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           throw new Error('boom')
         }
-      )
+      })
     )
     const { gateway } = gatewayOf([
       {
@@ -2371,7 +2322,7 @@ describe('runLoop', () => {
       { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
     ])
     const { input, durable } = baseInput({ registry, definition: definition({ allowedTools: ['test.bad'] }) })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     const toolResult = durable.find((event) => event.kind === 'tool.result')
     expect(JSON.stringify(toolResult?.payload)).toContain('TOOL_EXECUTION_BLOCKED')
@@ -2380,21 +2331,19 @@ describe('runLoop', () => {
   function loopToolRegistry() {
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.loop',
-          version: '1.0.0',
-          description: '总是请求工具',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => ({})
-      )
+      defineTool({
+        id: 'test.loop',
+        version: '1.0.0',
+        description: '总是请求工具',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => ({})
+      })
     )
     return registry
   }
@@ -2418,7 +2367,7 @@ describe('runLoop', () => {
       registry: loopToolRegistry(),
       definition: definition({ allowedTools: ['test.loop'] })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(calls).toHaveLength(6)
   })
@@ -2439,7 +2388,7 @@ describe('runLoop', () => {
       registry: loopToolRegistry(),
       definition: definition({ allowedTools: ['test.loop'], limits })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, budget })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway, budget })
     expect(outcome.status).toBe('completed')
     expect(durable.filter((event) => event.kind === 'budget.warning')).toHaveLength(1)
     const serialized = JSON.stringify(calls[1]?.messages)
@@ -2458,7 +2407,7 @@ describe('runLoop', () => {
     const budget = createRunBudget({})
     const { input, durable } = baseInput()
     const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
+      ...(input as unknown as AgentState),
       gateway,
       clock: testClock,
       budget
@@ -2476,7 +2425,7 @@ describe('runLoop', () => {
         throw new AgentRuntimeError('CONTEXT_BUDGET_EXCEEDED')
       }
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toEqual({ status: 'failed', code: 'CONTEXT_BUDGET_EXCEEDED' })
     expect(calls).toHaveLength(0)
     expect(durable.find((event) => event.kind === 'error')?.payload).toEqual({
@@ -2493,7 +2442,7 @@ describe('runLoop', () => {
         throw new Error('boom')
       }
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome).toEqual({ status: 'failed', code: 'SYS_INTERNAL' })
     expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
       kind: 'error',
@@ -2533,7 +2482,7 @@ describe('runLoop', () => {
         }
       })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     const truncation = durable.find((event) => event.kind === 'context.truncated')
     expect(truncation?.payload).toMatchObject({
@@ -2561,28 +2510,26 @@ describe('runLoop', () => {
     controller.abort()
     const { gateway } = gatewayOf([])
     const { input } = baseInput()
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, signal: controller.signal })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway, signal: controller.signal })
     expect(outcome).toEqual({ status: 'cancelled' })
   })
 
   it('runs tool_workflow without calling the provider', async () => {
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.step',
-          version: '1.0.0',
-          description: '步骤',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async (value) => value
-      )
+      defineTool({
+        id: 'test.step',
+        version: '1.0.0',
+        description: '步骤',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async (value) => value
+      })
     )
     const { gateway, calls } = gatewayOf([])
     const workflowDefinition = definition({
@@ -2592,7 +2539,7 @@ describe('runLoop', () => {
       outputSchema: z.object({ value: z.number() })
     })
     const { input } = baseInput({ registry, definition: workflowDefinition })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway, provider: null })
     expect(outcome.status).toBe('completed')
     if (outcome.status === 'completed') {
       expect(outcome.output).toMatchObject({
@@ -2608,24 +2555,22 @@ describe('runLoop', () => {
     const executions: Array<{ value: number }> = []
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.snapshotStep',
-          version: '1.0.0',
-          description: '快照步骤',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async (input) => {
+      defineTool({
+        id: 'test.snapshotStep',
+        version: '1.0.0',
+        description: '快照步骤',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async (input) => {
           executions.push(input)
           return input
         }
-      )
+      })
     )
     let resolutions = 0
     const { gateway } = gatewayOf([])
@@ -2648,7 +2593,7 @@ describe('runLoop', () => {
       definition: workflowDefinition,
       snapshot: { value: 41 }
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway, provider: null })
     expect(outcome).toMatchObject({ status: 'completed', output: { payload: { value: 42 } } })
     expect(resolutions).toBe(1)
     expect(executions).toEqual([{ value: 42 }])
@@ -2664,24 +2609,22 @@ describe('runLoop', () => {
     let executions = 0
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.snapshotStep',
-          version: '1.0.0',
-          description: '快照步骤',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.snapshotStep',
+        version: '1.0.0',
+        description: '快照步骤',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return { value: 0 }
         }
-      )
+      })
     )
     const { gateway } = gatewayOf([])
     const workflowDefinition = definition({
@@ -2691,7 +2634,7 @@ describe('runLoop', () => {
       outputSchema: z.object({ value: z.number() })
     })
     const { input, durable } = baseInput({ registry, definition: workflowDefinition })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway, provider: null })
     expect(outcome).toEqual({ status: 'failed', code: 'TOOL_INPUT_INVALID' })
     expect(executions).toBe(0)
     expect(durable.find((event) => event.kind === 'tool.result')?.payload).toMatchObject({
@@ -2703,21 +2646,19 @@ describe('runLoop', () => {
   it('fails tool_workflow when the final step output violates the schema', async () => {
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.badStep',
-          version: '1.0.0',
-          description: '步骤',
-          inputSchema: z.object({}),
-          outputSchema: z.object({}),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => ({})
-      )
+      defineTool({
+        id: 'test.badStep',
+        version: '1.0.0',
+        description: '步骤',
+        inputSchema: z.object({}),
+        outputSchema: z.object({}),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => ({})
+      })
     )
     const { gateway } = gatewayOf([])
     const workflowDefinition = definition({
@@ -2727,7 +2668,7 @@ describe('runLoop', () => {
       outputSchema: z.object({ answer: z.number() })
     })
     const { input } = baseInput({ registry, definition: workflowDefinition })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway, provider: null })
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_OUTPUT_SCHEMA_INVALID' })
   })
 
@@ -2735,24 +2676,22 @@ describe('runLoop', () => {
     let executions = 0
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.gatedStep',
-          version: '1.0.0',
-          description: '需要审批的步骤',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'workspace-write',
-          approval: 'always',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async () => {
+      defineTool({
+        id: 'test.gatedStep',
+        version: '1.0.0',
+        description: '需要审批的步骤',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'workspace-write',
+        approval: 'always',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
           executions += 1
           return { value: 1 }
         }
-      )
+      })
     )
     const { gateway } = gatewayOf([])
     const workflowDefinition = definition({
@@ -2762,7 +2701,7 @@ describe('runLoop', () => {
       outputSchema: z.object({ value: z.number() })
     })
     const { input, durable } = baseInput({ registry, definition: workflowDefinition })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway, provider: null })
     expect(outcome).toEqual({ status: 'failed', code: 'TOOL_APPROVAL_DENIED' })
     expect(executions).toBe(0)
     expect(durable.find((event) => event.kind === 'tool.call.decided')?.payload).toMatchObject({
@@ -2784,7 +2723,7 @@ describe('runLoop', () => {
         return { text: '{"answer":42}', toolCalls: [], usage: null, providerRequestId: null }
       }
     }
-    await runLoop({ ...(input as unknown as LoopInput), gateway })
+    await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(live.filter((item) => item.kind === 'message.delta').map((item) => item.payload)).toEqual([
       { kind: 'message.delta', text: '{"ans', stepIndex: 1 },
@@ -2807,7 +2746,7 @@ describe('runLoop', () => {
     const { input, durable } = baseInput({
       inbox: { claim: () => ({ steers: ['保留选区边界'], injected: [] }) }
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     const userMessage = durable.find((event) => event.kind === 'user.message')
     expect(userMessage?.payload).toMatchObject({
@@ -2829,7 +2768,7 @@ describe('child result output and completion guard', () => {
   it('emits child.result and returns a child_result output for child runs', async () => {
     const { input, durable } = baseInput({ isChild: true })
     const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
+      ...(input as unknown as AgentState),
       gateway: finalGateway('{"answer":1}')
     })
     expect(outcome.status).toBe('completed')
@@ -2852,7 +2791,7 @@ describe('child result output and completion guard', () => {
 
   it('completes a child run with no output when the final text is empty', async () => {
     const { input, durable } = baseInput({ isChild: true })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway: finalGateway('') })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway: finalGateway('') })
     expect(outcome).toEqual({ status: 'completed', output: null })
     expect(durable.some((event) => event.kind === 'child.result' || event.kind === 'proposal')).toBe(false)
   })
@@ -2862,7 +2801,7 @@ describe('child result output and completion guard', () => {
       completionGuard: async () => ({ ok: false, code: 'AGENT_PIPELINE_FAILED', details: { children: [] } })
     })
     const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
+      ...(input as unknown as AgentState),
       gateway: finalGateway('{"answer":1}')
     })
     expect(outcome).toEqual({ status: 'failed', code: 'AGENT_PIPELINE_FAILED' })
@@ -2878,7 +2817,7 @@ describe('child result output and completion guard', () => {
       completionGuard: async () => ({ ok: true, degradedBy: ['arun_child'] })
     })
     const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
+      ...(input as unknown as AgentState),
       gateway: finalGateway('{"answer":1}')
     })
     expect(outcome.status).toBe('completed')
@@ -2900,7 +2839,7 @@ describe('child result output and completion guard', () => {
     const { input, durable } = baseInput({
       completionGuard: async () => ({ ok: true, degradedBy: ['arun_child'] })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway: finalGateway('') })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway: finalGateway('') })
     expect(outcome).toEqual({ status: 'completed', output: null })
     expect(durable.find((event) => event.kind === 'error')?.payload).toMatchObject({
       code: 'AGENT_OUTPUT_SCHEMA_INVALID',
@@ -2911,21 +2850,19 @@ describe('child result output and completion guard', () => {
   it('wraps tool_workflow output as a child result', async () => {
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.childStep',
-          version: '1.0.0',
-          description: '子步骤',
-          inputSchema: z.object({ value: z.number() }),
-          outputSchema: z.object({ value: z.number() }),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 1024,
-          concurrency: 'safe'
-        },
-        async (value) => value
-      )
+      defineTool({
+        id: 'test.childStep',
+        version: '1.0.0',
+        description: '子步骤',
+        inputSchema: z.object({ value: z.number() }),
+        outputSchema: z.object({ value: z.number() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async (value) => value
+      })
     )
     const { gateway } = gatewayOf([])
     const workflowDefinition = definition({
@@ -2940,7 +2877,7 @@ describe('child result output and completion guard', () => {
       isChild: true,
       completionGuard: async () => ({ ok: true, degradedBy: ['arun_child'] })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway, provider: null })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway, provider: null })
     expect(outcome.status).toBe('completed')
     if (outcome.status !== 'completed' || outcome.output?.kind !== 'child_result') {
       throw new Error('expected a child result output')
@@ -3038,7 +2975,7 @@ describe('provider api retry', () => {
     ])
     const { input, durable } = baseInput({ definition: retryDefinition() })
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome).toMatchObject({ status: 'completed' })
     expect(calls).toHaveLength(2)
@@ -3055,7 +2992,7 @@ describe('provider api retry', () => {
     ])
     const { input, durable } = baseInput({ definition: retryDefinition() })
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_RATE_LIMITED' })
     expect(calls).toHaveLength(1)
@@ -3069,7 +3006,7 @@ describe('provider api retry', () => {
     ])
     const { input, durable } = baseInput({ definition: retryDefinition() })
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_AUTH_FAILED' })
     expect(calls).toHaveLength(1)
@@ -3088,7 +3025,7 @@ describe('provider api retry limits', () => {
     ])
     const { input, durable } = baseInput({ definition: retryDefinition() })
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_UNAVAILABLE' })
     expect(calls).toHaveLength(3)
@@ -3102,7 +3039,7 @@ describe('provider api retry limits', () => {
     const { input } = baseInput({ definition: retryDefinition() })
     const controller = new AbortController()
     const wrappedEmitter = {
-      async emit(body: Parameters<LoopInput['emitter']['emit']>[0]) {
+      async emit(body: Parameters<AgentState['emitter']['emit']>[0]) {
         if (body.kind === 'api.retry') controller.abort()
         await input.emitter.emit(body)
       },
@@ -3110,7 +3047,7 @@ describe('provider api retry limits', () => {
     }
 
     const outcome = await runLoop({
-      ...(input as unknown as LoopInput),
+      ...(input as unknown as AgentState),
       gateway,
       signal: controller.signal,
       emitter: wrappedEmitter
@@ -3136,7 +3073,7 @@ describe('provider finish reason failure', () => {
       }
     }
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome).toEqual({ status: 'failed', code: 'PROVIDER_CONTENT_FILTERED' })
     expect(
@@ -3151,21 +3088,19 @@ describe('provider finish reason failure', () => {
 describe('budget warning reminder', () => {
   it('does not freeze high-cost tools while the budget is in warning', async () => {
     const execute = vi.fn(async () => ({}))
-    const costly = defineTool(
-      {
-        id: 'test.costly',
-        version: '1.0.0',
-        description: 'costly',
-        inputSchema: z.object({}),
-        outputSchema: z.object({}),
-        sideEffect: 'workspace-write',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      execute
-    )
+    const costly = defineTool({
+      id: 'test.costly',
+      version: '1.0.0',
+      description: 'costly',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'workspace-write',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: execute
+    })
     const registry = createToolRegistry()
     registry.register(costly)
     let turn = 0
@@ -3188,7 +3123,7 @@ describe('budget warning reminder', () => {
     })
     const { input } = baseInput({ registry, definition: activeDefinition })
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome.status).toBe('completed')
     expect(execute).toHaveBeenCalledTimes(1)
@@ -3198,21 +3133,19 @@ describe('budget warning reminder', () => {
 describe('tool result model visibility', () => {
   it('truncates the model-visible tool message to head/tail within the global limit and keeps the persisted result full', async () => {
     const large = `${'汉'.repeat(10_000)}${'😀'.repeat(10_000)}${'x'.repeat(30_000)}`
-    const blob = defineTool(
-      {
-        id: 'test.blob',
-        version: '1.0.0',
-        description: 'blob',
-        inputSchema: z.object({}),
-        outputSchema: z.object({ blob: z.string() }),
-        sideEffect: 'none',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 200_000,
-        concurrency: 'safe'
-      },
-      async () => ({ blob: large })
-    )
+    const blob = defineTool({
+      id: 'test.blob',
+      version: '1.0.0',
+      description: 'blob',
+      inputSchema: z.object({}),
+      outputSchema: z.object({ blob: z.string() }),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 200_000,
+      concurrency: 'safe',
+      execute: async () => ({ blob: large })
+    })
     const registry = createToolRegistry()
     registry.register(blob)
     const calls: ProviderChatInput[] = []
@@ -3236,7 +3169,7 @@ describe('tool result model visibility', () => {
       definition: definition({ allowedTools: ['test.blob'] })
     })
 
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
 
     expect(outcome.status).toBe('completed')
     const toolMessage = calls[1]?.messages.find((message) => message.role === 'tool')
@@ -3289,21 +3222,19 @@ describe('tool result read-back', () => {
     const large = 'y'.repeat(45_000)
     const registry = createToolRegistry()
     registry.register(
-      defineTool(
-        {
-          id: 'test.blob',
-          version: '1.0.0',
-          description: 'blob',
-          inputSchema: z.object({}),
-          outputSchema: z.object({ text: z.string() }),
-          sideEffect: 'none',
-          approval: 'never',
-          timeoutMs: 1000,
-          maxOutputBytes: 200_000,
-          concurrency: 'safe'
-        },
-        async () => ({ text: large })
-      )
+      defineTool({
+        id: 'test.blob',
+        version: '1.0.0',
+        description: 'blob',
+        inputSchema: z.object({}),
+        outputSchema: z.object({ text: z.string() }),
+        sideEffect: 'none',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 200_000,
+        concurrency: 'safe',
+        execute: async () => ({ text: large })
+      })
     )
     registry.register(
       createToolResultReadTool({
@@ -3344,7 +3275,7 @@ describe('tool result read-back', () => {
       registry,
       definition: definition({ allowedTools: ['test.blob', 'agent.tool_result.read'] })
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     const readMessage = calls[2]?.messages.filter((message) => message.role === 'tool').at(-1)
     const parsed = JSON.parse(readMessage!.text) as {
@@ -3360,24 +3291,22 @@ describe('tool result read-back', () => {
 describe('loop tool context snapshot', () => {
   it('forwards the run snapshot into tool execution', async () => {
     const seen: unknown[] = []
-    const snapshotTool = defineTool(
-      {
-        id: 'test.snapshot',
-        version: '1.0.0',
-        description: 'snapshot reader',
-        inputSchema: z.object({}).strict(),
-        outputSchema: z.object({ ok: z.boolean() }).strict(),
-        sideEffect: 'read',
-        approval: 'never',
-        timeoutMs: 1000,
-        maxOutputBytes: 1024,
-        concurrency: 'safe'
-      },
-      async (_input, context) => {
+    const snapshotTool = defineTool({
+      id: 'test.snapshot',
+      version: '1.0.0',
+      description: 'snapshot reader',
+      inputSchema: z.object({}).strict(),
+      outputSchema: z.object({ ok: z.boolean() }).strict(),
+      sideEffect: 'read',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async (_input, context) => {
         seen.push(context.snapshot)
         return { ok: true }
       }
-    )
+    })
     const registry = createToolRegistry()
     registry.register(snapshotTool)
     const { gateway } = gatewayOf([
@@ -3395,7 +3324,7 @@ describe('loop tool context snapshot', () => {
       definition: definition({ allowedTools: ['test.snapshot'] }),
       snapshot
     })
-    const outcome = await runLoop({ ...(input as unknown as LoopInput), gateway })
+    const outcome = await runLoop({ ...(input as unknown as AgentState), gateway })
     expect(outcome.status).toBe('completed')
     expect(seen).toEqual([snapshot])
   })

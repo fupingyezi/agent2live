@@ -73,6 +73,7 @@ const PRODUCTION_TOOL_IDS = [
   'system.get_context',
   'sandbox.append_script',
   'sandbox.execute_script',
+  'bash.exec',
   'artwork.image.generate',
   'live2d.board.generate',
   'layers.decompose',

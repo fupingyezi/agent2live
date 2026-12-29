@@ -1,6 +1,6 @@
 import type { ExternalRunSummary } from '@agent2live/contracts'
 import type { z } from 'zod'
-import { AgentRuntimeError } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
 
 export type { ExternalRunSummary } from '@agent2live/contracts'
 

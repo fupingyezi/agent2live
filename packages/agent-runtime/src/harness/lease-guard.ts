@@ -1,4 +1,5 @@
-import { AgentRuntimeError, type ToolInvocationRecorder } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type ToolInvocationRecorder } from '../ports/store'
 import type { ChunkEmitter } from '../events/emitter'
 import type { HarnessState } from './harness-state'
 

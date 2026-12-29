@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { ArtifactStore } from '../../contracts'
+import type { ArtifactStore } from '../../ports/runtime'
 import { createArtifactReadTool } from '../artifact'
 import { AGENT_TOOL_CONTRACT_OUTPUT_LIMIT as LIMIT, toolInternalsOf } from '../definition'
 

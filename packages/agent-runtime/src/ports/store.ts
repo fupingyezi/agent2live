@@ -8,8 +8,8 @@ import type {
   SkillStatus
 } from '@agent2live/contracts'
 import type { PreparedToolCall } from '../tools/registry'
-import type { PersistedAgentEvent } from './events'
-import type { AgentMessage } from './messages'
+import type { PersistedAgentEvent } from '../events/types'
+import type { AgentMessage } from '../loop/messages'
 import type { SnapshotRef } from './runtime'
 
 /**

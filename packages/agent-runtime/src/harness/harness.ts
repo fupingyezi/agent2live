@@ -8,35 +8,37 @@ import {
   type AgentSessionMessage,
   type AgentSessionState
 } from '@agent2live/contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { canTransition } from '../agent/status'
+import { validateAgentDefinition } from '../agent/definition-validation'
 import {
-  AgentRuntimeError,
-  canTransition,
-  validateAgentDefinition,
   type AgentBaseVerifier,
-  type AgentDefinition,
+  type ArtifactStore,
+  type Clock,
+  type IdGenerator,
+  type MediaResolver,
+  type SnapshotProvider
+} from '../ports/runtime'
+import { type AgentDefinition, type NonPipelineAgentDefinition } from '../agent/definitions'
+import {
   type AgentEventBus,
-  type AgentProviderGateway,
+  type AgentStreamItem,
+  type EventSink,
+  type LiveAgentEvent,
+  type PersistedAgentEvent
+} from '../events/types'
+import { type AgentProviderGateway } from '../ports/provider'
+import {
   type AgentRunRecord,
   type AgentRunStore,
   type AgentSessionRecord,
   type AgentSessionListFilter,
   type AgentSessionSummary,
   type AgentSkillBindingRecord,
-  type AgentStreamItem,
-  type ArtifactStore,
-  type Clock,
   type CreateRunInput,
-  type EventSink,
-  type IdGenerator,
-  type LiveAgentEvent,
-  type NonPipelineAgentDefinition,
-  type PermissionCapability,
-  type PermissionDecision,
-  type MediaResolver,
-  type PendingApproval,
-  type PersistedAgentEvent,
-  type SnapshotProvider
-} from '../contracts'
+  type PendingApproval
+} from '../ports/store'
+import { type PermissionCapability, type PermissionDecision } from '@agent2live/contracts'
 import { SESSION_COMPACT_RATIO } from '../context/tokens'
 import { resolveMessageBudget } from '../budget/resolve'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
@@ -44,7 +46,6 @@ import { createAskUserTool } from '../interaction/ask-user'
 import type { ApprovalGate } from '../interaction/approval'
 import type { CompletionGuardResult, LoopOutcome } from '../loop/engine'
 import { createSkillRuntime, type SkillRuntime } from '../skills/runtime'
-import { createSkillReadInstructionsTool, createSkillReadReferenceTool } from '../skills/tool'
 import type {
   LoadedSkill,
   SkillApprovalRecord,
@@ -52,11 +53,10 @@ import type {
   SkillRejection,
   SkillStore
 } from '../skills/types'
-import { createArtifactReadTool } from '../tools/artifact'
-import { createToolResultReadTool } from '../tools/tool-result'
 import type { AgentToolGateway, ToolGuard, ToolHook } from '../tools/definition'
 import type { ToolErrorNormalizer } from '../tools/errors'
-import { createToolRegistry, type ToolRegistry } from '../tools/registry'
+import type { ToolRegistry } from '../tools/registry'
+import { assembleToolPool } from '../tools/assemble'
 import { createStoreApprovalGate, withApprovalLifecycle, DEFAULT_APPROVAL_TIMEOUT_MS } from './approval-gate'
 import { eventRecord } from './event-payload'
 import { createHarnessState } from './harness-state'
@@ -83,7 +83,7 @@ import { prepareSessionHistory, type SessionHistoryDeps } from './session-histor
 import { createSessionScope } from './session-scope'
 import { resolveRunSnapshot } from './snapshot'
 import { pause, type HarnessTimers } from './timing'
-import { TOOL_RESULT_READ_TOOL_ID, discoverToolIds } from './tool-exposure'
+import { discoverToolIds } from './tool-exposure'
 import type { PipelineChildRuntime } from '../pipeline/types'
 
 /** 存储型审批门仍从门面模块导出，宿主与测试的装配路径保持不变。 */
@@ -917,54 +917,31 @@ export function createAgentHarness(deps: HarnessDeps): AgentHarness {
   ): Promise<ToolRegistry> {
     const servers = new Set(allowedTools.filter((id) => id.startsWith('mcp.')).map((id) => id.split('.')[1]!))
     if (servers.size) await deps.toolGateway.ready?.([...servers])
-    const registry = createToolRegistry(deps.toolHooks ?? [], {
-      ...registryOptionsOf(deps),
-      ...(deps.toolFilter ? { isEnabled: await deps.toolFilter(run) } : {})
+    const isEnabled = deps.toolFilter ? await deps.toolFilter(run) : undefined
+    return assembleToolPool({
+      handles: deps.toolGateway.list(),
+      allowedTools,
+      hooks: deps.toolHooks ?? [],
+      options: { ...registryOptionsOf(deps), ...(isEnabled ? { isEnabled } : {}) },
+      artifacts: deps.artifacts,
+      skills: activeSkills,
+      skillRuntime: skillRuntimeOf,
+      readResult: async (currentRunId, callId) => {
+        const lookup = deps.runStore.findToolResult
+        if (lookup) return lookup.call(deps.runStore, currentRunId, callId)
+        const events = await deps.runStore.readEvents(currentRunId, 0)
+        for (const event of events) {
+          const payload = eventRecord(event)
+          if (event.kind !== 'tool.result' || payload?.callId !== callId) continue
+          return payload.result
+        }
+        return null
+      },
+      askUser:
+        signal === null
+          ? undefined
+          : () => createAskUserTool((input) => waitForUserAnswer(interaction, run, input, signal))
     })
-    const handles = deps.toolGateway.list()
-    for (const handle of handles) registry.register(handle)
-    // artifact 读取依赖内容寻址存储；注册不代表可见，模型仍需定义白名单授权。
-    if (deps.artifacts && !handles.some((handle) => handle.id === 'artifact.read')) {
-      registry.register(createArtifactReadTool(deps.artifacts))
-    }
-    if (!handles.some((handle) => handle.id === TOOL_RESULT_READ_TOOL_ID)) {
-      registry.register(
-        createToolResultReadTool({
-          async read(currentRunId, callId) {
-            // 存储层支持按 callId 定位时走索引查询；没有该能力的嵌入来源退回事件扫描。
-            const lookup = deps.runStore.findToolResult
-            if (lookup) return lookup.call(deps.runStore, currentRunId, callId)
-            const events = await deps.runStore.readEvents(currentRunId, 0)
-            for (const event of events) {
-              const payload = eventRecord(event)
-              if (event.kind !== 'tool.result' || payload?.callId !== callId) continue
-              return payload.result
-            }
-            return null
-          }
-        })
-      )
-    }
-    // Skill 参考读取工具只服务本轮实际加载成功的 Skill；未声明白名单时不暴露。
-    if (
-      activeSkills.length > 0 &&
-      allowedTools.includes('skill.read_reference') &&
-      !handles.some((handle) => handle.id === 'skill.read_reference')
-    ) {
-      registry.register(createSkillReadReferenceTool(skillRuntimeOf(), activeSkills))
-    }
-    if (
-      activeSkills.length > 0 &&
-      allowedTools.includes('skill.read_instructions') &&
-      !handles.some((handle) => handle.id === 'skill.read_instructions')
-    ) {
-      registry.register(createSkillReadInstructionsTool(skillRuntimeOf(), activeSkills))
-    }
-    const askUserProvided = handles.some((handle) => handle.id === 'agent.ask_user')
-    if (signal !== null && allowedTools.includes('agent.ask_user') && !askUserProvided) {
-      registry.register(createAskUserTool((input) => waitForUserAnswer(interaction, run, input, signal)))
-    }
-    return registry
   }
 
   // ─── Run 创建与恢复 ───

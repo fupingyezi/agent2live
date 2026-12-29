@@ -8,7 +8,7 @@ export {
   createRunBudget
 } from './step-budget'
 export type { BudgetStage, BudgetStatus, RunBudget, RunBudgetOptions } from './step-budget'
-export type { CompletionGuardResult, LoopInput, LoopOutcome, StepInbox } from './types'
+export type { CompletionGuardResult, AgentState, LoopOutcome, StepInbox } from './types'
 export { runLoop } from './runner'
 export {
   MAX_PARALLEL_SAFE_TOOLS,

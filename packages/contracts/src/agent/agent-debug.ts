@@ -1,7 +1,9 @@
 import { z } from 'zod'
 
 /** 工具副作用的可见范围；调试面板按此分级展示工具风险。 */
-const toolSideEffectSchema = z.enum(['none', 'read', 'proposal', 'workspace-write', 'external'])
+export const toolSideEffectSchema = z.enum(['none', 'read', 'proposal', 'workspace-write', 'external'])
+
+export type ToolSideEffect = z.infer<typeof toolSideEffectSchema>
 
 /** 调试展示的预算字段；只含可序列化的上限，不带运行时账本状态。 */
 const agentLimitsSchema = z

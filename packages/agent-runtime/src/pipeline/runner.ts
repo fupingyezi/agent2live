@@ -1,5 +1,6 @@
 import { hashCanonical, type AgentProposalOutput } from '@agent2live/contracts'
-import { AgentRuntimeError, type AgentBudgetReason } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentBudgetReason } from '../events/chunks'
 import type { RolloutBudget } from '../budget/rollout-budget'
 import type { ChunkEmitter } from '../events/emitter'
 import { budgetErrorCode, createRunBudget, type CompletionGuardResult } from '../loop/engine'

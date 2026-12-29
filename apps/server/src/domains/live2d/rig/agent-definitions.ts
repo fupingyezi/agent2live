@@ -14,7 +14,7 @@ import {
   type ContextSection,
   type SingleAgentDefinition
 } from '@agent2live/agent-runtime'
-import { CALCULATOR_ID, UTILITIES_SERVER_ID } from '../../../application/tools/basic-tools'
+import { CALCULATOR_ID, UTILITIES_SERVER_ID } from '../../../platform/agent/tool-selection'
 import { RIG_PREVIEW_PROPOSALS_TOOL_ID, RIG_READ_STATE_TOOL_ID } from './agent-tools'
 
 export const LIVE2D_RIG_OPTIMIZE_ID = 'live2d.rig.optimize'

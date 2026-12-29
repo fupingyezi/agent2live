@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentMessage } from '../../contracts'
+import type { AgentMessage } from '../../loop/messages'
 import {
   AUTO_COMPACT_THRESHOLD_RATIO,
   DEFAULT_CONTEXT_BUDGET_TOKENS,

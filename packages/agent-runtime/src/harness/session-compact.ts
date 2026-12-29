@@ -4,17 +4,13 @@ import {
   type AgentSessionMemory
 } from '@agent2live/contracts'
 import type { z } from 'zod'
-import {
-  AgentRuntimeError,
-  type AgentChunkBody,
-  type AgentDefinition,
-  type AgentMessage,
-  type AgentProviderGateway,
-  type AgentRunRecord,
-  type AgentRunStore,
-  type AgentUsage,
-  type Clock
-} from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentChunkBody } from '../events/chunks'
+import { type AgentDefinition } from '../agent/definitions'
+import { type AgentMessage, type AgentUsage } from '../loop/messages'
+import { type AgentProviderGateway } from '../ports/provider'
+import { type AgentRunRecord, type AgentRunStore } from '../ports/store'
+import { type Clock } from '../ports/runtime'
 import { DEFAULT_CONTEXT_BUDGET_TOKENS, SESSION_COMPACT_RATIO, estimateTokens } from '../context/tokens'
 import { compileOutputContract } from '../output/contract'
 import { DEFAULT_API_RETRY_BASE_MS, DEFAULT_MAX_API_RETRIES } from '../loop/provider-retry'

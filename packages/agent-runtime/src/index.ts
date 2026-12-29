@@ -1,5 +1,23 @@
 /** Agent Harness 公共类型与运行时错误。 */
-export * from './contracts'
+export * from './events/chunks'
+export * from './context/types'
+export * from './agent/definition-validation'
+export * from './agent/definitions'
+export * from './agent/errors'
+export * from './events/types'
+export * from './loop/messages'
+export * from './output/types'
+export * from './policy/types'
+export * from './ports/provider'
+export * from './ports/runtime'
+export * from './agent/status'
+export * from './ports/store'
+export type {
+  AgentSessionImage,
+  AgentSessionMemory,
+  PermissionCapability,
+  PermissionDecision
+} from '@agent2live/contracts'
 export { resolveMcpToolIds } from './harness/tool-exposure'
 
 /** 运行操作模型、稳定身份、内容块与工具展示语义。 */
@@ -30,6 +48,7 @@ export {
 } from './tools/definition'
 export type {
   AgentToolGateway,
+  Tool,
   ToolApproval,
   ToolContext,
   ToolExecute,
@@ -116,3 +135,5 @@ export * from './skills/tool'
 
 /** 运行观测：持久事件到动作日志、回放时间线、审计报告与监控快照的只读投影。 */
 export * from './observability'
+
+export { createBashTool, BASH_TOOL_ID, type ShellExecutor } from './tools/bash/tool'

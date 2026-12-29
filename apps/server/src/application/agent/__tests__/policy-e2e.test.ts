@@ -75,44 +75,40 @@ function setup(options: { permission?: 'allow' | 'ask' | 'deny' } = {}): E2ERunt
       }
     }
   }
-  const guardedEcho = defineTool(
-    {
-      id: 'test.guardedEcho',
-      version: '1.0.0',
-      description: 'scoped echo that requires approval',
-      inputSchema: z.object({ value: z.number() }).strict(),
-      outputSchema: z.object({ echoed: z.number() }).strict(),
-      sideEffect: 'workspace-write',
-      approval: 'always',
-      scope,
-      timeoutMs: 5_000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async (input) => {
+  const guardedEcho = defineTool({
+    id: 'test.guardedEcho',
+    version: '1.0.0',
+    description: 'scoped echo that requires approval',
+    inputSchema: z.object({ value: z.number() }).strict(),
+    outputSchema: z.object({ echoed: z.number() }).strict(),
+    sideEffect: 'workspace-write',
+    approval: 'always',
+    scope,
+    timeoutMs: 5_000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async (input) => {
       executions += 1
       return { echoed: input.value }
     }
-  )
-  const networkEcho = defineTool(
-    {
-      id: 'test.networkEcho',
-      version: '1.0.0',
-      description: 'network-capability echo',
-      inputSchema: z.object({ value: z.number() }).strict(),
-      outputSchema: z.object({ echoed: z.number() }).strict(),
-      sideEffect: 'read',
-      approval: 'never',
-      capabilities: ['network'],
-      timeoutMs: 5_000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe'
-    },
-    async (input) => {
+  })
+  const networkEcho = defineTool({
+    id: 'test.networkEcho',
+    version: '1.0.0',
+    description: 'network-capability echo',
+    inputSchema: z.object({ value: z.number() }).strict(),
+    outputSchema: z.object({ echoed: z.number() }).strict(),
+    sideEffect: 'read',
+    approval: 'never',
+    capabilities: ['network'],
+    timeoutMs: 5_000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    execute: async (input) => {
       networkExecutions += 1
       return { echoed: input.value }
     }
-  )
+  })
   const definition = (id: string, input: unknown, toolId = 'test.guardedEcho'): AgentDefinition => ({
     id,
     version: '1.0.0',

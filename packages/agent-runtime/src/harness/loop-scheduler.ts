@@ -1,25 +1,19 @@
 import { hashCanonical, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
 import { assembleContext, createProjectionCache } from '../context/assembler'
 import { resolveMessageBudget } from '../budget/resolve'
+import { AgentRuntimeError } from '../agent/errors'
+import { type AgentDefinition, type NonPipelineAgentDefinition } from '../agent/definitions'
+import { type AgentMessage } from '../loop/messages'
+import { type AgentProviderGateway } from '../ports/provider'
+import { type AgentRunRecord, type AgentRunStore } from '../ports/store'
 import {
-  AgentRuntimeError,
-  type AgentDefinition,
-  type AgentMessage,
-  type AgentProviderGateway,
-  type AgentRunRecord,
-  type AgentRunStore,
   type AgentSessionMemory,
-  type ArtifactStore,
-  type Clock,
-  type ContextTruncation,
-  type EventSink,
-  type IdGenerator,
-  type MediaResolver,
-  type NonPipelineAgentDefinition,
   type PermissionCapability,
-  type PermissionDecision,
-  type PersistedAgentEvent
-} from '../contracts'
+  type PermissionDecision
+} from '@agent2live/contracts'
+import { type ArtifactStore, type Clock, type IdGenerator, type MediaResolver } from '../ports/runtime'
+import { type ContextTruncation } from '../context/types'
+import { type EventSink, type PersistedAgentEvent } from '../events/types'
 import { createChunkEmitter, type ChunkEmitter } from '../events/emitter'
 import type { RolloutBudget } from '../budget/rollout-budget'
 import type { ApprovalGate } from '../interaction/approval'

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { agentMessageOutputSchema, petMemoryKindSchema } from '@agent2live/contracts'
 import type { AgentDefinition, ContextSection } from '@agent2live/agent-runtime'
-import { CHAT_TOOLS, CHAT_TOOL_GUIDANCE, UTILITIES_SERVER_ID } from '../../application/tools/basic-tools'
+import { CHAT_TOOL_IDS, CHAT_TOOL_GUIDANCE, UTILITIES_SERVER_ID } from '../../platform/agent/tool-selection'
 import { buildPetChatSections } from './prompt'
 
 /** 桌宠 Direct Chat：唯一对话定义，快捷聊天与完整对话共用。目录校验要求点分小写下划线命名。 */
@@ -59,7 +59,7 @@ export const petDirectChatDefinition: AgentDefinition = {
   version: PET_AGENT_DEFINITION_VERSION,
   kind: 'single',
   systemPrompt: DIRECT_CHAT_SYSTEM_PROMPT,
-  allowedTools: [...CHAT_TOOLS, 'memory.search', 'memory.get', 'memory.propose_update'],
+  allowedTools: [...CHAT_TOOL_IDS, 'memory.search', 'memory.get', 'memory.propose_update'],
   mcpServers: [UTILITIES_SERVER_ID],
   toolApprovalOverrides: {
     'web.search': 'never',

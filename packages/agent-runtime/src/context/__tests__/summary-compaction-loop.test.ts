@@ -1,18 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
+import { AgentRuntimeError } from '../../agent/errors'
+import { type AgentChunkBody } from '../../events/chunks'
+import { type AgentMessage } from '../../loop/messages'
 import {
-  AgentRuntimeError,
-  type AgentChunkBody,
-  type AgentMessage,
   type AgentProviderGateway,
   type AgentProviderCapabilities,
-  type PersistedAgentEvent,
   type ProviderChatInput,
   type ProviderChatResult
-} from '../../contracts'
+} from '../../ports/provider'
+import { type PersistedAgentEvent } from '../../events/types'
 import { createRunBudget } from '../../loop/step-budget'
-import { runLoop, type LoopInput } from '../../loop/engine'
+import { runLoop, type AgentState } from '../../loop/engine'
 import { createToolRegistry } from '../../tools/registry'
 import { defineTool } from '../../tools/definition'
 import { createDefaultPolicyEngine } from '../../policy/engine'
@@ -77,23 +77,21 @@ function sequenceGateway(responses: ProviderChatResult[]) {
   return { gateway, calls }
 }
 
-const blobTool = defineTool(
-  {
-    id: 'test.blob',
-    version: '1.0.0',
-    description: 'returns a large blob',
-    inputSchema: z.object({}),
-    outputSchema: z.object({ text: z.string() }),
-    sideEffect: 'read',
-    approval: 'never',
-    timeoutMs: 1000,
-    maxOutputBytes: 4096,
-    concurrency: 'safe'
-  },
-  async () => ({ text: 'x'.repeat(800) })
-)
+const blobTool = defineTool({
+  id: 'test.blob',
+  version: '1.0.0',
+  description: 'returns a large blob',
+  inputSchema: z.object({}),
+  outputSchema: z.object({ text: z.string() }),
+  sideEffect: 'read',
+  approval: 'never',
+  timeoutMs: 1000,
+  maxOutputBytes: 4096,
+  concurrency: 'safe',
+  execute: async () => ({ text: 'x'.repeat(800) })
+})
 
-function loopInput(overrides: Partial<LoopInput> = {}) {
+function loopInput(overrides: Partial<AgentState> = {}) {
   const { emitter, durable } = fakeEmitter()
   const registry = createToolRegistry()
   registry.register(blobTool)
@@ -109,7 +107,7 @@ function loopInput(overrides: Partial<LoopInput> = {}) {
     projection: null,
     limits: { contextBudgetTokens: 400, compactionStrategy: 'summary' as const }
   }
-  const input: LoopInput = {
+  const input: AgentState = {
     runId: 'arun_1',
     scope: { kind: 'artProject', id: 'artProject_1' },
     definition,

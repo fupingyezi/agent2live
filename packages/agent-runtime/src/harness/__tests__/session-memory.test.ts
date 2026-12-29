@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { AgentMessage, AgentRunRecord, PersistedAgentEvent } from '../../contracts'
+import type { AgentMessage } from '../../loop/messages'
+import type { AgentRunRecord } from '../../ports/store'
+import type { PersistedAgentEvent } from '../../events/types'
 import { buildSessionWindow, deterministicSessionFacts, projectSessionMemory } from '../session-memory'
 
 function run(id: string, createdAt: number, layerId: string): AgentRunRecord {

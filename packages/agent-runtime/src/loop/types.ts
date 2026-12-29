@@ -1,18 +1,13 @@
 import type { AgentOutput } from '@agent2live/contracts'
-import type {
-  AgentChunkBody,
-  AgentMessage,
-  AgentProviderCapabilities,
-  AgentProviderGateway,
-  Clock,
-  ContextSection,
-  MediaResolver,
-  NonPipelineAgentDefinition,
-  PermissionCapability,
-  PermissionDecision,
-  PolicyEngine,
-  ToolInvocationRecorder
-} from '../contracts'
+import type { AgentChunkBody } from '../events/chunks'
+import type { AgentMessage } from './messages'
+import type { AgentProviderCapabilities, AgentProviderGateway } from '../ports/provider'
+import type { Clock, MediaResolver } from '../ports/runtime'
+import type { ContextSection } from '../context/types'
+import type { NonPipelineAgentDefinition } from '../agent/definitions'
+import type { PermissionCapability, PermissionDecision } from '@agent2live/contracts'
+import type { PolicyEngine } from '../policy/types'
+import type { ToolInvocationRecorder } from '../ports/store'
 import type { ContextAssembler } from '../context/manager'
 import { DEFAULT_CONTEXT_BUDGET_TOKENS } from '../context/tokens'
 import type { ChunkEmitter } from '../events/emitter'
@@ -42,7 +37,7 @@ export type CompletionGuardResult =
   | { ok: false; code: string; details?: unknown }
 
 /** 单次 runLoop 的全部宿主依赖与冻结输入；测试可替换 assemble/registry/gateway 观察循环契约。 */
-export interface LoopInput {
+export interface AgentState {
   sessionId?: string
   runId: string
   /** run 创建时固定的资源作用域；工具解析出的根 scope 必须与它一致。 */
@@ -96,7 +91,7 @@ export interface LoopInput {
 }
 
 /** 已解析的上下文预算优先；未由宿主传入时按定义与默认值兜底。 */
-export function messageBudgetOf(input: LoopInput): number {
+export function messageBudgetOf(input: AgentState): number {
   return (
     input.messageBudgetTokens ?? input.definition.limits.contextBudgetTokens ?? DEFAULT_CONTEXT_BUDGET_TOKENS
   )
@@ -110,7 +105,7 @@ export function cancelled(signal: AbortSignal): boolean {
  * 步骤边界快照：stepIndex 是边界之后将要执行的步骤序号，链位置、投影版本与输入基底一并固化。
  * id 由边界序号与链尾 seq 组成，同一 run 内不会重复且无需额外发号。
  */
-export function checkpointBody(input: LoopInput, stepIndex: number): AgentChunkBody {
+export function checkpointBody(input: AgentState, stepIndex: number): AgentChunkBody {
   const state = input.emitter.state()
   const projection = input.definition.projection
   return {

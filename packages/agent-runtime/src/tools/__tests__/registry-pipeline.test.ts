@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
-import { AgentRuntimeError } from '../../contracts'
+import { AgentRuntimeError } from '../../agent/errors'
 import { defineTool, type ToolGuard, type ToolHook, type ToolSpecification } from '../definition'
 import { createToolRegistry } from '../registry'
 import type { ToolErrorNormalizer } from '../errors'
@@ -22,22 +22,20 @@ function toolOf(
   execute: () => Promise<{ value: number }>,
   overrides: Partial<ToolSpecification<{ value: number }, { value: number }>> = {}
 ) {
-  return defineTool(
-    {
-      id,
-      version: '1.0.0',
-      description: id,
-      inputSchema: z.object({}),
-      outputSchema: z.object({ value: z.number() }),
-      sideEffect: 'none',
-      approval: 'never',
-      timeoutMs: 1000,
-      maxOutputBytes: 1024,
-      concurrency: 'safe',
-      ...overrides
-    },
-    execute
-  )
+  return defineTool({
+    id,
+    version: '1.0.0',
+    description: id,
+    inputSchema: z.object({}),
+    outputSchema: z.object({ value: z.number() }),
+    sideEffect: 'none',
+    approval: 'never',
+    timeoutMs: 1000,
+    maxOutputBytes: 1024,
+    concurrency: 'safe',
+    ...overrides,
+    execute: execute
+  })
 }
 
 async function run(

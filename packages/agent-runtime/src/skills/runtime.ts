@@ -1,5 +1,7 @@
 import { hashCanonical, sha256Hex, skillManifestSchema, skillRefSchema } from '@agent2live/contracts'
-import { AgentRuntimeError, type ContextSection, type NonPipelineAgentDefinition } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type ContextSection } from '../context/types'
+import { type NonPipelineAgentDefinition } from '../agent/definitions'
 import type {
   IgnoredSkillFiles,
   LoadedSkill,
@@ -229,6 +231,7 @@ async function loadSkillFiles(store: SkillStore, ref: SkillRef): Promise<Validat
       hash,
       title: declared.title,
       description: declared.description ?? declared.title,
+      invocation: declared.invocation ?? { model: true, user: true },
       instructions: instructionFile.text,
       references: [...declared.references],
       allowedTools: [...declared.allowedTools],
@@ -324,7 +327,7 @@ export function createSkillRuntime(options: SkillRuntimeOptions): SkillRuntime {
 
   function contributeSections(skills: readonly LoadedSkill[]): ContextSection[] {
     return skills
-      .filter((skill) => skill.status === 'active')
+      .filter((skill) => skill.status === 'active' && skill.invocation?.model !== false)
       .map(
         (skill): ContextSection => ({
           id: `skill:${skill.id}@${skill.version}`,

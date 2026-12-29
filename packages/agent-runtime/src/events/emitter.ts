@@ -1,15 +1,13 @@
 import { hashCanonical } from '@agent2live/contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { isDurableChunk, type AgentChunkBody } from './chunks'
 import {
-  AgentRuntimeError,
-  isDurableChunk,
-  type AgentChunkBody,
   type AgentMessageSource,
   type AgentSurfaceOp,
-  type Clock,
   type EventSink,
-  type IdGenerator,
   type PersistedAgentEvent
-} from '../contracts'
+} from './types'
+import { type Clock, type IdGenerator } from '../ports/runtime'
 
 export type EnvelopeDraft = Omit<PersistedAgentEvent, 'eventHash'>
 

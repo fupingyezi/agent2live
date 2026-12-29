@@ -184,20 +184,33 @@ function createHandle(input: {
   const readOnly = input.builtin && definition.risk === 'read'
   const timeoutMs = input.builtin ? 180000 : MCP_TOOL_TIMEOUT_MS
   const maxOutputBytes = input.builtin ? 190000 : MCP_TOOL_MAX_OUTPUT_BYTES
-  return defineTool(
-    {
-      id: definition.modelName,
-      version: MCP_TOOL_VERSION,
-      description,
-      inputSchema: converted.schema,
-      outputSchema: z.unknown(),
-      parametersJson: converted.parametersJson,
-      ...toolPolicy(input.builtin, readOnly),
-      timeoutMs,
-      maxOutputBytes,
-      concurrency: readOnly ? 'safe' : 'exclusive'
+  return defineTool({
+    id: definition.modelName,
+    version: MCP_TOOL_VERSION,
+    description,
+    inputSchema: converted.schema,
+    outputSchema: z.unknown(),
+    parametersJson: converted.parametersJson,
+    ui: {
+      pending: () => ({ kind: 'other', title: definition.modelName, subtitle: 'MCP 工具', content: [] }),
+      success: () => ({
+        kind: 'other',
+        title: definition.modelName,
+        subtitle: 'MCP 工具返回结果',
+        content: []
+      }),
+      failure: () => ({
+        kind: 'other',
+        title: definition.modelName,
+        subtitle: 'MCP 工具调用失败',
+        content: []
+      })
     },
-    async (args, context) => {
+    ...toolPolicy(input.builtin, readOnly),
+    timeoutMs,
+    maxOutputBytes,
+    concurrency: readOnly ? 'safe' : 'exclusive',
+    execute: async (args, context) => {
       let outcome: McpToolCallResult
       try {
         outcome = await toolSource.call(definition.serverId, definition.toolName, args, {
@@ -257,7 +270,7 @@ function createHandle(input: {
         summary: { bytes, contentCount }
       }
     }
-  )
+  })
 }
 
 /**

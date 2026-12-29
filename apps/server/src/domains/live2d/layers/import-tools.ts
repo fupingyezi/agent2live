@@ -167,47 +167,43 @@ function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
 }
 
 export function createLayerImportToolHandles(input: LayerToolHandlesInput): readonly ToolHandle[] {
-  const importPsd = defineTool(
-    {
-      id: LAYERS_IMPORT_PSD_TOOL_ID,
-      version: LIVE2D_LAYER_IMPORT_TOOL_VERSION,
-      description: '把已登记的 PSD 资产归一化为冻结的图层文档候选。',
-      inputSchema: layersImportPsdInputSchema,
-      outputSchema: live2dLayerDocumentStateSchema,
-      sideEffect: 'workspace-write',
-      approval: 'never',
-      scope: layersImportScope(input),
-      timeoutMs: IMPORT_TIMEOUT_MS,
-      maxOutputBytes: IMPORT_MAX_OUTPUT_BYTES,
-      concurrency: 'safe'
-    },
-    async (value, context) =>
+  const importPsd = defineTool({
+    id: LAYERS_IMPORT_PSD_TOOL_ID,
+    version: LIVE2D_LAYER_IMPORT_TOOL_VERSION,
+    description: '把已登记的 PSD 资产归一化为冻结的图层文档候选。',
+    inputSchema: layersImportPsdInputSchema,
+    outputSchema: live2dLayerDocumentStateSchema,
+    sideEffect: 'workspace-write',
+    approval: 'never',
+    scope: layersImportScope(input),
+    timeoutMs: IMPORT_TIMEOUT_MS,
+    maxOutputBytes: IMPORT_MAX_OUTPUT_BYTES,
+    concurrency: 'safe',
+    execute: async (value, context) =>
       (await input.importPsd(value, {
         runId: context.runId,
         signal: context.signal
       })) as unknown as Live2DLayerDocumentState
-  )
+  })
   // 发起运行即授权：远程分解不再逐次审批，失败由运行终态与错误码表达。
-  const decompose = defineTool(
-    {
-      id: LAYERS_DECOMPOSE_TOOL_ID,
-      version: LIVE2D_LAYER_IMPORT_TOOL_VERSION,
-      description: '调用外部 See-through 分解接受的分层用立绘并登记返回的 PSD。',
-      inputSchema: layersDecomposeInputSchema,
-      outputSchema: live2dLayerDecompositionSchema,
-      sideEffect: 'external',
-      approval: 'never',
-      capabilities: ['network'],
-      scope: layersDecomposeScope(input),
-      timeoutMs: DECOMPOSE_TIMEOUT_MS,
-      maxOutputBytes: DECOMPOSE_MAX_OUTPUT_BYTES,
-      concurrency: 'exclusive'
-    },
-    async (value, context) =>
+  const decompose = defineTool({
+    id: LAYERS_DECOMPOSE_TOOL_ID,
+    version: LIVE2D_LAYER_IMPORT_TOOL_VERSION,
+    description: '调用外部 See-through 分解接受的分层用立绘并登记返回的 PSD。',
+    inputSchema: layersDecomposeInputSchema,
+    outputSchema: live2dLayerDecompositionSchema,
+    sideEffect: 'external',
+    approval: 'never',
+    capabilities: ['network'],
+    scope: layersDecomposeScope(input),
+    timeoutMs: DECOMPOSE_TIMEOUT_MS,
+    maxOutputBytes: DECOMPOSE_MAX_OUTPUT_BYTES,
+    concurrency: 'exclusive',
+    execute: async (value, context) =>
       (await input.decompose(value, {
         runId: context.runId,
         signal: context.signal
       })) as unknown as Live2DLayerDecomposition
-  )
+  })
   return [importPsd, decompose]
 }

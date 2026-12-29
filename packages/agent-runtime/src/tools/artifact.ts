@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { AgentRuntimeError, type ArtifactStore } from '../contracts'
+import { AgentRuntimeError } from '../agent/errors'
+import { type ArtifactStore } from '../ports/runtime'
 import { AGENT_TOOL_CONTRACT_OUTPUT_LIMIT, defineTool, type ToolContext, type ToolHandle } from './definition'
 
 /** 单次读取的字节上限：与工具消息预算同源，更大的对象只能经摘要引用。 */
@@ -49,20 +50,18 @@ function isTextMediaType(mediaType: string): boolean {
  * 存储层按当前 ToolContext.runId 校验读取授权，未授权对象与不存在对象同样返回空。
  */
 export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
-  return defineTool(
-    {
-      id: 'artifact.read',
-      version: '1.0.0',
-      description: '按 artifactId 读取 staging/证据产物的文本内容；超过上限或二进制类型会被拒绝。',
-      inputSchema: artifactReadInputSchema,
-      outputSchema: artifactReadOutputSchema,
-      sideEffect: 'read',
-      approval: 'never',
-      timeoutMs: 5000,
-      maxOutputBytes: MAX_ARTIFACT_BYTES,
-      concurrency: 'safe'
-    },
-    async (input: ArtifactReadInput, context: ToolContext): Promise<ArtifactReadOutput> => {
+  return defineTool({
+    id: 'artifact.read',
+    version: '1.0.0',
+    description: '按 artifactId 读取 staging/证据产物的文本内容；超过上限或二进制类型会被拒绝。',
+    inputSchema: artifactReadInputSchema,
+    outputSchema: artifactReadOutputSchema,
+    sideEffect: 'read',
+    approval: 'never',
+    timeoutMs: 5000,
+    maxOutputBytes: MAX_ARTIFACT_BYTES,
+    concurrency: 'safe',
+    execute: async (input: ArtifactReadInput, context: ToolContext): Promise<ArtifactReadOutput> => {
       const artifact = await artifacts.get(input.artifactId, context.runId)
       if (artifact === null) {
         throw new AgentRuntimeError('TOOL_NOT_FOUND', { artifactId: input.artifactId })
@@ -98,5 +97,5 @@ export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
       }
       return output
     }
-  )
+  })
 }

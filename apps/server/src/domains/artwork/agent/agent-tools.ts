@@ -28,27 +28,25 @@ export interface ArtworkImageGenerationToolDeps {
 }
 
 export function createArtworkImageGenerationTool(input: ArtworkImageGenerationToolDeps) {
-  return defineTool(
-    {
-      id: ARTWORK_IMAGE_GENERATE_ID,
-      version: '1.0.0',
-      description: 'Generate artwork candidates from the frozen prompt and reference snapshot.',
-      inputSchema: z.object({ generation: z.unknown() }).strict(),
-      outputSchema: artworkGenerationResultSchema,
-      sideEffect: 'external',
-      approval: 'never',
-      timeoutMs: 150_000,
-      maxOutputBytes: 64 * 1024,
-      concurrency: 'exclusive'
-    },
-    async ({ generation }, context) => {
+  return defineTool({
+    id: ARTWORK_IMAGE_GENERATE_ID,
+    version: '1.0.0',
+    description: 'Generate artwork candidates from the frozen prompt and reference snapshot.',
+    inputSchema: z.object({ generation: z.unknown() }).strict(),
+    outputSchema: artworkGenerationResultSchema,
+    sideEffect: 'external',
+    approval: 'never',
+    timeoutMs: 150_000,
+    maxOutputBytes: 64 * 1024,
+    concurrency: 'exclusive',
+    execute: async ({ generation }, context) => {
       try {
         return await runGeneration(input, generation, context)
       } catch (error) {
         throw toolError(error)
       }
     }
-  )
+  })
 }
 
 /** 工具边界只放行稳定错误码：Provider 的 HTTP 状态与上游 code 随诊断细节保留，未知异常原样交给运行时阻断。 */
