@@ -12,9 +12,9 @@ import {
   type AgentRunRecord,
   type IdGenerator,
   type PersistedAgentEvent,
-  type SandboxBackend,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../../sandbox/backend'
 import { openDatabase } from '../../../platform/db/client'
 import { migrate } from '../../../platform/db/migrate'
 import type { AssetService } from '../../../platform/services/assets'

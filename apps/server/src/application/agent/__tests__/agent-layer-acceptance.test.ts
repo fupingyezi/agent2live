@@ -5,13 +5,8 @@ import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { newId } from '@agent2live/contracts'
-import {
-  staticToolUI,
-  createAgentHarness,
-  defineTool,
-  type AgentDefinition,
-  type SandboxBackend
-} from '@agent2live/agent-runtime'
+import { staticToolUI, createAgentHarness, defineTool, type AgentDefinition } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../../sandbox/backend'
 import { buildApp } from '../../../app/app'
 import { openDatabase } from '../../../platform/db/client'
 import { migrate } from '../../../platform/db/migrate'

@@ -15,11 +15,11 @@ import {
   validateAgentDefinition,
   type ContextSection,
   type NonPipelineAgentDefinition,
-  type SandboxBackend,
   type ToolHandle,
   type ToolScope,
   type ToolSpecification
 } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../../../src/application/sandbox/backend'
 import { openDatabase } from '../../../src/platform/db/client'
 import { migrate } from '../../../src/platform/db/migrate'
 import {

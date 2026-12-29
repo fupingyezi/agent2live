@@ -10,12 +10,11 @@ import { z } from 'zod'
 import { newId, sha256Hex } from '@agent2live/contracts'
 import {
   createAgentHarness,
-  createSandboxTools,
-  SANDBOX_EXECUTE_TOOL_ID,
   type AgentDefinition,
-  type AgentProviderGateway,
-  type SandboxRunResult
+  type AgentProviderGateway
 } from '@agent2live/agent-runtime'
+import { type SandboxRunResult } from '../backend'
+import { createSandboxTools, SANDBOX_EXECUTE_TOOL_ID } from '../tool'
 import { createAgentStore } from '../../agent/store'
 import { openDatabase } from '../../../platform/db/client'
 import { migrate } from '../../../platform/db/migrate'

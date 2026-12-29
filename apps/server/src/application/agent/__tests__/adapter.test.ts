@@ -11,9 +11,9 @@ import {
   type AgentBaseVerifier,
   type AgentDefinition,
   type ProviderChatInput,
-  type SandboxBackend,
   type ToolHandle
 } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../../sandbox/backend'
 import type { AgentDomainRegistration } from '../../../domains/live2d'
 import { ARTWORK_AGENT_SCOPE, artworkAgentDefinitions } from '../../../domains/artwork'
 import { ProviderError, type ChatProvider, type ChatRequest } from '@agent2live/providers'

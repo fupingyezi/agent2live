@@ -1,11 +1,11 @@
 import {
   HARNESS_BUILTIN_TOOL_IDS,
-  createSandboxTools,
   createBashTool,
   type ShellExecutor,
-  type SandboxBackend,
   type ToolHandle
 } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../../sandbox/backend'
+import { createSandboxTools } from '../../sandbox/tool'
 import { CORE_TOOLS } from '../basic-tools'
 import { createFileTools } from '../files'
 import { createUserTaskTools } from '../user-task-tools'
@@ -31,7 +31,12 @@ export function getAllBaseTools(sandbox: SandboxBackend, deps?: BaseToolDependen
 }
 
 export function getHostToolIds(handles: readonly ToolHandle[]): string[] {
-  return [...HARNESS_BUILTIN_TOOL_IDS, ...handles.map((tool) => tool.id)]
+  const ids = new Set<string>(HARNESS_BUILTIN_TOOL_IDS)
+  for (const tool of handles) {
+    if (ids.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)
+    ids.add(tool.id)
+  }
+  return [...ids]
 }
 
 export { createWebResearch } from '../web'

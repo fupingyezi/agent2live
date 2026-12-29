@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3'
 import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
+import { type ArtifactStore, type Clock, type IdGenerator } from '@agent2live/agent-runtime'
 import {
   SANDBOX_MAX_OUTPUT_FILES,
   SANDBOX_MAX_OUTPUT_FILE_BYTES,
@@ -10,16 +11,13 @@ import {
   SANDBOX_MAX_TOTAL_BYTES,
   SANDBOX_OUTPUT_NAME,
   sandboxManifestSchema,
-  type ArtifactStore,
-  type Clock,
-  type IdGenerator,
   type SandboxAvailability,
   type SandboxBackend,
   type SandboxInputFile,
   type SandboxManifest,
   type SandboxRunInput,
   type SandboxRunResult
-} from '@agent2live/agent-runtime'
+} from './backend'
 import { sha256Hex } from '@agent2live/contracts'
 import type { AssetService } from '../../platform/services/assets'
 import {

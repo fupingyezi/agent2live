@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import type { AgentDefinition } from '../../agent/definitions'
-import { createDefaultPolicyEngine } from '../../policy/engine'
-import { createToolRegistry } from '../../tools/registry'
-import type { ToolHandle } from '../../tools/definition'
+import { createDefaultPolicyEngine, type AgentDefinition, type ToolHandle } from '@agent2live/agent-runtime'
+// 仅测试使用真实 Registry 验证准备和执行行为，生产代码不依赖内部注册器。
+import { createToolRegistry } from '../../../../../../packages/agent-runtime/src/tools/registry'
 import type { SandboxBackend, SandboxRunInput } from '../backend'
 import { createSandboxTools, SANDBOX_APPEND_SCRIPT_TOOL_ID, SANDBOX_EXECUTE_TOOL_ID } from '../tool'
 
@@ -151,7 +150,9 @@ describe('sandbox.execute_script', () => {
     })
     expect(runs).toBe(1)
   })
+})
 
+describe('sandbox draft limits and failure handling', () => {
   it('rejects changing language inside one script draft', async () => {
     const tools = createSandboxTools(okBackend)
     const append = tools.find((tool) => tool.id === SANDBOX_APPEND_SCRIPT_TOOL_ID)!

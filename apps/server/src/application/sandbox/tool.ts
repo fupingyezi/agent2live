@@ -1,6 +1,5 @@
 import { z } from 'zod'
-import { AgentRuntimeError } from '../agent/errors'
-import { defineTool, type ToolContext, type ToolHandle } from '../tools/definition'
+import { AgentRuntimeError, defineTool, type ToolContext, type ToolHandle } from '@agent2live/agent-runtime'
 import {
   SANDBOX_OUTPUT_NAME,
   SANDBOX_TIMEOUT_MS,
@@ -144,6 +143,58 @@ function createAppendScriptTool(drafts: Map<string, ScriptDraft>): ToolHandle {
   })
 }
 
+/** 执行前重新核对已展示的脚本与草稿，宿主仅接收完整校验过的请求。 */
+async function executeScript(
+  backend: SandboxBackend,
+  drafts: Map<string, ScriptDraft>,
+  previews: WeakMap<object, string>,
+  input: z.infer<typeof executeInputSchema>,
+  context: ToolContext
+) {
+  if (previews.get(input) !== preview(drafts, input, context.runId))
+    throw inputInvalid('script preview required')
+  previews.delete(input)
+  const draft = drafts.get(context.runId)
+  const script =
+    input.script ??
+    (draft === undefined
+      ? null
+      : {
+          language: draft.language,
+          source: draft.source
+        })
+  if (script === null || script.source.length === 0) {
+    throw inputInvalid('execute_script requires inline script or an appended script draft')
+  }
+  const availability = await backend.availability()
+  if (!availability.available) {
+    throw new AgentRuntimeError('SANDBOX_UNAVAILABLE', { reason: availability.reason ?? null })
+  }
+  let result
+  try {
+    result = await backend.run({
+      runId: context.runId,
+      toolCallId: context.callId,
+      timeoutMs: SUSPENDED_TIMEOUT_MS,
+      script,
+      inputs: input.inputs,
+      signal: context.signal
+    })
+  } finally {
+    drafts.delete(context.runId)
+  }
+  if (!result.ok) {
+    throw new AgentRuntimeError(result.code, {
+      detail: result.detail ?? null,
+      ...(result.stderrPreview === undefined ? {} : { stderrPreview: result.stderrPreview }),
+      durationMs: result.durationMs,
+      exitCode: result.exitCode,
+      signal: result.signal
+    })
+  }
+  return result.manifest
+}
+
 function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDraft>): ToolHandle {
   const previews = new WeakMap<object, string>()
   return defineTool({
@@ -192,50 +243,7 @@ function createExecuteTool(backend: SandboxBackend, drafts: Map<string, ScriptDr
         label: `脚本产物 ${entry.name}`
       }))
     },
-    execute: async (input, context: ToolContext) => {
-      if (previews.get(input) !== preview(drafts, input, context.runId))
-        throw inputInvalid('script preview required')
-      previews.delete(input)
-      const draft = drafts.get(context.runId)
-      const script =
-        input.script ??
-        (draft === undefined
-          ? null
-          : {
-              language: draft.language,
-              source: draft.source
-            })
-      if (script === null || script.source.length === 0) {
-        throw inputInvalid('execute_script requires inline script or an appended script draft')
-      }
-      const availability = await backend.availability()
-      if (!availability.available) {
-        throw new AgentRuntimeError('SANDBOX_UNAVAILABLE', { reason: availability.reason ?? null })
-      }
-      let result
-      try {
-        result = await backend.run({
-          runId: context.runId,
-          toolCallId: context.callId,
-          timeoutMs: SUSPENDED_TIMEOUT_MS,
-          script,
-          inputs: input.inputs,
-          signal: context.signal
-        })
-      } finally {
-        drafts.delete(context.runId)
-      }
-      if (!result.ok) {
-        throw new AgentRuntimeError(result.code, {
-          detail: result.detail ?? null,
-          ...(result.stderrPreview === undefined ? {} : { stderrPreview: result.stderrPreview }),
-          durationMs: result.durationMs,
-          exitCode: result.exitCode,
-          signal: result.signal
-        })
-      }
-      return result.manifest
-    }
+    execute: (input, context) => executeScript(backend, drafts, previews, input, context)
   })
 }
 

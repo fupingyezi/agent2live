@@ -12,10 +12,10 @@ import {
 import {
   AgentRuntimeError,
   SKILL_TOOL_IDS,
-  type SandboxBackend,
   type SkillStore,
   type ToolHandle
 } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../application/sandbox/backend'
 import { createLogger } from '@agent2live/logging'
 import type { Clock } from '../platform/services/clock'
 import type { EventStore } from '../platform/events/store'
@@ -336,10 +336,7 @@ function validateDomains(
 ) {
   return assertValidAgentCatalog({
     definitions: collectAgentDefinitions(agentDomains),
-    toolIds: [
-      ...getHostToolIds(baseTools),
-      ...agentDomains.flatMap((domain) => domain.tools.map((tool) => tool.id))
-    ],
+    toolIds: getHostToolIds([...baseTools, ...agentDomains.flatMap((domain) => domain.tools)]),
     skillToolIds: SKILL_TOOL_IDS
   })
 }

@@ -14,9 +14,9 @@ import {
   type AgentHarness,
   type AgentStreamItem,
   type ChildAgentDefinition,
-  type PipelineAgentDefinition,
-  type SandboxBackend
+  type PipelineAgentDefinition
 } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../../sandbox/backend'
 import { buildApp } from '../../../app/app'
 import { openDatabase } from '../../../platform/db/client'
 import { migrate } from '../../../platform/db/migrate'

@@ -6,9 +6,9 @@ import {
   defineTool,
   type AgentDefinition,
   type AgentRunRecord,
-  type SandboxBackend,
   type ToolHandle
 } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../../../src/application/sandbox/backend'
 import { createAgentRuntime, type AgentRuntimeBundle } from '../../../src/application/agent/adapter'
 import {
   createLive2DHostDomain,

@@ -126,10 +126,6 @@ export * from './approvals/service'
 export { LEASE_HEARTBEAT_MS, LEASE_TTL_MS, createAgentHarness } from './harness/harness'
 export type { AgentHarness, HarnessDeps, HarnessTimers } from './harness/harness'
 
-/** 动态脚本沙箱契约与执行工具。 */
-export * from './sandbox/backend'
-export * from './sandbox/tool'
-
 /** Skill 清单、文件与加载结果类型。 */
 export * from './skills/types'
 

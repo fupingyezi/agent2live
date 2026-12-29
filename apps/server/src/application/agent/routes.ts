@@ -24,9 +24,9 @@ import {
   type AgentHarness,
   type AgentRunRecord,
   type AgentStreamItem,
-  type PendingApproval,
-  type SandboxBackend
+  type PendingApproval
 } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../sandbox/backend'
 import { AppError } from '../../platform/errors'
 import { ifMatchHeader, parseIfMatch } from '../../platform/http/conditional'
 import { parseAfterCursor } from '../../platform/http/cursor'

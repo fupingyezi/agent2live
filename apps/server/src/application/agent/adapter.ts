@@ -9,7 +9,6 @@ import {
 } from '@agent2live/contracts'
 import {
   AgentRuntimeError,
-  HARNESS_BUILTIN_TOOL_IDS,
   LEASE_TTL_MS,
   createAgentHarness,
   toolSideEffects,
@@ -23,7 +22,6 @@ import {
   type Clock,
   type IdGenerator,
   type MediaResolver,
-  type SandboxBackend,
   type SkillStore,
   type SnapshotProvider,
   type ToolErrorNormalizer,
@@ -31,9 +29,10 @@ import {
   type ToolHook,
   type ToolSideEffect
 } from '@agent2live/agent-runtime'
+import { type SandboxBackend } from '../sandbox/backend'
 import { ProviderError } from '@agent2live/providers'
 import type { AgentDomainRegistration, AgentInvocationTracker } from '../../platform/agent/contracts'
-import { getAllBaseTools } from '../tools/base'
+import { getAllBaseTools, getHostToolIds } from '../tools/base'
 import { AppError } from '../../platform/errors'
 import type { AssetService } from '../../platform/services/assets'
 import type { AuditService } from '../../platform/services/audit'
@@ -189,9 +188,6 @@ export function createServerBaseVerifier(input: {
     }
   }
 }
-
-// Harness 按运行注入这些工具；领域工具若复用同名 id，分派会被宿主实现遮蔽，因此在组装期拒绝。
-const HARNESS_INJECTED_TOOL_IDS = HARNESS_BUILTIN_TOOL_IDS
 
 /** 阶段快照解析尚无业务实现：请求上下文本身即快照，基底 hash 留空。 */
 export function createServerSnapshotProvider(): SnapshotProvider {
@@ -531,7 +527,7 @@ export function createAgentRuntime(input: {
 
 function hostTools(baseTools: readonly ToolHandle[], domains: readonly AgentDomainRegistration[]) {
   const hostToolHandles: ToolHandle[] = [...baseTools]
-  const toolIds = new Set<string>([...hostToolHandles.map((tool) => tool.id), ...HARNESS_INJECTED_TOOL_IDS])
+  const toolIds = new Set(getHostToolIds(hostToolHandles))
   for (const domain of domains) {
     for (const tool of domain.tools) {
       if (toolIds.has(tool.id)) throw new Error(`duplicate agent tool id: ${tool.id}`)
