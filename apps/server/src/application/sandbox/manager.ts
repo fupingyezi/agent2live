@@ -36,13 +36,21 @@ import {
 } from '@agent2live/agent-runtime'
 import { sha256Hex } from '@agent2live/contracts'
 import type { AssetService } from '../../platform/services/assets'
-import { buildNodeArgs, buildSandboxProfile, deriveSandboxProfileVersion } from './profile'
+import {
+  buildNodeArgs,
+  buildSandboxProfile,
+  deriveSandboxProfileVersion,
+  killProcessGroup,
+  waitForChild,
+  removeTree,
+  MAX_LOG_BYTES
+} from '@agent2live/sandbox-runtime'
+export { MAX_LOG_BYTES } from '@agent2live/sandbox-runtime'
 import { RUNNER_SOURCE, RUNNER_VERSION } from './runner-source'
 
 export const MAX_OUTPUT_FILES = SANDBOX_MAX_OUTPUT_FILES
 export const MAX_OUTPUT_BYTES = SANDBOX_MAX_TOTAL_BYTES
 export const MAX_OUTPUT_FILE_BYTES = SANDBOX_MAX_OUTPUT_FILE_BYTES
-export const MAX_LOG_BYTES = 64 * 1024
 export const MAX_HEAP_MB = 512
 export const DEFAULT_TIMEOUT_MS = SANDBOX_TIMEOUT_MS
 
@@ -113,29 +121,9 @@ interface InputHash {
   sha256: string
 }
 
-interface LogCollector {
-  push(chunk: Buffer): void
-  digest(): string
-  preview(maxBytes: number): string
-}
-
 interface NodeRuntime {
   path: string
   electronAsNode: boolean
-}
-
-interface ChildWatch {
-  intervalMs: number
-  check: () => string | null
-}
-
-interface ChildOutcome {
-  termination: 'timeout' | 'abort' | 'limit' | null
-  limitDetail: string | null
-  exitCode: number | null
-  signal: string | null
-  stdout: LogCollector
-  stderr: LogCollector
 }
 
 export interface SandboxManagerDeps {
@@ -196,51 +184,6 @@ function isErrno(error: unknown, code: string): boolean {
 
 function isForeignKeyConstraint(error: unknown): boolean {
   return error instanceof Error && (error as { code?: unknown }).code === 'SQLITE_CONSTRAINT_FOREIGNKEY'
-}
-
-function logPreview(chunks: readonly Buffer[], maxBytes: number): string {
-  const buffer = Buffer.concat(chunks)
-  if (buffer.length <= maxBytes) return buffer.toString('utf8')
-  let end = maxBytes
-  while (end > 0 && (buffer[end]! & 0xc0) === 0x80) end -= 1
-  return buffer.subarray(0, end).toString('utf8')
-}
-
-function createLogCollector(): LogCollector {
-  const chunks: Buffer[] = []
-  let size = 0
-  return {
-    push(chunk) {
-      if (size >= MAX_LOG_BYTES) return
-      const remaining = MAX_LOG_BYTES - size
-      const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk
-      chunks.push(slice)
-      size += slice.length
-    },
-    digest() {
-      return sha256Hex(Buffer.concat(chunks))
-    },
-    preview(maxBytes) {
-      return logPreview(chunks, maxBytes)
-    }
-  }
-}
-
-function killProcessGroup(child: ChildProcess): void {
-  const pid = child.pid
-  if (pid !== undefined) {
-    try {
-      process.kill(-pid, 'SIGKILL')
-      return
-    } catch {
-      // 进程组已消失或尚未建立；退回单进程终止，close 仍会到达。
-    }
-  }
-  try {
-    child.kill('SIGKILL')
-  } catch {
-    // 已经退出时无需处理。
-  }
 }
 
 function resolveNodeRuntime(deps: {
@@ -643,123 +586,6 @@ function verifyOutputs(outputs: SandboxEvidenceOutput[], outputDir: string): Ver
     })
   }
   return verified
-}
-
-function waitForChild(
-  child: ChildProcess,
-  timeoutMs: number,
-  signal: AbortSignal,
-  watch?: ChildWatch
-): Promise<ChildOutcome> {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const stdout = createLogCollector()
-    const stderr = createLogCollector()
-    let termination: ChildOutcome['termination'] = null
-    let limitDetail: string | null = null
-    let settled = false
-    let timer: NodeJS.Timeout | null = null
-    let watchTimer: NodeJS.Timeout | null = null
-    let onAbort = (): void => undefined
-    const settle = (outcome: ChildOutcome): void => {
-      if (settled) return
-      settled = true
-      if (timer !== null) clearTimeout(timer)
-      if (watchTimer !== null) clearInterval(watchTimer)
-      signal.removeEventListener('abort', onAbort)
-      resolvePromise(outcome)
-    }
-    const fail = (error: unknown): void => {
-      if (settled) return
-      settled = true
-      if (timer !== null) clearTimeout(timer)
-      if (watchTimer !== null) clearInterval(watchTimer)
-      signal.removeEventListener('abort', onAbort)
-      rejectPromise(error)
-    }
-    const terminate = (reason: 'timeout' | 'abort' | 'limit'): void => {
-      if (termination !== null) return
-      termination = reason
-      killProcessGroup(child)
-    }
-    onAbort = () => terminate('abort')
-    child.stdout?.on('data', (chunk: Buffer | string) => {
-      stdout.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-    })
-    child.stderr?.on('data', (chunk: Buffer | string) => {
-      stderr.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
-    })
-    child.on('error', fail)
-    child.on('close', (code, closeSignal) => {
-      settle({ termination, limitDetail, exitCode: code, signal: closeSignal, stdout, stderr })
-    })
-    timer = setTimeout(() => terminate('timeout'), timeoutMs)
-    if (watch !== undefined) {
-      watchTimer = setInterval(() => {
-        let detail: string | null = null
-        try {
-          detail = watch.check()
-        } catch {
-          detail = null
-        }
-        if (detail === null) return
-        limitDetail = detail
-        terminate('limit')
-      }, watch.intervalMs)
-      if (typeof watchTimer.unref === 'function') watchTimer.unref()
-    }
-    // 极端情况下 close 可能在注册回调时同步到达；此时不再挂 abort 监听，也不再保留定时器。
-    if (settled) {
-      clearTimeout(timer)
-      timer = null
-      if (watchTimer !== null) {
-        clearInterval(watchTimer)
-        watchTimer = null
-      }
-    } else {
-      signal.addEventListener('abort', onAbort, { once: true })
-      if (signal.aborted) terminate('abort')
-    }
-  })
-}
-
-/**
- * 脚本可以把目录 chmod 成 000；清理前先递归恢复宿主所需的访问位，再删除。
- * 任何清理错误都由调用方吞掉，运行结论不能被清理失败改写。
- */
-async function makeRemovable(path: string): Promise<void> {
-  let info
-  try {
-    info = await lstat(path)
-  } catch {
-    return
-  }
-  // chmod 会跟随符号链接；脚本放的链接只删除链接本身，绝不改动宿主外的目标。
-  if (info.isSymbolicLink()) return
-  if (info.isDirectory()) {
-    try {
-      await chmod(path, 0o700)
-    } catch {
-      // 目录可能已被并发删除；继续尝试其子项。
-    }
-    let names: string[] = []
-    try {
-      names = await readdir(path)
-    } catch {
-      return
-    }
-    for (const name of names) await makeRemovable(join(path, name))
-    return
-  }
-  try {
-    await chmod(path, 0o600)
-  } catch {
-    // 文件可能已被并发删除。
-  }
-}
-
-async function removeTree(path: string): Promise<void> {
-  await makeRemovable(path)
-  await rm(path, { recursive: true, force: true, maxRetries: 3 })
 }
 
 async function removeEmptyParents(runRoot: string): Promise<void> {

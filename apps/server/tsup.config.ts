@@ -17,6 +17,7 @@ export default defineConfig({
   external: ['better-sqlite3', 'sqlite-vec'],
   noExternal: [
     '@agent2live/agent-runtime',
+    '@agent2live/sandbox-runtime',
     '@agent2live/contracts',
     '@agent2live/logging',
     '@agent2live/providers'
