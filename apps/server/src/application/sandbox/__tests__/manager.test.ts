@@ -58,11 +58,12 @@ function setupAt(dir: string, overrides: Record<string, unknown> = {}) {
     rmSync(dir, { recursive: true, force: true })
   })
   const ingested: Array<{ bytes: number; mimeType: string; sourceRef: string; modelRef: string }> = []
+  let sandboxRunSequence = 0
   const manager = createMacSandboxManager({
     dataDir: dir,
     db,
     clock: { now: () => 1000 },
-    ids: { next: () => 'asin_01' },
+    ids: { next: () => `asin_${String(++sandboxRunSequence).padStart(2, '0')}` },
     platform: 'darwin',
     probe: async () => ({
       available: true,
@@ -530,7 +531,7 @@ describe('MacSandboxManager run staging', () => {
 
   it('rejects input names that resolve outside the input directory', async () => {
     const calls: SpawnCall[] = []
-    const { manager } = setup({ spawnImpl: fakeSpawn({ calls }) })
+    const { manager, db } = setup({ spawnImpl: fakeSpawn({ calls }) })
     for (const name of ['.', '..', '../escape.png']) {
       const result = await manager.run({
         runId: 'arun_1',
@@ -542,6 +543,9 @@ describe('MacSandboxManager run staging', () => {
       expect(result).toMatchObject({ ok: false, code: 'SANDBOX_INPUT_INVALID' })
     }
     expect(calls).toHaveLength(0)
+    expect(
+      db.prepare('select id from agent_sandbox_runs where run_id = ? and status = ?').all('arun_1', 'failed')
+    ).toHaveLength(3)
   })
 
   it('fails closed when a staged input asset cannot be read', async () => {
