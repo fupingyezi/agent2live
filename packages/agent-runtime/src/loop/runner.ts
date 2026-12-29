@@ -19,7 +19,9 @@ import {
 } from '../context/manager'
 import { compileOutputContract, type CompiledOutputContract } from '../output/contract'
 import { estimateToolTokens } from '../context/tool-budget'
-import { toolSpecOf } from '../tools/definition'
+import { createToolExposure } from '../tools/exposure'
+import { estimateHistoryTokens, estimateTokens } from '../context/tokens'
+import { historyForNextStep } from '../context/history'
 import { applyDegradedBy, emitFinalChunk } from './final-output'
 import { requestChatWithRetry, type ChatAttemptResult } from './model-call'
 import {
@@ -190,6 +192,8 @@ interface ModelLoopState {
   assistantSeqs: Map<number, AgentMessage>
   messageEventSeq: WeakMap<AgentMessage, number>
   contextManager: ContextManager
+  toolExposure: ReturnType<typeof createToolExposure>
+  catalogRecorded: boolean
   warningAnnounced: boolean
   outputRepairs: number
   outputContinuations: number
@@ -199,6 +203,7 @@ interface ModelLoopState {
 /** 单步装配结果：当前步输入、模型可见上下文和本步生效的预算提醒。 */
 interface StepContext {
   toolSpecs: ProviderToolSpec[]
+  effectiveBudget: number
   stepInput: {
     steers: string[]
     injected: string[]
@@ -221,6 +226,8 @@ interface TurnRequest {
     systemPromptVersion?: string
     contextHash: string
     outputContractHash: string
+    toolNames: string[]
+    toolCatalogHash: string
   }
   requestHash: string
   toolSchemaHash: string
@@ -319,6 +326,12 @@ function createModelLoopState(
     runtimeMedia: createRuntimeMediaTracker(),
     assistantSeqs,
     messageEventSeq,
+    toolExposure: createToolExposure(
+      input.registry,
+      input.allowedTools ?? input.definition.allowedTools,
+      input.initialToolExposure
+    ),
+    catalogRecorded: input.initialToolExposure?.catalog != null,
     warningAnnounced: false,
     outputRepairs: 0,
     outputContinuations: 0,
@@ -353,10 +366,13 @@ async function prepareStep(
   // 预算提醒只随步注入模型上下文，不改变工具可见性或检查点计数。
   const budgetReminder = budgetReminderSection({ status: budgetStatus })
   // 压缩先于边界检查点：检查点链尾落在压缩事件之后，按它恢复得到同一份历史。
-  const toolSpecs = input.registry
-    .listFor(input.allowedTools ?? input.definition.allowedTools)
-    .map(toolSpecOf)
-  const toolTokens = estimateToolTokens(toolSpecs)
+  const effectiveBudget = Math.floor(
+    state.resources.messageBudgetTokens / state.contextManager.calibrationRatio()
+  )
+  const estimatedContext =
+    estimateHistoryTokens(historyForNextStep(state.history)) + estimateTokens(input.definition.systemPrompt)
+  let toolSpecs = state.toolExposure.select(effectiveBudget - estimatedContext)
+  let toolTokens = estimateToolTokens(toolSpecs)
   const compactedAtStep = await state.contextManager.compactAtStep(toolTokens)
   if (!compactedAtStep.ok) {
     await input.emitter.emit({ kind: 'error', code: compactedAtStep.code, retryable: false })
@@ -367,13 +383,18 @@ async function prepareStep(
   const stepIndex = input.budget.snapshot().steps
   await input.emitter.emit({ kind: 'status', phase: 'thinking', stepIndex })
   const mediaSection = runtimeMediaSection(state.runtimeMedia.latest())
-  const assembledResult = await state.contextManager.assembleStep({
-    toolTokens,
+  const assemblyInput: ContextStepInput = {
     steers: stepInput.steers,
     injected: stepInput.injected,
     ...(mediaSection === null ? {} : { runtimeMedia: mediaSection }),
     ...(budgetReminder === null ? {} : { budgetReminder })
-  })
+  }
+  if (state.toolExposure.hasDeferred) {
+    const capacity = await state.contextManager.availableToolTokens(assemblyInput)
+    toolSpecs = state.toolExposure.select(capacity)
+    toolTokens = estimateToolTokens(toolSpecs)
+  }
+  const assembledResult = await state.contextManager.assembleStep({ ...assemblyInput, toolTokens })
   if (!assembledResult.ok) {
     await input.emitter.emit({ kind: 'error', code: assembledResult.code, retryable: false })
     return { kind: 'outcome', outcome: { status: 'failed', code: assembledResult.code } }
@@ -386,7 +407,14 @@ async function prepareStep(
   }
   return {
     kind: 'ok',
-    step: { toolSpecs, stepInput, stepIndex, assembled: assembledResult.assembled, budgetReminder }
+    step: {
+      toolSpecs,
+      effectiveBudget,
+      stepInput,
+      stepIndex,
+      assembled: assembledResult.assembled,
+      budgetReminder
+    }
   }
 }
 
@@ -419,6 +447,18 @@ async function emitStepUserMessage(
     source,
     contextHash: step.assembled.contextHash,
     contextOnly: true,
+    ...(state.catalogRecorded ? {} : { toolCatalog: state.toolExposure.catalog }),
+    toolNames: step.toolSpecs.map((tool) => tool.name),
+    ...(step.assembled.accounting
+      ? {
+          contextAccounting: {
+            ...step.assembled.accounting,
+            inputBudget: step.effectiveBudget,
+            visibleTools: step.toolSpecs.length,
+            deferredTools: state.toolExposure.deferredCount()
+          }
+        }
+      : {}),
     ...(sessionUserText.length > 0 ? { userText: sessionUserText } : {}),
     ...(retainedText === undefined ? {} : { retainedText }),
     ...(step.stepInput.steers.length > 0 ? { steers: [...step.stepInput.steers] } : {}),
@@ -427,6 +467,7 @@ async function emitStepUserMessage(
       ? { inputIds: [...step.stepInput.inputIds] }
       : {})
   })
+  state.catalogRecorded = true
   if (step.stepInput.inputIds && step.stepInput.inputIds.length > 0) {
     await input.inbox.consume?.(step.stepInput.inputIds)
   }
@@ -452,7 +493,9 @@ async function prepareTurn(state: ModelLoopState, step: StepContext): Promise<Tu
       ? {}
       : { systemPromptVersion: input.definition.systemPromptVersion }),
     contextHash: step.assembled.contextHash,
-    outputContractHash: state.resources.outputContract.schemaHash
+    outputContractHash: state.resources.outputContract.schemaHash,
+    toolNames: toolSpecs.map((tool) => tool.name),
+    toolCatalogHash: hashCanonical(state.toolExposure.catalog)
   }
   const requestHash = hashCanonical({
     ...request,
@@ -601,7 +644,12 @@ async function handleToolCallsTurn(
   state.messageEventSeq.set(assistant, emittedAssistantSeq)
   state.assistantSeqs.set(emittedAssistantSeq, assistant)
   return runToolBatches(
-    { ...state.agent, allowedTools: turn.toolSpecs.map((tool) => tool.name) },
+    {
+      ...state.agent,
+      messageBudgetTokens: step.effectiveBudget,
+      allowedTools: turn.toolSpecs.map((tool) => tool.name),
+      onToolResult: (call, result) => state.toolExposure.record(call.name, result)
+    },
     toolCalls,
     step.stepIndex,
     state.history,

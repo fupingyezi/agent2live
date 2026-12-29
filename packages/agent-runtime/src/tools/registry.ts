@@ -148,6 +148,27 @@ function withAdditionalContexts(outcome: ExecuteOutcome, contexts: readonly stri
   return normalized === undefined ? outcome : { ...outcome, additionalContexts: normalized }
 }
 
+function successView(spec: ToolSpecification<unknown, unknown>, input: unknown, output: unknown) {
+  if (spec.ui.success) return safeToolView(() => spec.ui.success!(input, output))
+  if (!spec.mediaOutputs) return undefined
+  return safeToolView(() => {
+    const view = spec.ui.pending(input)
+    const media = spec.mediaOutputs!(output).slice(0, 16)
+    return {
+      ...view,
+      content: [
+        ...view.content,
+        ...media.map((item) => ({
+          type: 'image' as const,
+          assetId: item.assetId,
+          mimeType: item.mimeType,
+          filename: item.label ?? null
+        }))
+      ]
+    }
+  })
+}
+
 function processRawOutput(
   spec: ToolSpecification<unknown, unknown>,
   rawOutput: unknown,
@@ -164,9 +185,7 @@ function processRawOutput(
   }
   const serialized = validateSerializedOutput(projected, spec.maxOutputBytes)
   if (!serialized.ok) return outputInvalid(serialized.detail)
-  const view = spec.ui?.success
-    ? safeToolView(() => spec.ui!.success!(parsedInput, validated.data))
-    : undefined
+  const view = successView(spec, parsedInput, validated.data)
   return { ok: true, output: projected, outputHash: '', ...(view ? { view } : {}) }
 }
 

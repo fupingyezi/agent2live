@@ -1,3 +1,4 @@
+import { staticToolUI } from '../../operations/presentation'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { defineTool, toolSpecOf, type ToolSpecification } from '../definition'
@@ -7,6 +8,7 @@ import { AgentRuntimeError } from '../../agent/errors'
 const echoExecute = vi.fn(async (input: { text: string }) => ({ text: input.text }))
 const echo = defineTool({
   id: 'test.echo',
+  ui: staticToolUI('other', '测试工具'),
   version: '1.0.0',
   description: '回声工具',
   inputSchema: z.object({ text: z.string().min(1) }).strict(),
@@ -51,6 +53,7 @@ describe('ToolRegistry', () => {
   it('freezes a copy of the specification and not the caller object', () => {
     const spec: ToolSpecification = {
       id: 'test.copy',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'copy',
       inputSchema: z.object({}),
@@ -81,6 +84,7 @@ describe('ToolRegistry', () => {
       .strict()
     const handle = defineTool({
       id: 'test.schema',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'schema',
       inputSchema: schema,
@@ -164,6 +168,7 @@ describe('ToolRegistry', () => {
     const registry = registryWith()
     const duplicate = defineTool({
       id: 'test.echo',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: '回声工具副本',
       inputSchema: z.object({ text: z.string() }),
@@ -213,6 +218,7 @@ describe('ToolRegistry', () => {
   it('rejects non-canonicalizable arguments without throwing', () => {
     const numeric = defineTool({
       id: 'test.numeric_input',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'numeric input',
       inputSchema: z.object({ n: z.number() }),
@@ -238,6 +244,7 @@ describe('ToolRegistry', () => {
   it('guards canonical hashing for inputs that admit non-finite numbers', () => {
     const permissive = defineTool({
       id: 'test.permissive_input',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'permissive input',
       inputSchema: z.unknown(),
@@ -296,6 +303,7 @@ describe('ToolRegistry', () => {
     const gatedExecute = vi.fn(async () => ({}))
     const gated = defineTool({
       id: 'test.hook_hang',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'hook hang',
       inputSchema: z.object({}),
@@ -324,6 +332,7 @@ describe('ToolRegistry', () => {
   it('applies the timeout to post-execute hooks', async () => {
     const gated = defineTool({
       id: 'test.post_hook_hang',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'post hook hang',
       inputSchema: z.object({}),
@@ -351,6 +360,7 @@ describe('ToolRegistry', () => {
   it('preserves AgentRuntimeError codes thrown by tool bodies', async () => {
     const throwing = defineTool({
       id: 'test.throw',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'throw',
       inputSchema: z.object({}),
@@ -378,6 +388,7 @@ describe('ToolRegistry', () => {
     for (const sideEffect of ['external', 'workspace-write'] as const) {
       const timingOut = defineTool({
         id: `test.timeout_${sideEffect}`,
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: 'tool body reports its own timeout',
         inputSchema: z.object({}),
@@ -409,6 +420,7 @@ describe('ToolRegistry', () => {
   it('keeps plain TOOL_TIMEOUT for read-only tool bodies', async () => {
     const timingOut = defineTool({
       id: 'test.timeout_read',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'read tool reports its own timeout',
       inputSchema: z.object({}),
@@ -439,6 +451,7 @@ describe('ToolRegistry', () => {
     let observed: AbortSignal | null = null
     const slow = defineTool({
       id: 'test.slow',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'slow',
       inputSchema: z.object({}),
@@ -469,6 +482,7 @@ describe('ToolRegistry', () => {
     let observed: AbortSignal | null = null
     const cancellable = defineTool({
       id: 'test.cancellable',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'cancellable',
       inputSchema: z.object({}),
@@ -502,6 +516,7 @@ describe('ToolRegistry', () => {
   it('rejects outputs larger than maxOutputBytes', async () => {
     const huge = defineTool({
       id: 'test.huge',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'huge',
       inputSchema: z.object({}),
@@ -528,6 +543,7 @@ describe('ToolRegistry', () => {
     circular.self = circular
     const cyclic = defineTool({
       id: 'test.cyclic',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'cyclic',
       inputSchema: z.object({}),
@@ -552,6 +568,7 @@ describe('ToolRegistry', () => {
   it('rejects non-canonicalizable outputs without throwing', async () => {
     const numeric = defineTool({
       id: 'test.numeric_output',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'numeric output',
       inputSchema: z.object({}),
@@ -576,6 +593,7 @@ describe('ToolRegistry', () => {
   it('guards output hashing for values that admit non-finite numbers', async () => {
     const permissive = defineTool({
       id: 'test.permissive_output',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'permissive output',
       inputSchema: z.object({}),
@@ -603,6 +621,7 @@ describe('ToolContext snapshot', () => {
     const seen: unknown[] = []
     const snapshotTool = defineTool({
       id: 'test.snapshot',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'snapshot reader',
       inputSchema: z.object({}).strict(),

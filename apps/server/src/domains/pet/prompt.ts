@@ -23,6 +23,21 @@ export interface PetPromptSection {
   id: string
   kind: 'summary'
   text: string
+  diagnostic?: {
+    records: number
+    historyItems?: Array<{ role: 'system' | 'user' | 'assistant'; text: string }>
+  }
+}
+
+function recentHistoryItems(messages: readonly string[] = []) {
+  const items: Array<{ role: 'user' | 'assistant'; text: string }> = []
+  for (const message of messages) {
+    const match = /^(user|assistant): ([\s\S]+)$/u.exec(message)
+    if (match && (match[1] === 'user' || match[1] === 'assistant')) {
+      items.push({ role: match[1], text: match[2]! })
+    }
+  }
+  return items
 }
 
 /** 对话投影的固定顺序：人格、动作约束、长期记忆、会话摘要、最近消息、时间、当前输入。 */
@@ -39,9 +54,32 @@ export function buildPetChatSections(context: PetChatPromptContext): PetPromptSe
   return [
     { id: 'persona', kind: 'summary', text: context.personaPrompt },
     { id: 'runtime-actions', kind: 'summary', text: PET_CHAT_RUNTIME_ACTIONS },
-    { id: 'long-term-memory', kind: 'summary', text: memoryText },
-    { id: 'session-summary', kind: 'summary', text: summary },
-    { id: 'recent-messages', kind: 'summary', text: recent },
+    {
+      id: 'long-term-memory',
+      kind: 'summary',
+      text: memoryText,
+      diagnostic: { records: context.retrievedMemories.length }
+    },
+    {
+      id: 'session-summary',
+      kind: 'summary',
+      text: summary,
+      diagnostic: {
+        records: context.sessionSummary?.trim() ? 1 : 0,
+        historyItems: context.sessionSummary?.trim()
+          ? [{ role: 'system', text: context.sessionSummary.trim() }]
+          : []
+      }
+    },
+    {
+      id: 'recent-messages',
+      kind: 'summary',
+      text: recent,
+      diagnostic: {
+        records: context.recentMessages?.length ?? 0,
+        historyItems: recentHistoryItems(context.recentMessages)
+      }
+    },
     {
       id: 'runtime-time',
       kind: 'summary',

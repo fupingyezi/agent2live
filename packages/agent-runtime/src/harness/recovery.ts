@@ -1,5 +1,10 @@
 import { scopedToolIds, withToolResultRead } from './tool-exposure'
-import { agentOperationDtoSchema, isTerminalRunStatus, type AgentRunStatus } from '@agent2live/contracts'
+import {
+  agentOperationDtoSchema,
+  hashCanonical,
+  isTerminalRunStatus,
+  type AgentRunStatus
+} from '@agent2live/contracts'
 import { AgentRuntimeError } from '../agent/errors'
 import { type AgentBaseVerifier, type Clock } from '../ports/runtime'
 import { type AgentDefinition, type NonPipelineAgentDefinition } from '../agent/definitions'
@@ -8,6 +13,9 @@ import { type PersistedAgentEvent } from '../events/types'
 import type { ChunkEmitter } from '../events/emitter'
 import { updateAgentOperation, type AgentOperation } from '../operations/model'
 import { verifyEventChain } from '../replay/rebuild'
+import { recoverToolExposure, lastRequestedToolNames } from '../replay/tool-exposure'
+import { createToolSearch, TOOL_SEARCH_ID } from '../tools/search'
+import { toolSpecOf } from '../tools/definition'
 import type { SkillRuntime } from '../skills/runtime'
 import type { LoadedSkill } from '../skills/types'
 import type { PrepareOutcome, ToolRegistry } from '../tools/registry'
@@ -165,6 +173,40 @@ interface ReplayAttempt {
   prepared: PrepareOutcome
 }
 
+function replayAllowedTools(
+  registry: ToolRegistry,
+  allowedTools: readonly string[],
+  events: readonly PersistedAgentEvent[]
+) {
+  const names = lastRequestedToolNames(events)
+  if (names === null) return allowedTools
+  const catalog = recoverToolExposure(events).catalog ?? []
+  const allowed = registry
+    .listFor(allowedTools)
+    .filter(
+      (tool) =>
+        names.includes(tool.id) &&
+        catalog.some(
+          (item) =>
+            item.name === tool.id &&
+            item.version === tool.version &&
+            item.schemaHash === hashCanonical(toolSpecOf(tool))
+        )
+    )
+    .map((tool) => tool.id)
+  if (names.includes(TOOL_SEARCH_ID)) {
+    registry.register(
+      createToolSearch(() => ({
+        matches: [],
+        unavailable: [],
+        message: '上一次搜索被中断，请在后续步骤重新查询。'
+      }))
+    )
+    allowed.push(TOOL_SEARCH_ID)
+  }
+  return allowed
+}
+
 /** 重放候选按调用审计记录的工具版本绑定；版本缺失或未注册时不回退到其它版本。 */
 function replayAttemptsOf(
   registry: ToolRegistry,
@@ -313,7 +355,12 @@ export async function recoverInterruptedCalls(
   const allowedTools = withToolResultRead(scoped.tools)
   const registry = await deps.host.buildToolRegistry(run, definition, activeSkills, allowedTools, null)
   const recordedVersions = await recordedToolVersions(deps, run.id)
-  const attempts = replayAttemptsOf(registry, unresolved, recordedVersions, allowedTools)
+  const attempts = replayAttemptsOf(
+    registry,
+    unresolved,
+    recordedVersions,
+    replayAllowedTools(registry, allowedTools, events)
+  )
   if (!replayInputsMatch(attempts)) return false
   const emitter = await deps.host.emitterFor(run)
   const remainingContextTokens = await deps.host.messageBudgetTokensOf(run, definition)

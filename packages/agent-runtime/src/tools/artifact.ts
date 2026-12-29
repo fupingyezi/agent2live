@@ -1,3 +1,4 @@
+import { staticToolUI } from '../operations/presentation'
 import { z } from 'zod'
 import { AgentRuntimeError } from '../agent/errors'
 import { type ArtifactStore } from '../ports/runtime'
@@ -52,6 +53,7 @@ function isTextMediaType(mediaType: string): boolean {
 export function createArtifactReadTool(artifacts: ArtifactStore): ToolHandle {
   return defineTool({
     id: 'artifact.read',
+    ui: staticToolUI('read', '读取产物'),
     version: '1.0.0',
     description: '按 artifactId 读取 staging/证据产物的文本内容；超过上限或二进制类型会被拒绝。',
     inputSchema: artifactReadInputSchema,

@@ -12,7 +12,7 @@ import {
   type Live2DLayerDecomposition,
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
-import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
+import { staticToolUI, defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../documents'
 import { preparationLayerArtAssetId } from '../preparation/layer-art'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
@@ -169,6 +169,7 @@ function layersDecomposeScope(input: LayerToolHandlesInput): ToolScope {
 export function createLayerImportToolHandles(input: LayerToolHandlesInput): readonly ToolHandle[] {
   const importPsd = defineTool({
     id: LAYERS_IMPORT_PSD_TOOL_ID,
+    ui: staticToolUI('other', '导入 PSD'),
     version: LIVE2D_LAYER_IMPORT_TOOL_VERSION,
     description: '把已登记的 PSD 资产归一化为冻结的图层文档候选。',
     inputSchema: layersImportPsdInputSchema,
@@ -188,6 +189,7 @@ export function createLayerImportToolHandles(input: LayerToolHandlesInput): read
   // 发起运行即授权：远程分解不再逐次审批，失败由运行终态与错误码表达。
   const decompose = defineTool({
     id: LAYERS_DECOMPOSE_TOOL_ID,
+    ui: staticToolUI('other', '分解图层'),
     version: LIVE2D_LAYER_IMPORT_TOOL_VERSION,
     description: '调用外部 See-through 分解接受的分层用立绘并登记返回的 PSD。',
     inputSchema: layersDecomposeInputSchema,

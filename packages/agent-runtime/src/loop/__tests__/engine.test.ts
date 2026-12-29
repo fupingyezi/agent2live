@@ -1,3 +1,4 @@
+import { staticToolUI } from '../../operations/presentation'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { agentOperationDtoSchema, hashCanonical } from '@agent2live/contracts'
@@ -114,6 +115,7 @@ function loopToolRegistry() {
   registry.register(
     defineTool({
       id: 'test.loop',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: '总是请求工具',
       inputSchema: z.object({}),
@@ -204,6 +206,7 @@ interface FixtureToolOptions {
 function fixtureTool(options: FixtureToolOptions, execute: () => Promise<Record<string, unknown>>) {
   return defineTool({
     id: options.id,
+    ui: staticToolUI('other', `工具 · ${options.id}`),
     version: '1.0.0',
     description: options.id,
     inputSchema: z.object({}),
@@ -759,6 +762,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.stream',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '流式工具',
         inputSchema: z.object({ value: z.number() }),
@@ -817,6 +821,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.large',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: 'large',
         inputSchema: z.object({ id: z.string() }),
@@ -992,6 +997,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.double',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '翻倍',
         inputSchema: z.object({ value: z.number() }),
@@ -1057,6 +1063,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.double',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '翻倍',
         inputSchema: z.object({ value: z.number() }),
@@ -1097,6 +1104,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.double',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '翻倍',
         inputSchema: z.object({ value: z.number() }),
@@ -1158,6 +1166,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.ok',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '成功',
         inputSchema: z.object({}),
@@ -1173,6 +1182,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.bad',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '抛错',
         inputSchema: z.object({}),
@@ -1234,6 +1244,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.slow',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '慢但安全',
         inputSchema: z.object({}),
@@ -1253,6 +1264,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.fast',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '快且安全',
         inputSchema: z.object({}),
@@ -1303,6 +1315,7 @@ describe('runLoop', () => {
     const makeTool = (id: string) =>
       defineTool({
         id,
+        ui: staticToolUI('other', `工具 · ${id}`),
         version: '1.0.0',
         description: id,
         inputSchema: z.object({}),
@@ -1610,6 +1623,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.denied',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '策略拒绝',
         inputSchema: z.object({}),
@@ -1676,6 +1690,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.gated',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '需要审批',
         inputSchema: z.object({}),
@@ -1737,6 +1752,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.gated',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '需要审批',
         inputSchema: z.object({}),
@@ -1805,6 +1821,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.scoped',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '作用域工具',
         inputSchema: z.object({ layerId: z.string() }),
@@ -1874,6 +1891,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.foreign',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '越权工具',
         inputSchema: z.object({}),
@@ -1940,6 +1958,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.unresolved',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '绑定解析失败',
         inputSchema: z.object({}),
@@ -2008,6 +2027,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.changed',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '基底会变化',
         inputSchema: z.object({}),
@@ -2087,6 +2107,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.gated',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '需要审批',
         inputSchema: z.object({}),
@@ -2160,6 +2181,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.gated',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '需要审批',
         inputSchema: z.object({}),
@@ -2298,6 +2320,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.bad',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '总失败',
         inputSchema: z.object({}),
@@ -2333,6 +2356,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.loop',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '总是请求工具',
         inputSchema: z.object({}),
@@ -2519,6 +2543,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.step',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '步骤',
         inputSchema: z.object({ value: z.number() }),
@@ -2557,6 +2582,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.snapshotStep',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '快照步骤',
         inputSchema: z.object({ value: z.number() }),
@@ -2611,6 +2637,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.snapshotStep',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '快照步骤',
         inputSchema: z.object({ value: z.number() }),
@@ -2648,6 +2675,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.badStep',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '步骤',
         inputSchema: z.object({}),
@@ -2678,6 +2706,7 @@ describe('runLoop', () => {
     registry.register(
       defineTool({
         id: 'test.gatedStep',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '需要审批的步骤',
         inputSchema: z.object({}),
@@ -2852,6 +2881,7 @@ describe('child result output and completion guard', () => {
     registry.register(
       defineTool({
         id: 'test.childStep',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: '子步骤',
         inputSchema: z.object({ value: z.number() }),
@@ -3090,6 +3120,7 @@ describe('budget warning reminder', () => {
     const execute = vi.fn(async () => ({}))
     const costly = defineTool({
       id: 'test.costly',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'costly',
       inputSchema: z.object({}),
@@ -3135,6 +3166,7 @@ describe('tool result model visibility', () => {
     const large = `${'汉'.repeat(10_000)}${'😀'.repeat(10_000)}${'x'.repeat(30_000)}`
     const blob = defineTool({
       id: 'test.blob',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'blob',
       inputSchema: z.object({}),
@@ -3224,6 +3256,7 @@ describe('tool result read-back', () => {
     registry.register(
       defineTool({
         id: 'test.blob',
+        ui: staticToolUI('other', '测试工具'),
         version: '1.0.0',
         description: 'blob',
         inputSchema: z.object({}),
@@ -3293,6 +3326,7 @@ describe('loop tool context snapshot', () => {
     const seen: unknown[] = []
     const snapshotTool = defineTool({
       id: 'test.snapshot',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'snapshot reader',
       inputSchema: z.object({}).strict(),
@@ -3328,4 +3362,109 @@ describe('loop tool context snapshot', () => {
     expect(outcome.status).toBe('completed')
     expect(seen).toEqual([snapshot])
   })
+})
+
+it('loads only searched extensions on the next turn and denies guessed calls in the search turn', async () => {
+  const registry = createToolRegistry()
+  const ids = Array.from({ length: 100 }, (_, index) => `mcp.test.lookup_${index}@1`)
+  let executions = 0
+  for (const id of ids) {
+    registry.register(
+      defineTool({
+        id,
+        ui: staticToolUI('other', `工具 · ${id}`),
+        version: '1',
+        description: `Look up ${id}`,
+        exposure: 'deferred',
+        inputSchema: z.object({ query: z.string().describe('x'.repeat(600)) }),
+        outputSchema: z.object({ ok: z.boolean() }),
+        sideEffect: 'read',
+        approval: 'never',
+        timeoutMs: 1000,
+        maxOutputBytes: 1024,
+        concurrency: 'safe',
+        execute: async () => {
+          executions++
+          return { ok: true }
+        }
+      })
+    )
+  }
+  const reply = (toolCalls: ProviderChatResult['toolCalls'] = []): ProviderChatResult => ({
+    text: toolCalls.length ? '' : '{"answer":42}',
+    toolCalls,
+    usage: null,
+    providerRequestId: null
+  })
+  const target = ids[73]!
+  const { gateway, calls } = gatewayOf([
+    reply([
+      { id: 'search', name: 'agent.tool_search', argumentsJson: JSON.stringify({ query: target }) },
+      { id: 'guess', name: target, argumentsJson: '{"query":"not yet exposed"}' }
+    ]),
+    reply([{ id: 'use', name: target, argumentsJson: '{"query":"allowed"}' }]),
+    reply()
+  ])
+  const { input, durable } = baseInput({
+    registry,
+    gateway,
+    definition: definition({ allowedTools: ids, limits: { contextBudgetTokens: 4000 } })
+  })
+  expect(await runLoop({ ...input, gateway })).toMatchObject({ status: 'completed' })
+  expect(calls[0]?.tools.map((tool) => tool.name)).toEqual(['agent.tool_search'])
+  expect(calls[1]?.tools.map((tool) => tool.name)).toContain(target)
+  expect(calls[1]?.tools.map((tool) => tool.name)).not.toContain(ids[0])
+  expect(executions).toBe(1)
+  expect(
+    durable.find(
+      (event) => event.kind === 'tool.result' && (event.payload as { callId: string }).callId === 'guess'
+    )?.payload
+  ).toMatchObject({ result: { ok: false, code: 'AGENT_TOOL_NOT_ALLOWED' } })
+})
+
+it('keeps a small extension catalog eagerly visible', async () => {
+  const registry = createToolRegistry()
+  registry.register(
+    defineTool({
+      id: 'custom.small',
+      ui: staticToolUI('other', '测试工具'),
+      version: '1',
+      description: 'Small',
+      exposure: 'deferred',
+      inputSchema: z.object({}),
+      outputSchema: z.object({}),
+      sideEffect: 'none',
+      approval: 'never',
+      timeoutMs: 1000,
+      maxOutputBytes: 1024,
+      concurrency: 'safe',
+      execute: async () => ({})
+    })
+  )
+  const { gateway, calls } = gatewayOf([
+    { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+  ])
+  const { input } = baseInput({
+    registry,
+    gateway,
+    definition: definition({ allowedTools: ['custom.small'] })
+  })
+  expect(await runLoop({ ...input, gateway })).toMatchObject({ status: 'completed' })
+  expect(calls[0]?.tools.map((tool) => tool.name)).toEqual(['custom.small'])
+})
+
+it('does not echo a guessed command into operation UI without a validated tool declaration', async () => {
+  const { gateway } = gatewayOf([
+    {
+      text: '',
+      toolCalls: [{ id: 'bad', name: 'bash.exec', argumentsJson: '{"command":"secret-command-token"}' }],
+      usage: null,
+      providerRequestId: null
+    },
+    { text: '{"answer":1}', toolCalls: [], usage: null, providerRequestId: null }
+  ])
+  const { input, durable } = baseInput({ gateway })
+  expect(await runLoop({ ...input, gateway })).toMatchObject({ status: 'completed' })
+  const operation = durable.find((event) => event.kind === 'operation.started')
+  expect(JSON.stringify(operation)).not.toContain('secret-command-token')
 })

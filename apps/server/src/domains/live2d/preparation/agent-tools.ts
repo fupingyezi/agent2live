@@ -5,7 +5,7 @@ import {
   live2dBoardGenerationSchema,
   type Live2DDocumentDto
 } from '@agent2live/contracts'
-import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
+import { staticToolUI, defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import type { Live2DDocumentService } from '../documents'
 import { LIVE2D_DOCUMENT_AGENT_SCOPE } from '../scope'
 
@@ -121,6 +121,7 @@ export function createPreparationBoardToolHandles(input: {
   })
   const generate = defineTool({
     id: LIVE2D_BOARD_GENERATE_TOOL_ID,
+    ui: staticToolUI('other', '生成角色板'),
     version: LIVE2D_PREPARATION_AGENT_TOOL_VERSION,
     description: '按冻结的角色板提示词生成单角色主视图与角色板参考图。',
     inputSchema: live2dBoardGenerateInputSchema,

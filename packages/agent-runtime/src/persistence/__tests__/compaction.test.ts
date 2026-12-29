@@ -1,3 +1,4 @@
+import { staticToolUI } from '../../operations/presentation'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
@@ -42,6 +43,7 @@ function definition(overrides: Partial<SingleAgentDefinition> = {}): SingleAgent
 function blobTool(): ToolHandle {
   return defineTool({
     id: 'test.blob',
+    ui: staticToolUI('other', '测试工具'),
     version: '1.0.0',
     description: '大结果',
     inputSchema: z.object({}),

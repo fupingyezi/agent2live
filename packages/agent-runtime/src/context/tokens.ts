@@ -45,12 +45,14 @@ export function estimateTokens(text: string): number {
   return Math.ceil(cjk / 1.6 + other / 4)
 }
 
-/** 历史消息的文本量估算：媒体引用按固定占位计入，与装配请求使用同一口径。 */
+/** 历史消息估算：工具调用参数也进入模型请求，媒体按尺寸或固定占位计入。 */
 export function estimateHistoryTokens(history: readonly AgentMessage[]): number {
   return history.reduce(
     (sum, message) =>
       sum +
       estimateTokens(message.text) +
+      (message.toolCalls?.length ? estimateTokens(JSON.stringify(message.toolCalls)) : 0) +
+      (message.toolCallId ? estimateTokens(message.toolCallId) : 0) +
       (message.images ?? []).reduce(
         (images, image) => images + mediaTokenEstimate(image.width, image.height),
         0

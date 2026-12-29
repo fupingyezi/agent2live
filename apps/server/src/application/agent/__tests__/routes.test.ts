@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type Database from 'better-sqlite3'
 import { newId } from '@agent2live/contracts'
 import {
+  staticToolUI,
   createAgentHarness,
   defineTool,
   type AgentDefinition,
@@ -33,6 +34,7 @@ afterEach(async () => {
 // deterministically without a provider; tool output is also the final payload.
 const echoTool = defineTool({
   id: 'test.echo',
+  ui: staticToolUI('other', '测试工具'),
   version: '1.0.0',
   description: 'returns a fixed result',
   inputSchema: z.object({}).strict(),

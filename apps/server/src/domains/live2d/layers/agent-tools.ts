@@ -41,6 +41,7 @@ import {
   type Live2DLayerDocumentState
 } from '@agent2live/contracts'
 import {
+  staticToolUI,
   AgentRuntimeError,
   defineTool,
   type ToolContext,
@@ -1036,6 +1037,7 @@ export async function inspectSelectionMask(
 function createCropLayerTool(input: LayerAgentToolDeps): ToolHandle {
   return defineTool({
     id: LAYER_CROP_TOOL_ID,
+    ui: staticToolUI('read', '裁剪图层'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '按可选区域裁剪目标图层的原生像素或预览图，返回可查看的裁剪资产与原始尺寸；region 使用图层本地坐标，传 operations 可裁剪候选新增或替换后的图层。',
@@ -1066,6 +1068,7 @@ function createCropLayerTool(input: LayerAgentToolDeps): ToolHandle {
 function createReferenceLayerTool(input: LayerAgentToolDeps): ToolHandle {
   return defineTool({
     id: LAYER_REFERENCE_TOOL_ID,
+    ui: staticToolUI('read', '查看原画参考'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description: '按可选区域裁剪分层用原画，返回可查看的原画参考资产与原始尺寸；只登记查看证据，不修改图层。',
     inputSchema: layerReferenceInputSchema,
@@ -1088,6 +1091,7 @@ function createReferenceLayerTool(input: LayerAgentToolDeps): ToolHandle {
 function createSplitByOcclusionTool(input: LayerAgentToolDeps): ToolHandle {
   return defineTool({
     id: LAYER_SPLIT_BY_OCCLUSION_TOOL_ID,
+    ui: staticToolUI('edit', '按遮挡拆分图层'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '沿参照物图层的不透明轮廓把目标图层拆成前片（a）与后片（b）两个同画布片段，可用生成补全资产填补被遮挡侧。',
@@ -1149,6 +1153,7 @@ export async function splitLayerByPathFromRun(
 function createSplitByPathTool(input: LayerAgentToolDeps): ToolHandle {
   return defineTool({
     id: LAYER_SPLIT_BY_PATH_TOOL_ID,
+    ui: staticToolUI('edit', '沿切分线拆分图层'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '按本次运行冻结的用户切分线把目标图层拆成前片（a）与后片（b）两个同画布片段；只接受 documentId 与 layerId，不接收坐标。',
@@ -1177,6 +1182,7 @@ function createSplitByPathTool(input: LayerAgentToolDeps): ToolHandle {
 function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
   const intersectMask = defineTool({
     id: LAYER_INTERSECT_MASK_TOOL_ID,
+    ui: staticToolUI('edit', '求交选区蒙版'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '把用户选区 mask 映射到目标图层本地坐标并与图层像素求交，返回目标图层尺寸的 mask 资产、包围盒与越界比例。',
@@ -1204,6 +1210,7 @@ function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly Too
 
   const splitByColor = defineTool({
     id: LAYER_SPLIT_BY_COLOR_TOOL_ID,
+    ui: staticToolUI('edit', '按颜色拆分图层'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '按选区内的感知色差或亮度把目标图层拆成两个同画布片段，返回可直接用于声明式操作的像素、预览与蒙版资产。',
@@ -1235,6 +1242,7 @@ function createLayerOperatorToolHandles(input: LayerAgentToolDeps): readonly Too
 function createLayerValidateTool(input: LayerAgentToolDeps): ToolHandle {
   return defineTool({
     id: LAYER_VALIDATE_TOOL_ID,
+    ui: staticToolUI('read', '校验图层操作'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '校验声明式图层操作是否可安全应用：返回 block（锁定层、资产、切分线、未知图层等阻断项）与 warning（目标范围外、文档质量提示）；不写文档、不落候选。',
@@ -1609,6 +1617,7 @@ function enforceFacialGenerateGuard(
 export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly ToolHandle[] {
   const readDocument = defineTool({
     id: LAYER_DOCUMENT_READ_TOOL_ID,
+    ui: staticToolUI('read', '查看文档'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '读取当前图层文档的图层索引、包围盒、锁定与可见性摘要，以及少量缩略图引用；传 operations 可查看套用候选操作后的候选状态。',
@@ -1625,6 +1634,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
 
   const inspectSelection = defineTool({
     id: LAYER_SELECTION_INSPECT_TOOL_ID,
+    ui: staticToolUI('read', '检查选区'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description: '检查文档坐标选区 mask 的尺寸、包围盒与覆盖率；mask 尺寸必须等于画布。',
     inputSchema: layerSelectionInspectInputSchema,
@@ -1640,6 +1650,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
 
   const locateLayer = defineTool({
     id: LAYER_LOCATE_TOOL_ID,
+    ui: staticToolUI('search', '定位图层'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '在原画上叠加目标图层包围盒与文档坐标选区遮罩，返回合成图以及选区落在目标层内外的比例；传 operations 可定位候选新增或移动后的图层。',
@@ -1747,6 +1758,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
 
   const generateAsset = defineTool({
     id: LAYER_ASSET_GENERATE_TOOL_ID,
+    ui: staticToolUI('other', '生成图层像素'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description: '为局部修补生成新的像素资产；外部生成需要用户逐次批准。',
     inputSchema: layerAssetGenerateInputSchema,
@@ -1784,6 +1796,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
 
   const boardList = defineTool({
     id: BOARD_LIST_TOOL_ID,
+    ui: staticToolUI('read', '查看角色板列表'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description: '列出本次运行冻结的角色板只读参考资产，可按 role 过滤；返回资产 id、文案与尺寸。',
     inputSchema: boardListInputSchema,
@@ -1799,6 +1812,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
 
   const boardView = defineTool({
     id: BOARD_VIEW_TOOL_ID,
+    ui: staticToolUI('read', '查看角色板'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '裁剪查看本次运行冻结的角色板参考资产并登记为本次运行可用的位图资产；可指定输出宽高以匹配新层包围盒。',
@@ -1821,6 +1835,7 @@ export function createLayerAgentToolHandles(input: LayerAgentToolDeps): readonly
 
   const facialPrepare = defineTool({
     id: LAYER_FACIAL_PREPARE_TOOL_ID,
+    ui: staticToolUI('read', '准备表情部件'),
     version: LIVE2D_LAYER_AGENT_TOOL_VERSION,
     description:
       '校验本次运行冻结的表情参考并准备可直接用于新图层的透明部件资产：合格的透明部件直接复用，同画布整脸参考可尝试提取线稿；不合格时返回仅作参考的原因。',

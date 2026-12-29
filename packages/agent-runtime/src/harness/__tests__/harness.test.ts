@@ -1,3 +1,4 @@
+import { staticToolUI } from '../../operations/presentation'
 import { describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -464,6 +465,7 @@ describe('createAgentHarness', () => {
     })
     const mcpTool = defineTool({
       id: 'mcp.test.echo@1',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'mcp echo',
       inputSchema: z.object({}),
@@ -1429,6 +1431,7 @@ describe('bounded session history', () => {
     ]
     const tool = defineTool({
       id: 'test.session.blob',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'large session result',
       inputSchema: z.object({}),
@@ -1592,6 +1595,7 @@ describe('tool invocation audit', () => {
     }
     const echoTool = defineTool({
       id: 'test.echo',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: '回显',
       inputSchema: z.object({ value: z.number() }),
@@ -1755,6 +1759,7 @@ function approvalGatewayOf(): AgentProviderGateway {
 function alwaysTool(onExecute: () => void = () => undefined) {
   return defineTool({
     id: 'test.always',
+    ui: staticToolUI('other', '测试工具'),
     version: '1.0.0',
     description: '需要审批的工具',
     inputSchema: z.object({ value: z.number() }),
@@ -2436,6 +2441,7 @@ describe('loop outcome mapping', () => {
   it('marks unknown side-effect outcomes without retrying', async () => {
     const slowTool = defineTool({
       id: 'test.slow',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'slow tool',
       inputSchema: z.object({}),
@@ -2486,6 +2492,7 @@ describe('loop outcome mapping', () => {
   it('maps a tool-reported timeout on an external effect to unknown_outcome', async () => {
     const timingOut = defineTool({
       id: 'test.tool_timeout',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'tool reports its own timeout',
       inputSchema: z.object({}),
@@ -3322,12 +3329,14 @@ describe('resume compaction continuity', () => {
     ...definition,
     id: 'test.compactionResume',
     allowedTools: ['test.blob'],
-    limits: { contextBudgetTokens: 1250 }
+    // 计入历史调用参数后仍保留四条最近结果；旧五条需要折叠。
+    limits: { contextBudgetTokens: 1375 }
   }
 
   function resumeBlobTool(): ToolHandle {
     return defineTool({
       id: 'test.blob',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: '大结果',
       inputSchema: z.object({ index: z.number() }),
@@ -3626,6 +3635,7 @@ describe('prepared tool call gate', () => {
     let executions = 0
     const guarded = defineTool({
       id: 'test.gate',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: '门禁工具',
       inputSchema: z.object({ value: z.number() }),
@@ -4729,6 +4739,7 @@ async function seedStartedInvocation(
 function readingTool(onExecute: () => void) {
   return defineTool({
     id: 'test.read',
+    ui: staticToolUI('other', '测试工具'),
     version: '1.0.0',
     description: '只读工具',
     inputSchema: z.object({ n: z.number() }),
@@ -4756,6 +4767,7 @@ describe('controlled resume of interrupted tool calls', () => {
   function sideEffectingTool(onExecute: () => void) {
     return defineTool({
       id: 'test.side.effecting',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: '有副作用工具',
       inputSchema: z.object({ n: z.number() }),
@@ -4878,6 +4890,7 @@ describe('controlled resume of interrupted tool calls', () => {
     let chatCalls = 0
     const failingReadTool = defineTool({
       id: 'test.read',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: '失败的只读工具',
       inputSchema: z.object({ n: z.number() }),
@@ -5023,6 +5036,7 @@ describe('host tool hooks', () => {
     const hook = { postExecute: vi.fn(async () => undefined) }
     const echo = defineTool({
       id: 'test.hook',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'hook',
       inputSchema: z.object({}),
@@ -5247,6 +5261,7 @@ describe('bounded session history trimming', () => {
 function diagnosticTool(): ToolHandle {
   return defineTool({
     id: 'test.diag',
+    ui: staticToolUI('other', '测试工具'),
     version: '1.0.0',
     description: 'diagnostic tool',
     inputSchema: z.object({}),

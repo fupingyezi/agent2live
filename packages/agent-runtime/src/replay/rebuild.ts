@@ -1,3 +1,4 @@
+export { recoverToolExposure } from './tool-exposure'
 import { hashCanonical } from '@agent2live/contracts'
 import { AgentRuntimeError } from '../agent/errors'
 import {
@@ -24,6 +25,8 @@ interface ReplayRequest {
   systemPromptVersion?: string
   contextHash: string
   outputContractHash?: string
+  toolNames?: string[]
+  toolCatalogHash?: string
 }
 
 interface ReplayState {
@@ -32,6 +35,8 @@ interface ReplayState {
   outstandingCalls: Set<string>
   /** 最近一条 user 消息的投影 hash；下一条 assistant 请求必须引用同一份上下文。 */
   lastUserContextHash: string | null
+  lastToolNames: string[] | null
+  toolCatalogHash: string | null
   /** 会话前缀的条数；压缩只作用于本事件流追加的消息。 */
   prefixLength: number
   /** 本事件流内每条 tool.result 的 seq；压缩事件按它核对被折叠结果的定位。 */
@@ -237,6 +242,12 @@ function compactionOf(payload: unknown, seq: number, state: ReplayState): string
   return callIds
 }
 
+function stringArrayOf(value: unknown, seq: number): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string'))
+    fail('FIELD_INVALID', seq, { field: 'toolNames' })
+  return value as string[]
+}
+
 function readRequest(value: unknown, seq: number): ReplayRequest {
   const body = recordOf(value)
   if (!body) fail('REQUEST_INVALID', seq)
@@ -252,6 +263,10 @@ function readRequest(value: unknown, seq: number): ReplayRequest {
     fail('REQUEST_INVALID', seq, { field: 'responseFormat' })
   }
   return {
+    ...(body.toolNames === undefined ? {} : { toolNames: stringArrayOf(body.toolNames, seq) }),
+    ...(body.toolCatalogHash === undefined
+      ? {}
+      : { toolCatalogHash: stringOf(body, 'toolCatalogHash', seq) }),
     connectionId: stringOf(body, 'connectionId', seq),
     modelId: stringOf(body, 'modelId', seq),
     maxTokens,
@@ -457,6 +472,10 @@ function appendEvent(state: ReplayState, event: PersistedAgentEvent): void {
     state.messages.push(user.message)
     state.origins.push(event.seq)
     state.lastUserContextHash = user.contextHash
+    const payload = recordOf(event.payload)
+    if (payload?.toolCatalog !== undefined) state.toolCatalogHash = hashCanonical(payload.toolCatalog)
+    state.lastToolNames =
+      payload?.toolNames === undefined ? null : stringArrayOf(payload.toolNames, event.seq)
     return
   }
   if (event.kind === 'assistant.message') {
@@ -519,6 +538,8 @@ function replayStateOf(initialHistory: AgentMessage[]): ReplayState {
     messages: [...initialHistory],
     outstandingCalls: new Set(),
     lastUserContextHash: null,
+    lastToolNames: null,
+    toolCatalogHash: null,
     prefixLength: initialHistory.length,
     toolResultSeqs: new Map(),
     assistantBySeq: new Map(),
@@ -599,6 +620,16 @@ function validateCompactionEvents(events: PersistedAgentEvent[], initialHistory:
   }
 }
 
+function requestMatchesContext(state: ReplayState, request: ReplayRequest): boolean {
+  return (
+    state.lastUserContextHash !== null &&
+    request.contextHash === state.lastUserContextHash &&
+    (request.toolNames === undefined ||
+      hashCanonical(request.toolNames) === hashCanonical(state.lastToolNames)) &&
+    (request.toolCatalogHash === undefined || request.toolCatalogHash === state.toolCatalogHash)
+  )
+}
+
 export function verifyReplay(
   events: PersistedAgentEvent[],
   initialHistory: AgentMessage[] = []
@@ -622,9 +653,7 @@ export function verifyReplay(
     const assistant = assistantOf(event.payload, event.seq)
     const request = readRequest(body.request, event.seq)
     // 投影承诺必须与紧邻的 user 事件一致：两者是同一份装配结果的两种持久记录。
-    if (state.lastUserContextHash === null || request.contextHash !== state.lastUserContextHash) {
-      return { ok: false, seq: event.seq }
-    }
+    if (!requestMatchesContext(state, request)) return { ok: false, seq: event.seq }
     const requestHash = stringOf(body, 'requestHash', event.seq)
     const toolSchemaHash = stringOf(body, 'toolSchemaHash', event.seq)
     const recomputed = hashCanonical({

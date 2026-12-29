@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { newId } from '@agent2live/contracts'
 import {
+  staticToolUI,
   createAgentHarness,
   defineTool,
   type AgentDefinition,
@@ -135,6 +136,7 @@ describe('agent layer static invariants', () => {
 // 工作流定义不调用 Provider，输出即最后一步的工具结果；模型定义用固定响应覆盖用量证据。
 const echoTool = defineTool({
   id: 'acceptance.echo',
+  ui: staticToolUI('other', '测试工具'),
   version: '1.0.0',
   description: 'returns a fixed result',
   inputSchema: z.object({}).strict(),

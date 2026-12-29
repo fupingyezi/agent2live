@@ -1,3 +1,4 @@
+import { staticToolUI } from '../operations/presentation'
 import { z } from 'zod'
 import { AgentRuntimeError } from '../agent/errors'
 import {
@@ -117,6 +118,7 @@ export function createSkillReadReferenceTool(
 ): ToolHandle {
   return defineTool({
     id: 'skill.read_reference',
+    ui: staticToolUI('read', '查看 Skill 参考'),
     version: '1.0.0',
     description: '读取已加载 Skill 中声明的参考文件；超出剩余上下文预算的尾部会被截断并标记。',
     inputSchema: skillReadReferenceInputSchema,
@@ -147,6 +149,7 @@ export function createSkillReadInstructionsTool(
 ): ToolHandle {
   return defineTool({
     id: 'skill.read_instructions',
+    ui: staticToolUI('read', '查看 Skill 指令'),
     version: '1.0.0',
     description: '读取已加载 Skill 的完整操作指令；在需要执行该 Skill 时调用。',
     inputSchema: skillReadInstructionsInputSchema,

@@ -187,6 +187,7 @@ function createHandle(input: {
   return defineTool({
     id: definition.modelName,
     version: MCP_TOOL_VERSION,
+    ...(!input.builtin ? { exposure: 'deferred' as const } : {}),
     description,
     inputSchema: converted.schema,
     outputSchema: z.unknown(),

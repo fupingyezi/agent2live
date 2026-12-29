@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AgentRuntimeError, defineTool, type ToolContext } from '@agent2live/agent-runtime'
+import { staticToolUI, AgentRuntimeError, defineTool, type ToolContext } from '@agent2live/agent-runtime'
 
 import { CALCULATOR_ID } from '../../platform/agent/tool-selection'
 
@@ -135,6 +135,7 @@ export const CORE_TOOLS = [
     handle: defineTool({
       ...readOnly,
       id: 'clock.now',
+      ui: staticToolUI('read', '查询时间'),
       description: '查询指定 IANA 时区的日期、星期和带时差的时间，默认使用对话时区。',
       inputSchema: z.object({ timezone: z.string().trim().min(1).max(64).optional() }).strict(),
       outputSchema: timeSchema,
@@ -166,6 +167,7 @@ export const CORE_TOOLS = [
     handle: defineTool({
       ...readOnly,
       id: 'system.get_context',
+      ui: staticToolUI('read', '读取系统上下文'),
       description: '查看当前时间、时区、系统语言区域和剩余上下文预算。',
       inputSchema: z.object({}).strict(),
       outputSchema: timeSchema.extend({

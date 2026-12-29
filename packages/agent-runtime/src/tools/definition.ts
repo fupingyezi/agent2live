@@ -4,7 +4,7 @@ import { zodToJsonSchema } from 'zod-to-json-schema'
 import type { AgentRuntimeError } from '../agent/errors'
 import type { Clock } from '../ports/runtime'
 import type { ToolScope } from '../policy/types'
-import type { ToolPresentationDeclaration, ToolUI } from '../operations/presentation'
+import type { ToolUI } from '../operations/presentation'
 
 export interface ToolContext {
   sessionId?: string
@@ -49,6 +49,8 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
   id: string
   version: string
   description: string
+  /** 可选扩展仅在上下文不足时延迟装入；默认常驻。 */
+  exposure?: 'deferred'
   inputSchema: z.ZodType<Input>
   outputSchema: z.ZodType<Output>
   parametersJson?: Record<string, unknown>
@@ -68,9 +70,8 @@ export interface ToolSpecification<Input = unknown, Output = unknown> {
    * 所以运行中产生的图只能靠这里回传；返回值里的 assetId 缺失会让该张图被跳过。
    */
   mediaOutputs?: (output: unknown) => ToolMediaOutput[]
-  /** 工具自有的展示语义；省略时 runtime 使用通用语义回退。 */
-  presentation?: ToolPresentationDeclaration
-  ui?: ToolUI<Input, Output>
+  /** 工具自有的展示语义，不读取未校验输入。 */
+  ui: ToolUI<Input, Output>
   resultKind?: ToolResultKind
   /** 把已通过 outputSchema 的工具输出投影为模型可见内容；省略时直接使用输出。 */
   projectContent?: (output: Output) => unknown

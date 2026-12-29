@@ -38,6 +38,15 @@ describe('autoCompactThresholdTokens', () => {
 })
 
 describe('estimateHistoryTokens', () => {
+  it('counts assistant tool-call names and serialized arguments in history', () => {
+    const calls = [
+      { id: 'call_1', name: 'custom.lookup', argumentsJson: JSON.stringify({ query: 'x'.repeat(1000) }) }
+    ]
+    expect(estimateHistoryTokens([{ role: 'assistant', text: '', toolCalls: calls }])).toBe(
+      estimateTokens(JSON.stringify(calls))
+    )
+  })
+
   it('counts CJK text above the legacy three-characters-per-token estimate', () => {
     expect(estimateTokens('你好世界')).toBe(3)
     expect(estimateTokens('abcdef')).toBe(2)
@@ -82,6 +91,6 @@ describe('estimateHistoryTokens', () => {
       { role: 'user', text: 'abc' },
       { role: 'tool', toolCallId: 'c1', text: 'abcdef' }
     ]
-    expect(estimateHistoryTokens(mixed)).toBe(3)
+    expect(estimateHistoryTokens(mixed)).toBe(4)
   })
 })

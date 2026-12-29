@@ -1,3 +1,4 @@
+import { staticToolUI } from '../operations/presentation'
 import { z } from 'zod'
 import { defineTool, type ToolHandle } from '../tools/definition'
 
@@ -44,6 +45,7 @@ export type SuspendForUser = (input: AskUserInput) => Promise<UserAnswers>
 export function createAskUserTool(suspend: SuspendForUser): ToolHandle {
   return defineTool({
     id: 'agent.ask_user',
+    ui: staticToolUI('other', '等待回答'),
     version: '1.0.0',
     description: '向本地操作者提出结构化问题并等待回答；不能替代审批。',
     inputSchema: askUserInputSchema,

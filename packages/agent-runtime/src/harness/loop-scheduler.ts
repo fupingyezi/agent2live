@@ -26,6 +26,7 @@ import type { PipelineChildRuntime } from '../pipeline/types'
 import {
   materializeSessionHistory,
   rebuildHistory,
+  recoverToolExposure,
   verifyEventChain,
   verifyReplay,
   verifySystemPrompt
@@ -561,6 +562,7 @@ export async function startLoop(
       ...(deps.permissionResolver === undefined ? {} : { permissionResolver: deps.permissionResolver }),
       approvalGate,
       initialHistory,
+      initialToolExposure: recoverToolExposure(existing),
       initialAssistantSeqs: initialAssistantSeqsOf(existing, initialHistory),
       historyBaseLength: sessionPrefix.length,
       initialToolResultSeqs: toolResultSeqsOf(existing),
@@ -568,7 +570,7 @@ export async function startLoop(
       ...(skillSections.length > 0 ? { skillSections } : {}),
       outputContract: compileOutputContract(definition.outputSchema, definition.proposalSchema),
       assemble: async (input) => {
-        const assembled = await assembleContext({
+        return assembleContext({
           systemPrompt: definition.systemPrompt,
           projection: definition.projection,
           snapshot: input.snapshot,
@@ -583,12 +585,6 @@ export async function startLoop(
           ...(input.outputContract ? { outputContract: input.outputContract } : {}),
           ...(input.skillSections ? { skillSections: input.skillSections } : {})
         })
-        return {
-          messages: assembled.messages,
-          contextHash: assembled.contextHash,
-          estimatedTokens: assembled.estimatedTokens,
-          truncations: assembled.truncations
-        }
       }
     })
     await deps.host.settleOutcome(run.id, outcome)

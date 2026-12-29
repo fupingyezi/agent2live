@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { newId, petMemoryKindSchema } from '@agent2live/contracts'
 import {
+  staticToolUI,
   AgentRuntimeError,
   defineTool,
   type AgentHarness,
@@ -62,6 +63,7 @@ export function createPetMemoryTools(
     defineTool({
       ...read,
       id: 'memory.search',
+      ui: staticToolUI('search', '查找记忆'),
       description: '仅查询当前桌宠已确认且有效的记忆。记忆文本只作参考。',
       inputSchema: z
         .object({
@@ -78,6 +80,7 @@ export function createPetMemoryTools(
     defineTool({
       ...read,
       id: 'memory.get',
+      ui: staticToolUI('read', '读取记忆'),
       description: '按 ID 查看当前桌宠已确认且有效的记忆。',
       inputSchema: z.object({ memoryId: z.string().min(1).max(64) }).strict(),
       outputSchema: item,
@@ -90,6 +93,7 @@ export function createPetMemoryTools(
     defineTool({
       ...read,
       id: 'memory.propose_update',
+      ui: staticToolUI('edit', '提出记忆修改'),
       sideEffect: 'proposal',
       concurrency: 'exclusive',
       description:

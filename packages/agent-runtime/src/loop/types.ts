@@ -1,6 +1,7 @@
 import type { AgentOutput } from '@agent2live/contracts'
 import type { AgentChunkBody } from '../events/chunks'
-import type { AgentMessage } from './messages'
+import type { AgentMessage, ProviderToolCall } from './messages'
+import type { RecoveredToolExposure } from '../tools/exposure'
 import type { AgentProviderCapabilities, AgentProviderGateway } from '../ports/provider'
 import type { Clock, MediaResolver } from '../ports/runtime'
 import type { ContextSection } from '../context/types'
@@ -71,6 +72,8 @@ export interface AgentState {
   capabilities?: AgentProviderCapabilities | null
   /** 恢复时从持久事件重建的历史；新 run 为空，循环从它继续累积。 */
   initialHistory?: AgentMessage[]
+  initialToolExposure?: RecoveredToolExposure
+  onToolResult?: (call: ProviderToolCall, result: unknown) => void
   /** 恢复时从事件重建的 assistant.message seq → 消息映射，供压缩定位。 */
   initialAssistantSeqs?: ReadonlyMap<number, AgentMessage>
   /** 会话前缀条数：步骤边界压缩只折叠本 run 追加的历史，前缀永远保持原样。 */

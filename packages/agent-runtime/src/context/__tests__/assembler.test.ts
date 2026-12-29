@@ -371,3 +371,37 @@ describe('assembleContext media estimation', () => {
     expect(result.messages[1]!.images).toHaveLength(2)
   })
 })
+
+it('attributes memory sections and reports potential duplicate history without charging twice', async () => {
+  const result = await assembleContext({
+    systemPrompt: 'sys',
+    projection: {
+      id: 'memory',
+      version: '1',
+      project: () => [
+        { id: 'long-term-memory', kind: 'summary', text: '- likes tea', diagnostic: { records: 1 } },
+        {
+          id: 'recent-messages',
+          kind: 'summary',
+          text: '- user: exact prior turn',
+          diagnostic: { records: 1, historyItems: [{ role: 'user', text: 'exact prior turn' }] }
+        }
+      ]
+    },
+    snapshot: {},
+    steers: [],
+    injected: [],
+    history: [{ role: 'user', text: 'exact prior turn' }],
+    budgetTokens: 5000,
+    media
+  })
+  expect(result.accounting?.sections).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 'long-term-memory', records: 1, estimatedTokens: expect.any(Number) }),
+      expect.objectContaining({ id: 'recent-messages', records: 1, potentialHistoryOverlap: 1 })
+    ])
+  )
+  const { systemTokens, userTokens, historyTokens, mediaTokens, toolTokens } = result.accounting!
+  expect(systemTokens + userTokens + historyTokens + mediaTokens + toolTokens).toBe(result.estimatedTokens)
+  expect(JSON.stringify(result.accounting)).not.toContain('exact prior turn')
+})

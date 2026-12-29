@@ -1,3 +1,4 @@
+import { staticToolUI } from '../operations/presentation'
 import { z } from 'zod'
 import { AgentRuntimeError } from '../agent/errors'
 import { AGENT_TOOL_CONTRACT_OUTPUT_LIMIT, defineTool, type ToolHandle } from './definition'
@@ -25,6 +26,7 @@ export interface ToolResultReader {
 export function createToolResultReadTool(reader: ToolResultReader): ToolHandle {
   return defineTool({
     id: 'agent.tool_result.read',
+    ui: staticToolUI('read', '读取工具结果'),
     version: '1.0.0',
     description: '按 callId 重新读取当前 Run 已持久化的完整工具结果。',
     inputSchema: toolResultReadInputSchema,

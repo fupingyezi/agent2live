@@ -1,7 +1,7 @@
 /** 立绘项目功能区的模型侧工具：按冻结的提示词与参考图生成候选图。 */
 import { z } from 'zod'
 import { artworkGenerationResultSchema, newId } from '@agent2live/contracts'
-import { AgentRuntimeError, defineTool, type ToolContext } from '@agent2live/agent-runtime'
+import { staticToolUI, AgentRuntimeError, defineTool, type ToolContext } from '@agent2live/agent-runtime'
 import { ProviderError } from '@agent2live/providers'
 import { ARTWORK_IMAGE_GENERATE_ID } from './agent-definitions'
 import { buildGenerationRequest, type PreparedGeneration } from '../generation-request'
@@ -30,6 +30,7 @@ export interface ArtworkImageGenerationToolDeps {
 export function createArtworkImageGenerationTool(input: ArtworkImageGenerationToolDeps) {
   return defineTool({
     id: ARTWORK_IMAGE_GENERATE_ID,
+    ui: staticToolUI('other', '生成图片'),
     version: '1.0.0',
     description: 'Generate artwork candidates from the frozen prompt and reference snapshot.',
     inputSchema: z.object({ generation: z.unknown() }).strict(),

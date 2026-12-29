@@ -6,7 +6,7 @@ import {
   type CustomToolDto,
   type CustomToolManifest
 } from '@agent2live/contracts'
-import { defineTool, type ToolHandle } from '@agent2live/agent-runtime'
+import { staticToolUI, defineTool, type ToolHandle } from '@agent2live/agent-runtime'
 import { AppError } from '../../platform/errors'
 import type { Clock } from '../../platform/services/clock'
 import type { SecretResolver } from '../../platform/services/secret-resolver'
@@ -228,8 +228,10 @@ export function createCustomToolService(options: CustomToolServiceOptions): Cust
       }
       return defineTool({
         id: `custom.${manifest.id}`,
+        ui: staticToolUI('other', `自定义工具 · ${manifest.id}`),
         version: manifest.version,
         description: manifest.description,
+        exposure: 'deferred',
         inputSchema: converted.schema,
         outputSchema: z.unknown(),
         parametersJson: converted.parametersJson,

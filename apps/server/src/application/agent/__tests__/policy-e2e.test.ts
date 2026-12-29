@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type Database from 'better-sqlite3'
 import { newId, type AgentRunStatus } from '@agent2live/contracts'
 import {
+  staticToolUI,
   createAgentHarness,
   defineTool,
   type AgentDefinition,
@@ -77,6 +78,7 @@ function setup(options: { permission?: 'allow' | 'ask' | 'deny' } = {}): E2ERunt
   }
   const guardedEcho = defineTool({
     id: 'test.guardedEcho',
+    ui: staticToolUI('other', '测试工具'),
     version: '1.0.0',
     description: 'scoped echo that requires approval',
     inputSchema: z.object({ value: z.number() }).strict(),
@@ -94,6 +96,7 @@ function setup(options: { permission?: 'allow' | 'ask' | 'deny' } = {}): E2ERunt
   })
   const networkEcho = defineTool({
     id: 'test.networkEcho',
+    ui: staticToolUI('other', '测试工具'),
     version: '1.0.0',
     description: 'network-capability echo',
     inputSchema: z.object({ value: z.number() }).strict(),

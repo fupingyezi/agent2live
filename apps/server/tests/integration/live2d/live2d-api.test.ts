@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createLive2DRigDocumentState, hashCanonical, type Live2DEditRunDto } from '@agent2live/contracts'
 import {
+  staticToolUI,
   defineTool,
   type AgentDefinition,
   type AgentRunRecord,
@@ -255,6 +256,7 @@ function proposalDefinition(): AgentDefinition {
 function proposalTool(): ToolHandle {
   return defineTool({
     id: PROPOSAL_TOOL_ID,
+    ui: staticToolUI('other', '测试工具'),
     version: PROPOSAL_DEFINITION_VERSION,
     description: 'returns a deterministic preparation candidate for the requested document',
     inputSchema: z.object({ documentId: z.string().min(1) }).strict(),

@@ -1,3 +1,4 @@
+import { staticToolUI } from '../../operations/presentation'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { emptyAgentSessionState, hashCanonical, type AgentRunStatus } from '@agent2live/contracts'
@@ -96,6 +97,7 @@ const slowWriteDefinition: AgentDefinition = {
 
 const writeTool = defineTool({
   id: 'test.lease.write',
+  ui: staticToolUI('other', '测试工具'),
   version: '1.0.0',
   description: '写入',
   inputSchema: z.object({}),
@@ -112,6 +114,7 @@ const writeTool = defineTool({
 function slowWriteTool(onExecute: () => void) {
   return defineTool({
     id: 'test.lease.slow',
+    ui: staticToolUI('other', '测试工具'),
     version: '1.0.0',
     description: '慢速副作用工具',
     inputSchema: z.object({}),

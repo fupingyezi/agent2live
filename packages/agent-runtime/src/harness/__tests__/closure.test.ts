@@ -1,3 +1,4 @@
+import { staticToolUI } from '../../operations/presentation'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { emptyAgentSessionState, hashCanonical, sha256Hex, type AgentRunStatus } from '@agent2live/contracts'
@@ -337,6 +338,7 @@ function setup(
   }
   const echoTool = defineTool({
     id: 'fixture.echo',
+    ui: staticToolUI('other', '测试工具'),
     version: '1.0.0',
     description: '回显输入',
     inputSchema: z.object({ value: z.string() }),

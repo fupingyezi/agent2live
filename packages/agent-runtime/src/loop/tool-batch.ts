@@ -11,7 +11,7 @@ import {
   type AgentOperationPatch
 } from '../operations/model'
 import type { ApprovalResult } from '../interaction/approval'
-import { operationPresentation, safeToolView } from '../operations/presentation'
+import { genericToolView, safeToolView } from '../operations/presentation'
 import { applyCompaction, compactedToolResultText } from '../persistence/compaction'
 import {
   AGENT_TOOL_OUTPUT_LIMIT,
@@ -124,12 +124,13 @@ function toolResultMessage(call: ProviderToolCall, result: unknown): AgentMessag
  */
 async function emitToolResult(
   input: AgentState,
-  callId: string,
+  call: ProviderToolCall,
   result: unknown,
   toolResultSeqs?: Map<string, number>
 ): Promise<void> {
-  await input.emitter.emit({ kind: 'tool.result', callId, result })
-  toolResultSeqs?.set(callId, input.emitter.state().lastSeq)
+  await input.emitter.emit({ kind: 'tool.result', callId: call.id, result })
+  toolResultSeqs?.set(call.id, input.emitter.state().lastSeq)
+  input.onToolResult?.(call, result)
 }
 
 type ToolDenial = { ok: false; code: string; detail: string | null }
@@ -447,7 +448,7 @@ function operationForCall(
   const valid = spec?.inputSchema.safeParse(parsedInput)
   const presentation =
     (valid?.success && spec?.ui ? safeToolView(() => spec.ui!.pending(valid.data)) : undefined) ??
-    operationPresentation(call.name, parsedInput, 'pending', spec?.presentation)
+    genericToolView(spec?.id)
   return createAgentOperation({
     id: call.id,
     runId: input.runId,
@@ -618,7 +619,7 @@ export async function recordSlot(
       },
       'finished'
     )
-    await emitToolResult(input, slot.call.id, slot.result, toolResultSeqs)
+    await emitToolResult(input, slot.call, slot.result, toolResultSeqs)
     pushToolResultMessage(input, history, slot.call, slot.result, toolResultSeqs)
     return null
   }
@@ -641,7 +642,7 @@ export async function recordSlot(
   const result = outcome.ok
     ? { ok: true, output: outcome.output }
     : { ok: false, code: outcome.code, detail: outcome.detail ?? null }
-  await emitToolResult(input, slot.call.id, result, toolResultSeqs)
+  await emitToolResult(input, slot.call, result, toolResultSeqs)
   pushToolResultMessage(input, history, slot.call, result, toolResultSeqs)
   return outcome
 }
@@ -673,7 +674,7 @@ async function settleCancelledSlot(
     },
     'finished'
   )
-  await emitToolResult(input, slot.call.id, result, toolResultSeqs)
+  await emitToolResult(input, slot.call, result, toolResultSeqs)
   pushToolResultMessage(input, history, slot.call, result, toolResultSeqs)
 }
 

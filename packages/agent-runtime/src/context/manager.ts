@@ -1,7 +1,7 @@
 import { AgentRuntimeError } from '../agent/errors'
 import { type AgentMessage, type AgentUsage } from '../loop/messages'
 import { type AgentProviderCapabilities } from '../ports/provider'
-import { type ContextSection, type ContextTruncation } from './types'
+import { type ContextAccounting, type ContextSection, type ContextTruncation } from './types'
 import { type NonPipelineAgentDefinition } from '../agent/definitions'
 import type { ChunkEmitter } from '../events/emitter'
 import type { RunBudget } from '../loop/step-budget'
@@ -36,6 +36,7 @@ export interface AssembledLoopContext {
   messages: AgentMessage[]
   contextHash: string
   estimatedTokens: number
+  accounting?: ContextAccounting
   truncations: ContextTruncation[]
 }
 
@@ -78,6 +79,7 @@ export interface ContextManager {
   readonly strategyName: CompactionStrategyName
   compactAtStep(toolTokens?: number): Promise<{ ok: true } | { ok: false; code: string }>
   assembleStep(input: ContextStepInput): Promise<ContextStepResult>
+  availableToolTokens(input: ContextStepInput): Promise<number>
   compactAfterOverflow(): Promise<{ ok: true } | { ok: false; code: string }>
   observeUsage(usage: AgentUsage | null, estimatedTokens: number): void
   calibrationRatio(): number
@@ -186,7 +188,13 @@ async function attemptAssemble(runtime: ManagerRuntime, input: ContextStepInput)
     const assembled = await runtime.options.assemble(params)
     return {
       kind: 'ok',
-      assembled: { ...assembled, estimatedTokens: assembled.estimatedTokens + (input.toolTokens ?? 0) }
+      assembled: {
+        ...assembled,
+        estimatedTokens: assembled.estimatedTokens + (input.toolTokens ?? 0),
+        ...(assembled.accounting
+          ? { accounting: { ...assembled.accounting, toolTokens: input.toolTokens ?? 0 } }
+          : {})
+      }
     }
   } catch (error) {
     if (error instanceof AgentRuntimeError && error.code === 'CONTEXT_BUDGET_EXCEEDED') {
@@ -283,7 +291,20 @@ export function createContextManager(options: ContextManagerOptions): ContextMan
       runtime.toolTokens = toolTokens
       return compactAtStepOf(runtime)
     },
-    assembleStep: (input) => assembleStepOf(runtime, input),
+    assembleStep: (input) => {
+      runtime.toolTokens = input.toolTokens ?? 0
+      return assembleStepOf(runtime, input)
+    },
+    async availableToolTokens(input) {
+      const baseline = await attemptAssemble(runtime, { ...input, toolTokens: 0 })
+      return baseline.kind === 'ok'
+        ? Math.max(
+            0,
+            runtime.calibrator.effectiveBudget(options.messageBudgetTokens) -
+              baseline.assembled.estimatedTokens
+          )
+        : 0
+    },
     compactAfterOverflow: () => compactAfterOverflowOf(runtime),
     observeUsage(usage, estimatedTokens) {
       runtime.calibrator.observe(estimatedTokens, usage?.inputTokens ?? null)

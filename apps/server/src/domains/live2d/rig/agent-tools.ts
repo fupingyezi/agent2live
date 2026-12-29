@@ -8,7 +8,7 @@ import {
   rigValidateResultSchema,
   type RigOperation
 } from '@agent2live/contracts'
-import { defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
+import { staticToolUI, defineTool, type ToolHandle, type ToolScope } from '@agent2live/agent-runtime'
 import { AppError } from '../../../platform/errors'
 import type { AssetService } from '../../../platform/services/assets'
 import type { Live2DDocumentService } from '../documents'
@@ -154,6 +154,7 @@ function rigDocumentScope(
 function createRigValidateTool(input: RigAgentToolDeps): ToolHandle {
   return defineTool({
     id: RIG_VALIDATE_TOOL_ID,
+    ui: staticToolUI('read', '校验绑定操作'),
     version: LIVE2D_RIG_AGENT_TOOL_VERSION,
     description:
       '校验类型化绑定操作是否可应用：返回 block（非法范围、重复 id、未知图层、父链环、AI 修改 binder state 等）与 warning（目标部件范围外、文档质量提示）；不写文档、不落候选。',
@@ -209,6 +210,7 @@ function createRigValidateTool(input: RigAgentToolDeps): ToolHandle {
 export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly ToolHandle[] {
   const readState = defineTool({
     id: RIG_READ_STATE_TOOL_ID,
+    ui: staticToolUI('read', '查看绑定'),
     version: LIVE2D_RIG_AGENT_TOOL_VERSION,
     description: '读取绑定工程的参数、网格位置、父变形器、部件与图层兼容性。',
     inputSchema: rigReadStateInputSchema,
@@ -231,6 +233,7 @@ export function createRigAgentToolHandles(input: RigAgentToolDeps): readonly Too
   // 预览只读隔离工程，既不创建候选也不写绑定文档，因此不需要审批。
   const previewProposals = defineTool({
     id: RIG_PREVIEW_PROPOSALS_TOOL_ID,
+    ui: staticToolUI('read', '预览绑定改动'),
     version: LIVE2D_RIG_AGENT_TOOL_VERSION,
     description: '在隔离 PSD2Live 工程中渲染绑定操作的前后预览并登记图片资产。',
     inputSchema: rigPreviewProposalsInputSchema,

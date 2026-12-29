@@ -1,3 +1,4 @@
+import { staticToolUI } from '../../operations/presentation'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { defineTool } from '../definition'
@@ -9,6 +10,7 @@ describe('createToolRegistry host hooks', () => {
     const postExecute = vi.fn(async () => undefined)
     const tool = defineTool({
       id: 'test.hooked',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'hooked',
       inputSchema: z.object({}),

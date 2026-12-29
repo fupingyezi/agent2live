@@ -11,6 +11,8 @@ export const HARNESS_BUILTIN_TOOL_IDS = [
   'artifact.read',
   /** 定义有业务工具时自动注入，白名单只负责业务工具授权。 */
   'agent.tool_result.read',
+  /** 仅上下文不足时由模型循环注入。 */
+  'agent.tool_search',
   /** 有可等待信号时注册；模型提问依赖它而不是普通工具调用。 */
   'agent.ask_user',
   /** 绑定 Skill 且白名单声明时注册。 */

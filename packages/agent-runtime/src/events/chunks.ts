@@ -1,3 +1,5 @@
+import type { ContextAccounting } from '../context/types'
+import type { ToolIdentity } from '../tools/search'
 import type { AgentOperation } from '../operations/model'
 import type { LoadedSkill, SkillRejectionReason } from '../skills/types'
 import type { ContextTruncation } from '../context/types'
@@ -72,6 +74,14 @@ export type AgentChunkBody =
       message: { text: string; images: Array<{ assetId: string; mimeType: string; hash: string }> }
       source: 'input' | 'steer' | 'inject' | 'repair' | 'tool'
       contextHash: string
+      /** 当前完整授权目录只在第一步持久化，后续请求保留实际装入名称。 */
+      toolCatalog?: ToolIdentity[]
+      toolNames?: string[]
+      contextAccounting?: ContextAccounting & {
+        inputBudget: number
+        visibleTools: number
+        deferredTools: number
+      }
       /** 写入时固化的用户可见输入正文；会话投影只读该字段，不再回查宿主上下文。 */
       userText?: string
       /** true 表示这条消息携带本步装配上下文，下一条 user 消息会替换它。 */
@@ -102,6 +112,8 @@ export type AgentChunkBody =
         systemPromptVersion?: string
         contextHash: string
         outputContractHash?: string
+        toolNames?: string[]
+        toolCatalogHash?: string
       }
     }
   | {

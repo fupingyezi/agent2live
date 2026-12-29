@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type Database from 'better-sqlite3'
 import { hashCanonical, isTerminalRunStatus, newId, type AgentRunStatus } from '@agent2live/contracts'
 import {
+  staticToolUI,
   LEASE_TTL_MS,
   chainEventHash,
   createAgentHarness,
@@ -446,6 +447,7 @@ function blockingTool(id: string, sideEffect: ToolSideEffect) {
   const state = { started: false }
   const handle = defineTool({
     id,
+    ui: staticToolUI('other', `工具 · ${id}`),
     version: '1.0.0',
     description: 'blocks until the run is aborted',
     inputSchema: z.object({}).strict(),
@@ -471,6 +473,7 @@ function blockingTool(id: string, sideEffect: ToolSideEffect) {
 function approvalTool(id: string): ToolHandle {
   return defineTool({
     id,
+    ui: staticToolUI('other', `工具 · ${id}`),
     version: '1.0.0',
     description: 'requires a decision',
     inputSchema: z.object({}).strict(),
@@ -1526,6 +1529,7 @@ describe('replay continuity on restart', () => {
     const calls: ProviderChatInput[] = []
     const readTool = defineTool({
       id: 'test.restart.read',
+      ui: staticToolUI('other', '测试工具'),
       version: '1.0.0',
       description: 'read tool',
       inputSchema: z.object({ n: z.number() }),

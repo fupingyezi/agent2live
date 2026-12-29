@@ -1,3 +1,4 @@
+import { staticToolUI } from '../../operations/presentation'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import type { AgentRunStatus } from '@agent2live/contracts'
@@ -59,6 +60,7 @@ function thrown(fn: () => unknown): unknown {
 function tool(id: string, sideEffect: ToolSideEffect): ToolHandle {
   return defineTool({
     id,
+    ui: staticToolUI('other', `工具 · ${id}`),
     version: '1.0.0',
     description: id,
     inputSchema: z.object({}),

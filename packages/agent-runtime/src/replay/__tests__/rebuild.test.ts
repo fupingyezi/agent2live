@@ -570,3 +570,38 @@ describe('context.assistant_compacted replay', () => {
     })
   })
 })
+
+describe('tool exposure replay', () => {
+  it('recovers only successful authorized search results from durable events, independent of compacted history', () => {
+    const identity = { name: 'custom.one', version: '1', schemaHash: 'a'.repeat(64) }
+    const unknown = { name: 'custom.new', version: '1', schemaHash: 'b'.repeat(64) }
+    const events = [
+      {
+        seq: 1,
+        kind: 'user.message',
+        payload: { toolCatalog: [identity], toolNames: ['agent.tool_search'] }
+      },
+      { seq: 2, kind: 'assistant.message', payload: { toolCalls: [{ id: 's', name: 'agent.tool_search' }] } },
+      {
+        seq: 3,
+        kind: 'tool.result',
+        payload: {
+          callId: 's',
+          result: {
+            ok: true,
+            output: {
+              matches: [
+                { ...identity, source: 'custom', description: 'one' },
+                { ...unknown, source: 'custom', description: 'not authorized' }
+              ],
+              unavailable: [],
+              message: 'found'
+            }
+          }
+        }
+      },
+      { seq: 4, kind: 'context.compacted', payload: {} }
+    ] as unknown as PersistedAgentEvent[]
+    expect(rebuildModule.recoverToolExposure(events)).toEqual({ catalog: [identity], selected: [identity] })
+  })
+})

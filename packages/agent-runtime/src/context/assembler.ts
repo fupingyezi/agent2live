@@ -1,7 +1,12 @@
 import { hashCanonical } from '@agent2live/contracts'
 import { AgentRuntimeError } from '../agent/errors'
 import { type AgentImagePart, type AgentMessage } from '../loop/messages'
-import { type ContextProjection, type ContextSection, type ContextTruncation } from './types'
+import {
+  type ContextAccounting,
+  type ContextProjection,
+  type ContextSection,
+  type ContextTruncation
+} from './types'
 import { type MediaResolver } from '../ports/runtime'
 import type { CompiledOutputContract } from '../output/contract'
 import { estimateHistoryTokens, estimateTokens, mediaTokenEstimate } from './tokens'
@@ -76,6 +81,7 @@ export interface AssembledContext {
   contextHash: string
   truncations: ContextTruncation[]
   estimatedTokens: number
+  accounting: ContextAccounting
 }
 
 function renderSections(sections: ContextSection[]): string {
@@ -132,7 +138,31 @@ async function resolveSectionMedia(
   return { entries, truncations }
 }
 
-export async function assembleContext(input: AssembleInput): Promise<AssembledContext> {
+/** 仅比较已渲染的内容，不记录正文或候选指纹；命中是潜在重复而非源身份相等。 */
+function sectionAccounting(
+  sections: ContextSection[],
+  history: AgentMessage[]
+): ContextAccounting['sections'] {
+  return sections.map((section) => {
+    const diagnostic = section.diagnostic
+    const potentialHistoryOverlap = diagnostic?.historyItems?.filter((item) =>
+      history.some(
+        (message) =>
+          message.role === item.role &&
+          (message.text.trim() === item.text.trim() ||
+            (item.text.length >= 8 && message.text.includes(item.text)))
+      )
+    ).length
+    return {
+      id: section.id,
+      estimatedTokens: estimateTokens(renderSections([section])),
+      ...(diagnostic === undefined ? {} : { records: diagnostic.records }),
+      ...(potentialHistoryOverlap === undefined ? {} : { potentialHistoryOverlap })
+    }
+  })
+}
+
+function renderInputSections(input: AssembleInput) {
   const projected = input.projection
     ? (input.projectionCache?.sections(input.projection, input.snapshot, input.steers, input.injected) ??
       input.projection.project({ snapshot: input.snapshot, steers: input.steers, injected: input.injected }))
@@ -157,6 +187,11 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
   }
   const userText = parts.filter((part) => part.length > 0).join('\n\n')
 
+  return { sections, userText }
+}
+
+export async function assembleContext(input: AssembleInput): Promise<AssembledContext> {
+  const { sections, userText } = renderInputSections(input)
   const systemTokens = estimateTokens(input.systemPrompt)
   const userTokens = estimateTokens(userText)
   const historyTokens = estimateHistoryTokens(input.history)
@@ -241,6 +276,14 @@ export async function assembleContext(input: AssembleInput): Promise<AssembledCo
     messages: [{ role: 'system', text: input.systemPrompt }, userMessage, ...input.history],
     contextHash,
     truncations,
-    estimatedTokens: total()
+    estimatedTokens: total(),
+    accounting: {
+      systemTokens,
+      userTokens,
+      historyTokens,
+      mediaTokens,
+      toolTokens: 0,
+      sections: sectionAccounting(sections, input.history)
+    }
   }
 }

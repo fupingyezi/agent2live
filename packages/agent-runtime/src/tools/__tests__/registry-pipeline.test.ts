@@ -1,3 +1,4 @@
+import { staticToolUI } from '../../operations/presentation'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { hashCanonical } from '@agent2live/contracts'
@@ -24,6 +25,7 @@ function toolOf(
 ) {
   return defineTool({
     id,
+    ui: staticToolUI('other', `工具 · ${id}`),
     version: '1.0.0',
     description: id,
     inputSchema: z.object({}),

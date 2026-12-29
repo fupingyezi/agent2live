@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { hashCanonical, sha256Hex, type ProviderModelSelection } from '@agent2live/contracts'
 import {
+  staticToolUI,
   defineTool,
   type AgentBaseVerifier,
   type AgentDefinition,
@@ -67,6 +68,7 @@ function fakeSandbox(): SandboxBackend {
 function fakeDomainTool(id = 'test.domain.tool'): ToolHandle {
   return defineTool({
     id,
+    ui: staticToolUI('other', `工具 · ${id}`),
     version: '1.0.0',
     description: 'domain tool',
     inputSchema: z.object({}),
@@ -1161,6 +1163,7 @@ describe('createAgentRuntime domain composition', () => {
 
 const appErrorTool = defineTool({
   id: 'test.apperror.tool',
+  ui: staticToolUI('other', '测试工具'),
   version: '1.0.0',
   description: 'throws a host AppError',
   inputSchema: z.object({}),
