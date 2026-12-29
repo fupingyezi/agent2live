@@ -46,6 +46,7 @@
 - [ADR 0014：Agent 编排采用运行时 Pipeline](./decisions/0014-agent-pipeline-orchestration.md)
 - [ADR 0015：Live2D 模型按来源立绘线绑定并在桌宠端显式更新](./decisions/0015-live2d-model-update.md)
 - [ADR 0016：Live2D 图层与绑定优化采用单 Agent 工具循环](./decisions/0016-live2d-single-agent-workflows.md)
+- [ADR 0017：Agent 受限 Bash 执行](./decisions/0017-restricted-shell-sandbox.md)
 
 ### 版本、契约与 API
 

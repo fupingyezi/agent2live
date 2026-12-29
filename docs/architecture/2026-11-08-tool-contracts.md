@@ -1,6 +1,6 @@
 # agent2live 工具初步定义 v1
 
-> 状态：设计基线（2026-11-08 初步定义，2026-12-13 按代码修订）
+> 状态：设计基线（2026-11-08 初步定义，2026-12-29 按代码修订）
 > 日期：2026-11-26
 > 对应架构：[agent2live 技术方案 v1.7](./2026-11-06-idea-to-desktop-pet.md)
 > 数据模型：[数据模型 v1](./2026-11-08-data-model.md)  
@@ -36,6 +36,46 @@
   projectContent → postExecute → finalizeContent → result）；完成守卫
   `HarnessDeps.completionGuard` 在最终输出前执行。
 
+### 0.1 包边界和扩展入口
+
+- `packages/contracts` 只定义跨进程、跨包和持久化数据的形状及 Schema，例如 Operation DTO、审批类别和 ToolSetting。具体助手支持哪些工具功能由 Server 从定义白名单派生，不能在契约包维护第二份业务选择表。
+- `packages/agent-runtime` 负责 AgentState、工具句柄、授权执行、MCP/Skill 的统一装入、上下文预算、事件和审批生命周期。不得依赖 Server 或 OS 沙箱实现，Registry 属于包内实现，不作为业务接口导出。
+- `apps/server/src/application/tools/base/index.ts` 是宿主基础工具的统一出口，`platform/agent/tool-selection.ts` 定义常驻和功能 ID 分组。业务定义选择组或明确的子集；运行时装配前应用设置、scope、权限及资源前提。
+- `apps/server/src/application/sandbox` 保留脚本 DTO、脚本草稿、runner、输入资产授权、证据校验和入库。通用 `packages/sandbox-runtime` 只管理操作系统的隔离 profile、进程、环境和私有目录；Agent runtime 的 Bash 工具通过注入的 ShellExecutor 执行。
+- `ToolUI` 必填，声明 pending/success/failure 及可选 progress，内容由校验后的输入输出投影。详细审批由 `approvalReview` 与 `approvalPreview` 声明，预览失效时禁止批准；桌面主进程协调可见窗口对同一待审项的展示，但实际审批授权仍由 Server 决定。
+- Tool schema 计入上下文预算；1% 是延迟工具目录和 Skill 提示目录的软目标，而非所有常驻工具的硬限制。服务不可用时不构造相关运行期工具，模型只看到实际注册且授权的工具。
+
+### 0.2 最小扩展示例
+
+**新增常驻工具**：在宿主基础工具列表中增加具备稳定 ID/版本的 Tool，并在 `CORE_TOOL_IDS` 中加入同一个 ID（如果不需要所有 core 消费者获得该工具，则由业务显式选择）。
+
+```ts
+const greeting = defineTool({
+  id: 'utility.greeting',
+  version: '1.0.0',
+  description: '生成简短问候',
+  inputSchema: z.object({ name: z.string().min(1).max(40) }).strict(),
+  outputSchema: z.object({ text: z.string() }).strict(),
+  ui: staticToolUI('read', '生成问候'),
+  sideEffect: 'none',
+  approval: 'never',
+  concurrency: 'safe',
+  timeoutMs: 1000,
+  maxOutputBytes: 2048,
+  execute: async ({ name }) => ({ text: `你好，${name}` })
+})
+```
+
+**新增设置功能**：在 ToolSetting 的 feature 枚举及 `TOOL_IDS_BY_FEATURE` 增加同名功能，注册真实工具工厂，声明其 capability、默认值、资源前提与禁用原因。将功能 ID 组加入支持它的业务定义，设置页组合由 Server 派生；不在 contracts 中维护助手支持矩阵。持久化约束变更需追加迁移。
+
+**只选择基础组的子集**：例如图层助手只需要计算器和已有脚本工具：
+
+```ts
+allowedTools: [CALCULATOR_ID, ...TOOL_IDS_BY_FEATURE.sandbox]
+```
+
+此列表仅代表声明范围：脚本实际装入还需开关、commands 权限与 OS 探测通过。MCP 绑定和 Skill 授权同样由实际装配核对。验证新增工具时用模拟 Provider 捕获真实请求，并测试关闭、撤权、重复 ID 及无效输入。
+
 下文 §4–§12 的工具 ID 是产品目录草案，未全部注册；实现以本节与实际定义的 `allowedTools`
 和 `mcpServers` 为准。§10 Memory 工具和 §11 Agent 控制工具属于后续阶段，当前通过 REST 或
 Harness 内置工具提供的能力已在本节列出。
@@ -43,7 +83,7 @@ Harness 内置工具提供的能力已在本节列出。
 ## 1. 工具设计原则
 
 1. 工具 id 保持稳定，版本是独立字段；输入输出 Schema 随版本冻结，Agent 只能看到当前启用的版本。
-2. 工具不接收任意绝对路径、shell 命令或 shell 片段。
+2. 默认工具不接收任意绝对路径或 shell 命令；唯一 Bash 入口遵循 [ADR 0017](../decisions/0017-restricted-shell-sandbox.md) 的独立开关、逐次审批及 OS 隔离。
 3. 读工具、候选工具和提交工具分开；提交工具不能在一次模型推理中替代人工确认。
 4. 所有写工具必须接收 `baseVersionId`、`baseStateHash` 或 `If-Match` 语义。
 5. 大结果写 Artifact/Blob，只把摘要、ID、hash 和小型结构化结果返回模型。

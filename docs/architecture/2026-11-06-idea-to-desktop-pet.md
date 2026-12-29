@@ -3675,7 +3675,8 @@ packages/
     src/prompt/            PromptSpec、引用与建议 Schema
     src/live2d/            Live2D 文档、操作与外部工具契约
   logging/                 Pino 封装、trace context、redaction
-  agent-runtime/           唯一 Agent Harness、loop、tools、sandbox、skills
+  agent-runtime/           唯一 Agent Harness、AgentState、tools、skills；注入 ShellExecutor
+  sandbox-runtime/         OS 隔离、Node/Shell 进程及私有目录生命周期
   providers/               Chat/Image Provider Adapter 与 mock
   live2d-runtime/          Cubism 封装与绑定页探针
   ui-kit/                  无业务语义组件与设计 token
