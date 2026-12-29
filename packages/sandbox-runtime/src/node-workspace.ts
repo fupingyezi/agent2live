@@ -1,7 +1,9 @@
 import { lstat, mkdir, realpath, readdir } from 'node:fs/promises'
 import { rmdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { removeTree } from './cleanup'
+import { canCollectExecution } from './execution-lease'
+import { acquireWorkspaceLease, ensurePrivateDirectory, withIdleWorkspaceLease } from './workspace-lease'
 
 export interface NodeSandboxDirs {
   input: string
@@ -33,43 +35,29 @@ function keepRuns(): boolean {
   return process.env.AGENT2LIVE_SANDBOX_KEEP_RUNS === '1'
 }
 
-async function ensurePrivateDirectory(path: string): Promise<void> {
+function tryRemoveEmpty(path: string): void {
   try {
-    await mkdir(path, { mode: 0o700 })
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    rmdirSync(path)
+  } catch {
+    // Non-empty or concurrently removed directories are retained.
   }
-  const info = await lstat(path)
-  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o077) !== 0)
-    throw new Error('unsafe sandbox directory')
 }
 
-const activeParents = new Map<string, number>()
-const garbageCollections = new Map<string, Promise<void>>()
-
-function retain(parent: string): void {
-  activeParents.set(parent, (activeParents.get(parent) ?? 0) + 1)
-}
-
-function release(parent: string): void {
-  const remaining = (activeParents.get(parent) ?? 1) - 1
-  if (remaining > 0) activeParents.set(parent, remaining)
-  else activeParents.delete(parent)
-}
-
-function removeEmptyParents(root: string): void {
-  const parent = dirname(root)
-  if (activeParents.has(parent)) return
-  let current = parent
-  for (let depth = 0; depth < 2; depth++) {
-    if ([...activeParents.keys()].some((path) => dirname(path) === current)) return
-    try {
-      rmdirSync(current)
-    } catch {
-      return
-    }
-    current = dirname(current)
+async function safeEntries(root: string) {
+  try {
+    const info = await lstat(root)
+    if (!info.isDirectory() || info.isSymbolicLink()) return []
+    return await readdir(root, { withFileTypes: true })
+  } catch {
+    return []
   }
+}
+
+async function pruneEmptyParents(root: string): Promise<void> {
+  for (const entry of await safeEntries(root)) {
+    if (entry.isDirectory()) tryRemoveEmpty(join(root, entry.name))
+  }
+  tryRemoveEmpty(root)
 }
 
 /** The callback owns only the newly created workspace; it remains open until verification/ingestion finishes. */
@@ -83,9 +71,7 @@ export async function withNodeSandboxWorkspace<T>(
   if (validateNodeSandboxPath(base, runId, callId)) throw new Error('unsafe sandbox directory')
   const sandbox = join(base, 'sandbox')
   const parent = join(sandbox, runId)
-  // GC and lease acquisition share the canonical root. Register the lease before any further I/O.
-  while (garbageCollections.has(base)) await garbageCollections.get(base)
-  retain(parent)
+  const release = await acquireWorkspaceLease(base)
   const root = join(parent, callId)
   let owned = false
   try {
@@ -104,15 +90,21 @@ export async function withNodeSandboxWorkspace<T>(
     for (const dir of Object.values(dirs)) await mkdir(dir, { mode: 0o700 })
     return await work({ root, dirs })
   } finally {
-    if (owned && !keepRuns()) {
+    if (owned && !keepRuns() && canCollectExecution(root)) {
       try {
         await removeTree(root)
       } catch {
         // 保留残留目录，不能改写已经确定的执行结果。
       }
     }
-    release(parent)
-    if (owned && !keepRuns()) removeEmptyParents(root)
+    await release()
+    if (owned && !keepRuns()) {
+      try {
+        await withIdleWorkspaceLease(base, () => pruneEmptyParents(sandbox))
+      } catch {
+        // Leave empty parents for startup collection when lease acquisition fails.
+      }
+    }
   }
 }
 
@@ -125,39 +117,32 @@ export async function collectNodeSandboxGarbage(dataDir: string): Promise<void> 
   } catch {
     return
   }
-  const existing = garbageCollections.get(base)
-  if (existing) return existing
-  const collection = collectInactiveRoots(join(base, 'sandbox'))
-  garbageCollections.set(base, collection)
   try {
-    await collection
-  } finally {
-    garbageCollections.delete(base)
+    await withIdleWorkspaceLease(base, () => collectInactiveRoots(join(base, 'sandbox')))
+  } catch {
+    // Unsafe or unavailable lease storage must not permit uncoordinated deletion.
+  }
+}
+
+async function removeInactiveCall(path: string, isDirectory: boolean): Promise<void> {
+  try {
+    if (!isDirectory || canCollectExecution(path)) await removeTree(path)
+  } catch {
+    // Leave a failed or still-active workspace for the next startup collection.
   }
 }
 
 async function collectInactiveRoots(root: string): Promise<void> {
-  let entries
-  try {
-    const info = await lstat(root)
-    if (!info.isDirectory() || info.isSymbolicLink()) return
-    entries = await readdir(root, { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const entry of entries) {
+  for (const entry of await safeEntries(root)) {
     const path = join(root, entry.name)
-    if (activeParents.has(path)) continue
-    try {
-      await removeTree(path)
-    } catch {
-      // 单个残留目录清不掉时保留，下次启动重试。
+    if (!entry.isDirectory()) {
+      await removeInactiveCall(path, false)
+      continue
     }
+    for (const call of await safeEntries(path)) {
+      await removeInactiveCall(join(path, call.name), call.isDirectory())
+    }
+    tryRemoveEmpty(path)
   }
-  if ([...activeParents.keys()].some((path) => dirname(path) === root)) return
-  try {
-    rmdirSync(root)
-  } catch {
-    // 仍有内容或已被删除。
-  }
+  tryRemoveEmpty(root)
 }

@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path'
 import { buildNodeArgs, buildSandboxProfile, deriveSandboxProfileVersion } from './platform/darwin'
 import { killProcessGroup, waitForChild, MAX_LOG_BYTES } from './process'
 import type { NodeSandboxWorkspace } from './node-workspace'
+import { beginExecutionLease } from './execution-lease'
 
 export const MAX_HEAP_MB = 512
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
@@ -365,11 +366,30 @@ export async function executeNodeSandbox(
   }
 ) {
   const invocation = buildNodeSandboxInvocation(input)
+  const lease = beginExecutionLease(input.workspace.root)
   let child: ChildProcess
   try {
     child = (input.spawnImpl ?? spawn)(invocation.executable, invocation.args, invocation.options)
   } catch {
+    lease.release()
     throw new NodeSandboxSpawnError()
   }
-  return waitForChild(child, input.timeoutMs, input.signal, input.watch)
+  const outcome = waitForChild(child, input.timeoutMs, input.signal, input.watch)
+  try {
+    lease.record(child.pid)
+  } catch {
+    killProcessGroup(child)
+    await outcome.catch(() => undefined)
+    throw new NodeSandboxSpawnError()
+  }
+  try {
+    const result = await outcome
+    // The restricted profile forbids child processes; close is the end of this execution.
+    lease.release()
+    return result
+  } catch (error) {
+    if (child.pid === undefined) lease.release()
+    else killProcessGroup(child)
+    throw error
+  }
 }
