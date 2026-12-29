@@ -1,20 +1,6 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import type { spawn } from 'node:child_process'
 import type Database from 'better-sqlite3'
-import {
-  accessSync,
-  constants as fsConstants,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  writeFileSync
-} from 'node:fs'
-import { chmod, lstat, readdir, rm, rmdir } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 import {
@@ -37,27 +23,29 @@ import {
 import { sha256Hex } from '@agent2live/contracts'
 import type { AssetService } from '../../platform/services/assets'
 import {
-  buildNodeArgs,
-  buildSandboxProfile,
+  collectNodeSandboxGarbage,
+  withNodeSandboxWorkspace,
+  validateNodeSandboxPath,
+  resolveNodeRuntime,
+  resolveExtraReadPaths,
+  probeNodeSandbox,
+  unavailableNodeSandbox,
+  realpathIfExists,
   deriveSandboxProfileVersion,
-  killProcessGroup,
-  waitForChild,
-  removeTree,
-  MAX_LOG_BYTES
+  writeNodeSandboxProfile,
+  executeNodeSandbox,
+  NodeSandboxSpawnError,
+  type NodeSandboxDirs
 } from '@agent2live/sandbox-runtime'
-export { MAX_LOG_BYTES } from '@agent2live/sandbox-runtime'
+export { MAX_LOG_BYTES, MAX_HEAP_MB } from '@agent2live/sandbox-runtime'
 import { RUNNER_SOURCE, RUNNER_VERSION } from './runner-source'
 
 export const MAX_OUTPUT_FILES = SANDBOX_MAX_OUTPUT_FILES
 export const MAX_OUTPUT_BYTES = SANDBOX_MAX_TOTAL_BYTES
 export const MAX_OUTPUT_FILE_BYTES = SANDBOX_MAX_OUTPUT_FILE_BYTES
-export const MAX_HEAP_MB = 512
 export const DEFAULT_TIMEOUT_MS = SANDBOX_TIMEOUT_MS
 
-const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 const SANDBOX_RUNNER_MODEL_REF = 'sandbox-runner'
-const PROBE_CACHE_MS = 60_000
-const PROBE_TIMEOUT_MS = 15_000
 const LIMIT_WATCHDOG_MS = 500
 export const SANDBOX_STDERR_PREVIEW_BYTES = 2048
 // result.json 位于脚本可写的 evidence 目录；先限制读取大小，避免脚本用巨型 JSON 在宿主解析前耗尽内存。
@@ -101,14 +89,6 @@ const sandboxEvidenceSchema = z
 type SandboxEvidence = z.infer<typeof sandboxEvidenceSchema>
 type SandboxEvidenceOutput = SandboxEvidence['outputs'][number]
 
-interface RunDirs {
-  input: string
-  script: string
-  runtime: string
-  output: string
-  evidence: string
-}
-
 interface VerifiedOutput {
   name: string
   mediaType: SandboxMediaType
@@ -119,11 +99,6 @@ interface VerifiedOutput {
 interface InputHash {
   name: string
   sha256: string
-}
-
-interface NodeRuntime {
-  path: string
-  electronAsNode: boolean
 }
 
 export interface SandboxManagerDeps {
@@ -154,27 +129,44 @@ class SandboxFailure extends Error {
   }
 }
 
+/** 将进程退出、取消及目录限制转换为宿主业务错误，只有成功才能进入证据入库。 */
+function requireSuccessfulExecution(
+  outcome: Awaited<ReturnType<typeof executeNodeSandbox>>,
+  signal: AbortSignal,
+  dirs: NodeSandboxDirs
+): void {
+  if (outcome.termination === 'limit') {
+    throw new SandboxFailure('SANDBOX_LIMIT_EXCEEDED', outcome.limitDetail ?? 'tree_limits', 'limit_exceeded')
+  }
+  if (outcome.termination === 'timeout') {
+    throw new SandboxFailure('SANDBOX_TIMEOUT', 'timeout', 'timeout')
+  }
+  if (outcome.termination === 'abort') {
+    throw new SandboxFailure('SANDBOX_SCRIPT_FAILED', 'aborted', 'failed')
+  }
+  // runner 的自截止先于宿主定时器触发时以 124 退出；与宿主超时同语义。
+  if (outcome.exitCode === 124 && outcome.signal === null) {
+    throw new SandboxFailure('SANDBOX_TIMEOUT', 'runner_deadline', 'timeout')
+  }
+  if (outcome.exitCode !== 0 || outcome.signal !== null) {
+    const detail =
+      outcome.signal !== null ? `signal:${outcome.signal}` : `exit:${outcome.exitCode ?? 'unknown'}`
+    throw new SandboxFailure('SANDBOX_SCRIPT_FAILED', detail, 'failed')
+  }
+  // close 与 abort 可能在同一轮事件循环到达；写入证据前再确认一次取消。
+  if (signal.aborted) {
+    throw new SandboxFailure('SANDBOX_SCRIPT_FAILED', 'aborted', 'failed')
+  }
+  const treeViolation = treeLimitViolation(dirs)
+  if (treeViolation !== null) {
+    throw new SandboxFailure('SANDBOX_LIMIT_EXCEEDED', treeViolation, 'limit_exceeded')
+  }
+}
+
 class TreeLimit extends Error {
   constructor(readonly detail: string) {
     super(detail)
     this.name = 'TreeLimit'
-  }
-}
-
-function realpathIfExists(path: string): string {
-  try {
-    return realpathSync(path)
-  } catch {
-    return path
-  }
-}
-
-function isExecutable(path: string): boolean {
-  try {
-    accessSync(path, fsConstants.X_OK)
-    return true
-  } catch {
-    return false
   }
 }
 
@@ -184,53 +176,6 @@ function isErrno(error: unknown, code: string): boolean {
 
 function isForeignKeyConstraint(error: unknown): boolean {
   return error instanceof Error && (error as { code?: unknown }).code === 'SQLITE_CONSTRAINT_FOREIGNKEY'
-}
-
-function resolveNodeRuntime(deps: {
-  nodePath?: string
-  runtime?: { nodePath: string; electronAsNode: boolean }
-}): NodeRuntime {
-  if (deps.runtime !== undefined) {
-    return {
-      path: realpathIfExists(deps.runtime.nodePath),
-      electronAsNode: deps.runtime.electronAsNode
-    }
-  }
-  if (deps.nodePath !== undefined && deps.nodePath.length > 0) {
-    return { path: realpathIfExists(deps.nodePath), electronAsNode: false }
-  }
-  const fromEnv = process.env.AGENT2LIVE_SANDBOX_NODE
-  if (fromEnv !== undefined && fromEnv.length > 0) {
-    return { path: realpathIfExists(fromEnv), electronAsNode: false }
-  }
-  const electron = typeof (process.versions as { electron?: unknown }).electron === 'string'
-  return { path: realpathIfExists(process.execPath), electronAsNode: electron }
-}
-
-/**
- * Electron 的 Helper 位于 Electron.app/Contents/Frameworks/Electron Helper.app/...；
- * 真正的 dyld 读取根是最外层 .app 的 Contents/Frameworks。逐级向上取第一个存在的候选，
- * 避免依赖固定的目录层级。
- */
-function electronFrameworkRoot(execPath: string): string | null {
-  let cursor = dirname(realpathIfExists(execPath))
-  for (let depth = 0; depth < 8; depth += 1) {
-    const candidate = join(cursor, 'Contents', 'Frameworks')
-    if (existsSync(candidate)) return realpathIfExists(candidate)
-    const parent = dirname(cursor)
-    if (parent === cursor) break
-    cursor = parent
-  }
-  return null
-}
-
-function resolveExtraReadPaths(runtime: NodeRuntime): { paths: string[]; reason: string | null } {
-  if (!runtime.electronAsNode) return { paths: [], reason: null }
-  const framework = electronFrameworkRoot(runtime.path)
-  if (framework === null) return { paths: [], reason: 'electron framework root is missing' }
-  // Node 的 --allow-fs-read 以逗号分隔多个根，路径中的逗号会扩大授权范围。
-  if (framework.includes(',')) return { paths: [], reason: 'sandbox read root contains a comma' }
-  return { paths: [framework], reason: null }
 }
 
 function clampTimeout(value: number): number {
@@ -246,196 +191,6 @@ function resolveRunnerDeadline(override: number | undefined, timeoutMs: number):
 
 function isDotSegment(name: string): boolean {
   return name === '.' || name === '..'
-}
-
-function isUnsafePathSegment(value: string): boolean {
-  return (
-    value.length === 0 ||
-    isDotSegment(value) ||
-    value.includes('/') ||
-    value.includes('\\') ||
-    value.includes('\0')
-  )
-}
-
-function unavailable(reason: string, runtime?: NodeRuntime): SandboxAvailability {
-  const runtimeVersion = process.versions.node
-  return {
-    available: false,
-    backend: 'unavailable',
-    profileVersion: deriveSandboxProfileVersion({
-      electronAsNode: runtime?.electronAsNode ?? false,
-      nodeVersion: runtimeVersion
-    }),
-    runtimeVersion,
-    reason
-  }
-}
-
-function sanitizeDiagnostic(text: string): string {
-  const cleaned = text
-    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-  return cleaned.slice(0, 500)
-}
-
-function probeFailure(base: string, diagnostic: string): string {
-  const tail = sanitizeDiagnostic(diagnostic)
-  return tail.length > 0 ? `${base}: ${tail}` : base
-}
-
-interface ProbeOutcome {
-  code: number | null
-  signal: NodeJS.Signals | null
-  stdout: string
-  stderr: string
-}
-
-async function runProbeChild(
-  spawnImpl: typeof spawn,
-  args: string[],
-  cwd: string,
-  env: Record<string, string>
-): Promise<ProbeOutcome> {
-  return new Promise((resolvePromise) => {
-    let child: ChildProcess
-    try {
-      child = spawnImpl(SANDBOX_EXEC, args, {
-        detached: true,
-        env,
-        cwd,
-        stdio: ['ignore', 'pipe', 'pipe']
-      })
-    } catch {
-      resolvePromise({ code: null, signal: null, stdout: '', stderr: 'spawn failed' })
-      return
-    }
-    let stdout = ''
-    let stderr = ''
-    let settled = false
-    let timer: NodeJS.Timeout | null = null
-    const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
-      if (settled) return
-      settled = true
-      if (timer !== null) clearTimeout(timer)
-      resolvePromise({ code, signal, stdout, stderr })
-    }
-    timer = setTimeout(() => {
-      killProcessGroup(child)
-    }, PROBE_TIMEOUT_MS)
-    child.stdout?.on('data', (chunk: Buffer | string) => {
-      if (stdout.length < MAX_LOG_BYTES) stdout += chunk.toString()
-    })
-    child.stderr?.on('data', (chunk: Buffer | string) => {
-      if (stderr.length < MAX_LOG_BYTES) stderr += chunk.toString()
-    })
-    child.on('close', (code, signal) => finish(code, signal))
-    child.on('error', (error) => {
-      if (stderr.length === 0) stderr = error instanceof Error ? error.message : String(error)
-      finish(null, null)
-    })
-  })
-}
-
-async function probeOnce(
-  runtime: NodeRuntime,
-  platform: NodeJS.Platform,
-  spawnImpl: typeof spawn
-): Promise<SandboxAvailability> {
-  if (platform !== 'darwin') return unavailable(`platform ${platform} is not darwin`, runtime)
-  if (runtime.path.includes(',')) {
-    return unavailable('sandbox node path contains a comma', runtime)
-  }
-  if (!isExecutable(SANDBOX_EXEC)) return unavailable('sandbox-exec is not executable', runtime)
-  if (!existsSync(runtime.path)) return unavailable('sandbox node runtime is missing', runtime)
-  const extra = resolveExtraReadPaths(runtime)
-  if (extra.reason !== null) return unavailable(extra.reason, runtime)
-  const base = realpathIfExists(tmpdir())
-  let root: string | null = null
-  try {
-    root = mkdtempSync(join(base, 'a2l-sandbox-probe-'))
-    if (root.includes(',')) return unavailable('sandbox probe path contains a comma', runtime)
-    const dirs = {
-      input: join(root, 'input'),
-      script: join(root, 'script'),
-      runtime: join(root, 'runtime'),
-      output: join(root, 'output'),
-      evidence: join(root, 'evidence')
-    }
-    for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 })
-    writeFileSync(
-      join(root, 'profile.sbpl'),
-      buildSandboxProfile({
-        runRoot: root,
-        nodePath: runtime.path,
-        extraReadPaths: extra.paths
-      })
-    )
-    const env: Record<string, string> = {
-      PATH: '/usr/bin:/bin',
-      HOME: root,
-      TMPDIR: dirs.output,
-      A2L_RUN_ROOT: root
-    }
-    if (runtime.electronAsNode) env.ELECTRON_RUN_AS_NODE = '1'
-    const argsFor = (entry: string): string[] => [
-      '-f',
-      join(root!, 'profile.sbpl'),
-      runtime.path,
-      ...buildNodeArgs({
-        runRoot: root!,
-        maxOldSpaceMb: MAX_HEAP_MB,
-        extraReadPaths: extra.paths
-      }),
-      entry
-    ]
-    const smokeEntry = join(dirs.script, 'main.mjs')
-    writeFileSync(smokeEntry, "process.stdout.write('ok ' + process.versions.node + '\\n')\n")
-    const smoke = await runProbeChild(spawnImpl, argsFor(smokeEntry), root, env)
-    const version = /^ok (\S+)/.exec(smoke.stdout.trim())
-    if (smoke.code !== 0 || version === null) {
-      return unavailable(probeFailure('sandbox smoke test failed', smoke.stderr), runtime)
-    }
-    const runtimeVersion = version[1]!
-    const violationEntry = join(dirs.script, 'violation.cjs')
-    writeFileSync(violationEntry, "require('node:fs').readFileSync('/etc/passwd')\n")
-    const violation = await runProbeChild(spawnImpl, argsFor(violationEntry), root, env)
-    // 探测子进程必须以非零状态或信号结束才算被拒绝；null 退出可能只是启动失败。
-    const denied = violation.signal !== null || (violation.code !== null && violation.code !== 0)
-    if (!denied) {
-      return unavailable(probeFailure('sandbox isolation probe was not denied', violation.stderr), runtime)
-    }
-    return {
-      available: true,
-      backend: 'macos-sandbox-exec',
-      profileVersion: deriveSandboxProfileVersion({
-        electronAsNode: runtime.electronAsNode,
-        nodeVersion: runtimeVersion
-      }),
-      runtimeVersion
-    }
-  } catch {
-    return unavailable('sandbox probe failed', runtime)
-  } finally {
-    if (root !== null) rmSync(root, { recursive: true, force: true })
-  }
-}
-
-const probeCache = new Map<string, { at: number; value: SandboxAvailability }>()
-
-async function defaultProbe(
-  runtime: NodeRuntime,
-  platform: NodeJS.Platform,
-  spawnImpl: typeof spawn
-): Promise<SandboxAvailability> {
-  const key = `${platform}:${runtime.path}:${runtime.electronAsNode ? 'electron' : 'node'}`
-  const cached = probeCache.get(key)
-  const now = Date.now()
-  if (cached !== undefined && now - cached.at < PROBE_CACHE_MS) return cached.value
-  const value = await probeOnce(runtime, platform, spawnImpl)
-  probeCache.set(key, { at: now, value })
-  return value
 }
 
 function readEvidence(path: string): SandboxEvidence {
@@ -499,7 +254,7 @@ function walkFiles(root: string, visit: (path: string, size: number) => void): v
  * output 与 evidence 都是脚本可写区域：output 计文件数与单文件上限，两棵树合计计总字节，
  * result.json 另有 1MiB 上限。任何无法读取的目录都按超限失败，避免脚本用权限位逃避统计。
  */
-function treeLimitViolation(dirs: RunDirs): string | null {
+function treeLimitViolation(dirs: NodeSandboxDirs): string | null {
   let outputFiles = 0
   let outputBytes = 0
   let evidenceBytes = 0
@@ -588,41 +343,6 @@ function verifyOutputs(outputs: SandboxEvidenceOutput[], outputDir: string): Ver
   return verified
 }
 
-async function removeEmptyParents(runRoot: string): Promise<void> {
-  let current = dirname(runRoot)
-  // 只回收 <dataDir>/sandbox/<runId> 与空的 sandbox 根；继续向上会碰到业务数据。
-  for (let depth = 0; depth < 2; depth += 1) {
-    try {
-      await rmdir(current)
-    } catch {
-      return
-    }
-    current = dirname(current)
-  }
-}
-
-async function collectSandboxGarbage(dataDir: string): Promise<void> {
-  const root = join(dataDir, 'sandbox')
-  let entries
-  try {
-    entries = await readdir(root, { withFileTypes: true })
-  } catch {
-    return
-  }
-  for (const entry of entries) {
-    try {
-      await removeTree(join(root, entry.name))
-    } catch {
-      // 单个残留目录清不掉时保留，下一次启动再试。
-    }
-  }
-  try {
-    await rmdir(root)
-  } catch {
-    // 仍有内容或已被删除。
-  }
-}
-
 function authorizedAsset(value: unknown, id: string): boolean {
   if (typeof value !== 'object' || !value) return false
   return Object.entries(value).some(([key, item]) =>
@@ -700,25 +420,6 @@ async function stageInputFiles(
   return hashes
 }
 
-function sandboxChildEnv(input: {
-  runtime: NodeRuntime
-  canonicalRoot: string
-  outputDir: string
-  entry: string
-  deadlineMs: number
-}): Record<string, string> {
-  const env: Record<string, string> = {
-    PATH: '/usr/bin:/bin',
-    HOME: input.canonicalRoot,
-    TMPDIR: input.outputDir,
-    A2L_RUN_ROOT: input.canonicalRoot,
-    A2L_ENTRY: input.entry,
-    A2L_DEADLINE_MS: String(input.deadlineMs)
-  }
-  if (input.runtime.electronAsNode) env.ELECTRON_RUN_AS_NODE = '1'
-  return env
-}
-
 function sandboxFailureResult(input: {
   code: string
   detail: string
@@ -742,15 +443,11 @@ function sandboxFailureResult(input: {
 
 export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBackend {
   const platform = deps.platform ?? process.platform
-  const spawnImpl = deps.spawnImpl ?? spawn
   let garbageCollection: Promise<void> | null = null
 
   function ensureStartupGc(): Promise<void> {
     if (garbageCollection === null) {
-      garbageCollection =
-        process.env.AGENT2LIVE_SANDBOX_KEEP_RUNS === '1'
-          ? Promise.resolve()
-          : collectSandboxGarbage(deps.dataDir)
+      garbageCollection = collectNodeSandboxGarbage(deps.dataDir)
     }
     return garbageCollection
   }
@@ -758,12 +455,12 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
   async function availability(): Promise<SandboxAvailability> {
     const runtime = resolveNodeRuntime(deps)
     await ensureStartupGc()
-    if (platform !== 'darwin') return unavailable(`platform ${platform} is not darwin`, runtime)
+    if (platform !== 'darwin') return unavailableNodeSandbox(`platform ${platform} is not darwin`, runtime)
     try {
       if (deps.probe !== undefined) return await deps.probe()
-      return await defaultProbe(runtime, platform, spawnImpl)
+      return await probeNodeSandbox(runtime, platform, deps.spawnImpl)
     } catch {
-      return unavailable('sandbox probe failed', runtime)
+      return unavailableNodeSandbox('sandbox probe failed', runtime)
     }
   }
 
@@ -854,7 +551,6 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
     const runtime = resolveNodeRuntime(deps)
     const scriptHash = sha256Hex(input.script.source)
     let sandboxRunId: string | null = null
-    let runRoot: string | null = null
     let backend = platform === 'darwin' ? 'macos-sandbox-exec' : 'unavailable'
     let profileVersion = deriveSandboxProfileVersion({
       electronAsNode: runtime.electronAsNode,
@@ -912,12 +608,9 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
         throw new SandboxFailure('SANDBOX_PROFILE_INVALID', 'node_path', 'failed')
       }
       const baseDir = realpathIfExists(deps.dataDir)
-      if (isUnsafePathSegment(input.runId) || isUnsafePathSegment(sandboxRunId)) {
-        throw new SandboxFailure('SANDBOX_PROFILE_INVALID', 'run_id', 'failed')
-      }
-      const composedRoot = join(baseDir, 'sandbox', input.runId, sandboxRunId)
-      if (composedRoot.includes(',')) {
-        throw new SandboxFailure('SANDBOX_PROFILE_INVALID', 'run_root', 'failed')
+      const invalidPath = validateNodeSandboxPath(baseDir, input.runId, sandboxRunId)
+      if (invalidPath !== null) {
+        throw new SandboxFailure('SANDBOX_PROFILE_INVALID', invalidPath, 'failed')
       }
       const state = await availability()
       backend = state.backend
@@ -935,135 +628,69 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
       }
       const timeoutMs = clampTimeout(input.timeoutMs)
 
-      runRoot = composedRoot
-      mkdirSync(composedRoot, { recursive: true, mode: 0o700 })
-      // Node 的 permission 模型会 realpath 入口与各根；符号链接祖先会让受限读取越过允许的子路径。
-      const canonicalRoot = realpathSync(composedRoot)
-      if (canonicalRoot.includes(',')) {
-        throw new SandboxFailure('SANDBOX_PROFILE_INVALID', 'run_root', 'failed')
-      }
-      runRoot = canonicalRoot
-      const dirs: RunDirs = {
-        input: join(canonicalRoot, 'input'),
-        script: join(canonicalRoot, 'script'),
-        runtime: join(canonicalRoot, 'runtime'),
-        output: join(canonicalRoot, 'output'),
-        evidence: join(canonicalRoot, 'evidence')
-      }
-      for (const dir of Object.values(dirs)) mkdirSync(dir, { recursive: true, mode: 0o700 })
-      // 当前 profile 只暂存 runner；A2 的脚本只依赖 Node 内建模块，宿主库暂不进入沙箱读根。
-      let profile: string
-      try {
-        profile = buildSandboxProfile({
-          runRoot: canonicalRoot,
-          nodePath: runtime.path,
-          extraReadPaths: extraReadPaths.paths
+      const callId = sandboxRunId
+      return await withNodeSandboxWorkspace(baseDir, input.runId, callId, async (workspace) => {
+        const { dirs } = workspace
+        try {
+          writeNodeSandboxProfile(workspace, runtime, extraReadPaths.paths)
+        } catch {
+          throw new SandboxFailure('SANDBOX_PROFILE_INVALID', 'profile', 'failed')
+        }
+        inputHashes = await stageInputFiles(deps, input, dirs.input)
+        const scriptName = input.script.language === 'typescript' ? 'main.ts' : 'main.js'
+        const entry = join(dirs.script, scriptName)
+        writeFileSync(entry, input.script.source)
+        writeFileSync(join(dirs.runtime, 'runner.mjs'), RUNNER_SOURCE)
+        if (input.signal.aborted) {
+          throw new SandboxFailure('SANDBOX_SCRIPT_FAILED', 'aborted', 'failed')
+        }
+
+        const deadlineMs = resolveRunnerDeadline(deps.runnerDeadlineMs, timeoutMs)
+        const outcome = await executeNodeSandbox({
+          workspace,
+          runtime,
+          extraReadPaths: extraReadPaths.paths,
+          entry,
+          deadlineMs,
+          timeoutMs,
+          ...(deps.spawnImpl ? { spawnImpl: deps.spawnImpl } : {}),
+          signal: input.signal,
+          watch: { intervalMs: LIMIT_WATCHDOG_MS, check: () => treeLimitViolation(dirs) }
         })
-      } catch {
-        throw new SandboxFailure('SANDBOX_PROFILE_INVALID', 'profile', 'failed')
-      }
-      writeFileSync(join(canonicalRoot, 'profile.sbpl'), profile)
-      inputHashes = await stageInputFiles(deps, input, dirs.input)
-      const scriptName = input.script.language === 'typescript' ? 'main.ts' : 'main.js'
-      const entry = join(dirs.script, scriptName)
-      writeFileSync(entry, input.script.source)
-      writeFileSync(join(dirs.runtime, 'runner.mjs'), RUNNER_SOURCE)
-      if (input.signal.aborted) {
-        throw new SandboxFailure('SANDBOX_SCRIPT_FAILED', 'aborted', 'failed')
-      }
+        exitCode = outcome.exitCode
+        exitSignal = outcome.signal
+        stdoutDigest = outcome.stdout.digest()
+        stderrDigest = outcome.stderr.digest()
+        stderrPreview = outcome.stderr.preview(SANDBOX_STDERR_PREVIEW_BYTES)
+        requireSuccessfulExecution(outcome, input.signal, dirs)
 
-      const deadlineMs = resolveRunnerDeadline(deps.runnerDeadlineMs, timeoutMs)
-      const env = sandboxChildEnv({
-        runtime,
-        canonicalRoot,
-        outputDir: dirs.output,
-        entry,
-        deadlineMs
-      })
-
-      let child: ChildProcess
-      try {
-        child = spawnImpl(
-          SANDBOX_EXEC,
-          [
-            '-f',
-            join(canonicalRoot, 'profile.sbpl'),
-            runtime.path,
-            ...buildNodeArgs({
-              runRoot: canonicalRoot,
-              maxOldSpaceMb: MAX_HEAP_MB,
-              extraReadPaths: extraReadPaths.paths
-            }),
-            join(dirs.runtime, 'runner.mjs')
-          ],
-          { detached: true, env, cwd: canonicalRoot, stdio: ['ignore', 'pipe', 'pipe'] }
+        const evidence = readEvidence(join(dirs.evidence, 'result.json'))
+        const verified = verifyOutputs(evidence.outputs, dirs.output)
+        const manifest = await ingestOutputs(verified, evidence.notes, callId)
+        manifestJson = await storeEvidence(
+          manifest,
+          {
+            runId: input.runId,
+            sandboxRunId: callId,
+            profileVersion,
+            runtimeVersion,
+            ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId })
+          },
+          evidence.metrics
         )
-      } catch {
-        throw new SandboxFailure('SANDBOX_SCRIPT_FAILED', 'spawn_failed', 'failed')
-      }
-
-      const outcome = await waitForChild(child, timeoutMs, input.signal, {
-        intervalMs: LIMIT_WATCHDOG_MS,
-        check: () => treeLimitViolation(dirs)
+        const durationMs = Date.now() - startedAt
+        record('succeeded', durationMs)
+        return { ok: true, manifest, durationMs, exitCode: 0 }
       })
-      exitCode = outcome.exitCode
-      exitSignal = outcome.signal
-      stdoutDigest = outcome.stdout.digest()
-      stderrDigest = outcome.stderr.digest()
-      stderrPreview = outcome.stderr.preview(SANDBOX_STDERR_PREVIEW_BYTES)
-      if (outcome.termination === 'limit') {
-        throw new SandboxFailure(
-          'SANDBOX_LIMIT_EXCEEDED',
-          outcome.limitDetail ?? 'tree_limits',
-          'limit_exceeded'
-        )
-      }
-      if (outcome.termination === 'timeout') {
-        throw new SandboxFailure('SANDBOX_TIMEOUT', 'timeout', 'timeout')
-      }
-      if (outcome.termination === 'abort') {
-        throw new SandboxFailure('SANDBOX_SCRIPT_FAILED', 'aborted', 'failed')
-      }
-      // runner 的自截止先于宿主定时器触发时以 124 退出；与宿主超时同语义。
-      if (outcome.exitCode === 124 && outcome.signal === null) {
-        throw new SandboxFailure('SANDBOX_TIMEOUT', 'runner_deadline', 'timeout')
-      }
-      if (outcome.exitCode !== 0 || outcome.signal !== null) {
-        const detail =
-          outcome.signal !== null ? `signal:${outcome.signal}` : `exit:${outcome.exitCode ?? 'unknown'}`
-        throw new SandboxFailure('SANDBOX_SCRIPT_FAILED', detail, 'failed')
-      }
-      // close 与 abort 可能在同一轮事件循环到达；写入证据前再确认一次取消。
-      if (input.signal.aborted) {
-        throw new SandboxFailure('SANDBOX_SCRIPT_FAILED', 'aborted', 'failed')
-      }
-      const treeViolation = treeLimitViolation(dirs)
-      if (treeViolation !== null) {
-        throw new SandboxFailure('SANDBOX_LIMIT_EXCEEDED', treeViolation, 'limit_exceeded')
-      }
-
-      const evidence = readEvidence(join(dirs.evidence, 'result.json'))
-      const verified = verifyOutputs(evidence.outputs, dirs.output)
-      const manifest = await ingestOutputs(verified, evidence.notes, sandboxRunId)
-      manifestJson = await storeEvidence(
-        manifest,
-        {
-          runId: input.runId,
-          sandboxRunId,
-          profileVersion,
-          runtimeVersion,
-          ...(input.toolCallId === undefined ? {} : { toolCallId: input.toolCallId })
-        },
-        evidence.metrics
-      )
-      const durationMs = Date.now() - startedAt
-      record('succeeded', durationMs)
-      return { ok: true, manifest, durationMs, exitCode: 0 }
     } catch (error) {
       const failure =
         error instanceof SandboxFailure
           ? error
-          : new SandboxFailure('SANDBOX_SCRIPT_FAILED', 'internal', 'failed')
+          : new SandboxFailure(
+              'SANDBOX_SCRIPT_FAILED',
+              error instanceof NodeSandboxSpawnError ? 'spawn_failed' : 'internal',
+              'failed'
+            )
       const durationMs = Date.now() - startedAt
       record(failure.status, durationMs)
       return sandboxFailureResult({
@@ -1074,15 +701,6 @@ export function createMacSandboxManager(deps: SandboxManagerDeps): SandboxBacken
         exitCode,
         signal: exitSignal
       })
-    } finally {
-      if (runRoot !== null && process.env.AGENT2LIVE_SANDBOX_KEEP_RUNS !== '1') {
-        try {
-          await removeTree(runRoot)
-          await removeEmptyParents(runRoot)
-        } catch {
-          // 清理失败不能替换已经确定的运行结果。
-        }
-      }
     }
   }
 
