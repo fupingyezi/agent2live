@@ -7,6 +7,7 @@ import { NotificationProvider } from '@agent2live/ui-kit'
 import type { AgentSessionSummaryDto } from '@agent2live/contracts'
 import type { AgentSessionViewDto } from '../api'
 import { useAgentSessions } from '../hooks'
+import { agentMessageDisplays } from '../messages'
 
 const sessionApi = vi.hoisted(() => ({
   listAgentSessions: vi.fn(),
@@ -264,5 +265,70 @@ describe('useAgentSessions', () => {
     })
     expect(sessionApi.archiveAgentSession).toHaveBeenCalledWith('ases_1', 4)
     expect(result.current.currentSessionId).toBeNull()
+  })
+})
+
+describe('submitted session input', () => {
+  it('shows the first input before the session request resolves and keeps the same render key after persistence', async () => {
+    let resolveSession!: (view: AgentSessionViewDto) => void
+    sessionApi.getAgentSession.mockImplementation(
+      () =>
+        new Promise<AgentSessionViewDto>((resolve) => {
+          resolveSession = resolve
+        })
+    )
+    const { result } = renderController()
+    act(() => result.current.commitSend('ases_new', { runId: 'run_new', text: '第一次输入' }))
+    expect(result.current.messages).toMatchObject([{ role: 'user', runId: 'run_new', text: '第一次输入' }])
+    const optimistic = agentMessageDisplays(result.current.messages, { intentKey: 'intent' })[0]
+    await waitFor(() => expect(resolveSession).toBeDefined())
+    await act(async () =>
+      resolveSession(
+        sessionView({
+          id: 'ases_new',
+          messages: [
+            {
+              id: 'server_input',
+              role: 'user',
+              source: 'input',
+              runId: 'run_new',
+              text: 'intent=第一次输入',
+              at: 1
+            }
+          ]
+        })
+      )
+    )
+    await waitFor(() => expect(result.current.messages[0]?.id).toBe('server_input'))
+    const confirmed = agentMessageDisplays(result.current.messages, { intentKey: 'intent' })
+    expect(confirmed).toHaveLength(1)
+    expect(confirmed[0]?.renderKey).toBe(optimistic?.renderKey)
+  })
+
+  it('appends the next input after history and does not merge repeated text across runs', async () => {
+    const history: AgentSessionViewDto['messages'] = [
+      { id: 'old_input', role: 'user', source: 'input', runId: 'run_old', text: '生成表情', at: 1 },
+      { id: 'old_reply', role: 'assistant', runId: 'run_old', text: '已完成', at: 2 }
+    ]
+    sessionApi.getAgentSession.mockResolvedValue(sessionView({ messages: history }))
+    const { result } = renderController()
+    act(() => result.current.selectSession('ases_1'))
+    await waitFor(() => expect(result.current.messages).toHaveLength(2))
+    act(() => result.current.commitSend('ases_1', { runId: 'run_next', text: '生成表情' }))
+    expect(result.current.messages.map((message) => message.text)).toEqual(['生成表情', '已完成', '生成表情'])
+    sessionApi.getAgentSession.mockResolvedValue(
+      sessionView({
+        messages: [
+          ...history,
+          { id: 'new_input', role: 'user', source: 'input', runId: 'run_next', text: '生成表情', at: 3 }
+        ]
+      })
+    )
+    await act(async () => result.current.refresh())
+    await waitFor(() => expect(result.current.messages.at(-1)?.id).toBe('new_input'))
+    expect(result.current.messages).toHaveLength(3)
+    act(() => result.current.commitSend('ases_1', { runId: 'run_pending', text: '不应串入新对话' }))
+    act(() => result.current.startNewSession())
+    expect(result.current.messages).toEqual([])
   })
 })

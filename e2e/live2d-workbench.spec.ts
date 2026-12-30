@@ -186,10 +186,9 @@ test.describe('Live2D document workbench chain', () => {
       )
       const promptInput = page.getByLabel('描述角色板', { exact: true })
       await promptInput.fill('全身正面，透明背景，双手和发饰完整可见')
-      await page.getByRole('button', { name: '发送', exact: true }).click()
-      await page.getByRole('button', { name: '查看提案', exact: true }).click({ timeout: 60_000 })
+      await page.getByRole('button', { name: '一键生成提示词', exact: true }).click()
       const proposal = page.getByRole('dialog', { name: '提示词提案' })
-      await expect(proposal).toBeVisible()
+      await expect(proposal).toBeVisible({ timeout: 60_000 })
       await proposal.getByRole('button', { name: '应用全部', exact: true }).click()
 
       await page.getByRole('button', { name: '生成角色板', exact: true }).click()

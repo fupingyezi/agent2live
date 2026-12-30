@@ -306,13 +306,6 @@
   white-space: nowrap;
 }
 
-.promptPlaceholder {
-  margin: 0;
-  color: var(--a2l-color-text-muted);
-  font-size: 11px;
-  line-height: 17px;
-}
-
 .oldPromptNote {
   margin: 0;
   color: var(--a2l-color-warning);
@@ -327,7 +320,7 @@
   line-height: normal;
 }
 
-.runMonitor {
+.boardRunMonitor {
   display: none;
 }
 

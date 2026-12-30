@@ -2,7 +2,7 @@ import React from 'react'
 import type { AgentRunStatus } from '@agent2live/contracts'
 import type { AgentSessionsController } from '@renderer/shared'
 
-/** 图层与绑定助手只跟踪所选会话的运行，归档当前会话时一并清空。 */
+/** 工作台助手只跟踪所选会话的运行，归档当前会话时一并清空。 */
 export function useAssistantRun(chat: AgentSessionsController, onNew?: () => void) {
   const [submittedIntent, setSubmittedIntent] = React.useState<string | null>(null)
   const [runId, setRunId] = React.useState<string | null>(null)
@@ -26,7 +26,7 @@ export function useAssistantRun(chat: AgentSessionsController, onNew?: () => voi
   }
 
   const commitRun = (started: { sessionId: string; agentRunId: string }, intent: string): void => {
-    chat.commitSend(started.sessionId)
+    chat.commitSend(started.sessionId, { runId: started.agentRunId, text: intent })
     setRunId(started.agentRunId)
     setRunStatus('queued')
     setSubmittedIntent(intent)

@@ -433,6 +433,7 @@ describe('RigView', () => {
   })
 
   it('loads the validation_pending preview and destroys the model on unmount', async () => {
+    chatApi.runIds = []
     const loaded = loadedModel()
     runtimeApi.loadLive2DModel.mockReset().mockResolvedValue(loaded)
     const { unmount } = renderPage()
@@ -766,6 +767,7 @@ describe('RigView', () => {
     expect(within(panel).getByText('已收紧眨眼幅度')).toBeInTheDocument()
     expect(screen.getByText('调整眨眼幅度')).toBeInTheDocument()
     expect(screen.getAllByText('已收紧眨眼幅度')).toHaveLength(1)
+    expect(screen.queryByTestId('rig-assistant-line')).not.toBeInTheDocument()
   })
 
   it('maps probe capabilities onto the experience bar and selects on activation', async () => {

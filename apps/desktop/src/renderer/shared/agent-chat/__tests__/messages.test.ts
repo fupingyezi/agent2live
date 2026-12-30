@@ -25,7 +25,7 @@ describe('agentMessageDisplays', () => {
       { intentKey: 'intent' }
     )
 
-    expect(displays).toEqual([{ id: 'msg_1', role: 'user', text: '让脸更柔和' }])
+    expect(displays).toEqual([{ id: 'msg_1', renderKey: 'input:run_1', role: 'user', text: '让脸更柔和' }])
   })
 
   it('extracts the feedback section for preparation runs', () => {
@@ -310,7 +310,7 @@ describe('dialogueMessageDisplays', () => {
     ])
 
     expect(displays).toEqual([
-      { id: 'msg_user', role: 'user', text: '今天的工作还剩什么？' },
+      { id: 'msg_user', renderKey: 'input:run_1', role: 'user', text: '今天的工作还剩什么？' },
       { id: 'msg_assistant', role: 'assistant', text: '还剩两篇文档要整理。' }
     ])
   })
@@ -387,7 +387,7 @@ describe('message display guards', () => {
   it('shows plain user input text without task markers', () => {
     const displays = agentMessageDisplays([message({ text: '让脸更柔和' })], { intentKey: 'intent' })
 
-    expect(displays).toEqual([{ id: 'msg_1', role: 'user', text: '让脸更柔和' }])
+    expect(displays).toEqual([{ id: 'msg_1', renderKey: 'input:run_1', role: 'user', text: '让脸更柔和' }])
   })
 
   it('keeps long user input and assistant summaries untruncated', () => {
@@ -430,4 +430,16 @@ describe('message display guards', () => {
 
     expect(displays).toEqual([])
   })
+})
+
+it('preserves multiline user input through the local message and task context handoff', () => {
+  const text = '## 调整眼睛\n闭眼保留睫毛\n\n张嘴保留嘴唇'
+  const local = agentMessageDisplays([message({ id: 'local-input:run_1', text })], { intentKey: 'intent' })
+  const persisted = agentMessageDisplays(
+    [message({ text: `## task\nintent=${text}\ndocumentId=doc_1 kind=layers\n\n## layers\nlayer=face` })],
+    { intentKey: 'intent' }
+  )
+  expect(local[0]?.text).toBe(text)
+  expect(persisted[0]?.text).toBe(text)
+  expect(local[0]?.renderKey).toBe(persisted[0]?.renderKey)
 })

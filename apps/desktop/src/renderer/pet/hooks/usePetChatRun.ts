@@ -13,7 +13,7 @@ export interface UsePetChatRunOptions {
   petId: string
   sessionId: string | null
   model: PetChatRunModel | null
-  onStarted?(sessionId: string): void
+  onStarted?(sessionId: string, input: { runId: string; text: string }): void
   onSettled?(): void | Promise<void>
 }
 
@@ -69,7 +69,7 @@ export function usePetChatRun(options: UsePetChatRunOptions): PetChatRunControll
           ...(options.model === null ? {} : { provider: options.model }),
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
         })
-        onStarted.current?.(started.sessionId)
+        onStarted.current?.(started.sessionId, { runId: started.runId, text: submitted })
         setRunId(started.runId)
       } catch (reason) {
         setError(reason instanceof Error ? reason.message : '发送失败')

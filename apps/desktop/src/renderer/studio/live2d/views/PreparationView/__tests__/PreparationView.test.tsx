@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
-import { LIVE2D_BOARD_GENERATION_SCHEMA, LIVE2D_BOARD_PROMPT_SCHEMA } from '@agent2live/contracts'
+import {
+  LIVE2D_BOARD_GENERATION_SCHEMA,
+  LIVE2D_BOARD_PROMPT_SCHEMA,
+  type AgentRunStatus
+} from '@agent2live/contracts'
 import { NotificationProvider } from '@agent2live/ui-kit'
 import type { ArtVersionDto, PromptVersionDto, ProviderConnectionDto } from '@studio/api'
 
@@ -227,6 +231,7 @@ function renderPage(): ReturnType<typeof render> {
 }
 
 beforeEach(() => {
+  runApi.statuses.clear()
   state = {}
   editRuns = []
   rowVersion = 1
@@ -253,28 +258,6 @@ afterEach(() => {
 })
 
 describe('Live2D preparation page', () => {
-  it('starts prompt writing from the page without a confirmation dialog', async () => {
-    const user = userEvent.setup()
-    renderPage()
-    const input = await screen.findByPlaceholderText('描述角色板的具体需求')
-    const assistantCopy = await screen.findByText('描述希望的角色外观，整理为角色板提示词。')
-    expect(assistantCopy).toBeInTheDocument()
-    expect(assistantCopy).not.toHaveTextContent(/[你我]|？|先|然后|并且|再/)
-    expect(within(screen.getByTestId('workbench-actions')).getByRole('status')).toBeEmptyDOMElement()
-    await waitFor(() => expect(input).toBeEnabled())
-    await user.type(input, '全身站姿，双手露出来')
-    await user.click(
-      within(screen.getByTestId('workbench-actions')).getByRole('button', { name: '写提示词' })
-    )
-
-    expect(mutationApi.startLive2DBoardPrompt).toHaveBeenCalledWith(
-      'doc_prep',
-      expect.objectContaining({ feedback: '全身站姿，双手露出来' })
-    )
-    expect(await screen.findByText('全身站姿，双手露出来')).toBeInTheDocument()
-    expect(screen.getByLabelText('正在写提示词')).toBeInTheDocument()
-  })
-
   it('shows the applied full prompt and board generation action', async () => {
     state = {
       boardPrompt: '完整角色板提示词',
@@ -565,4 +548,105 @@ describe('Live2D preparation page', () => {
       })
     })
   })
+})
+
+it('sends a default prompt intent and opens the matching proposal only after completion', async () => {
+  const user = userEvent.setup()
+  renderPage()
+  const button = await screen.findByRole('button', { name: '一键生成提示词' })
+  await waitFor(() => expect(button).toBeEnabled())
+  await user.click(button)
+  expect(mutationApi.startLive2DBoardPrompt).toHaveBeenCalledWith(
+    'doc_prep',
+    expect.objectContaining({ feedback: '生成角色板提示词' })
+  )
+  const panel = await screen.findByTestId('agent-run-panel-run_prompt')
+  expect(panel).toBeVisible()
+  expect(screen.getByText('生成角色板提示词', { selector: 'article p' })).toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '提示词提案' })).not.toBeInTheDocument()
+
+  editRuns = [
+    editRun({ id: 'edit_other', agentRunId: 'run_other', candidateState: { boardPrompt: '其他运行提案' } }),
+    editRun({
+      id: 'edit_current',
+      agentRunId: 'run_prompt',
+      candidateState: { boardPrompt: '本轮生成的提示词', boardPromptHash: 'b'.repeat(64) }
+    })
+  ]
+  act(() => {
+    runApi.statuses.set('run_prompt', 'completed')
+    runApi.listeners.forEach((listener) => listener())
+  })
+  const dialog = await screen.findByRole('dialog', { name: '提示词提案' })
+  expect(within(dialog).getByText('本轮生成的提示词')).toBeInTheDocument()
+  expect(within(dialog).queryByText('其他运行提案')).not.toBeInTheDocument()
+  await user.click(within(dialog).getByRole('button', { name: '应用全部' }))
+  expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc_prep', 'edit_current', 1)
+})
+
+const runApi = vi.hoisted(() => ({
+  statuses: new Map<string, AgentRunStatus>(),
+  listeners: new Set<() => void>()
+}))
+
+vi.mock('@renderer/shared', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@renderer/shared')>()
+  const react = await import('react')
+  return {
+    ...original,
+    useAgentRun: (runId: string | null) => {
+      const status = react.useSyncExternalStore(
+        (listener) => {
+          runApi.listeners.add(listener)
+          return () => {
+            runApi.listeners.delete(listener)
+          }
+        },
+        () => runApi.statuses.get(runId ?? '') ?? 'queued'
+      )
+      return {
+        run: {
+          id: runId ?? 'run_prompt',
+          definitionId: 'live2d.preparation.board_prompt',
+          definitionVersion: '1.0.0',
+          scope: { kind: 'live2dDocument', id: 'doc_prep' },
+          inputHash: 'a'.repeat(64),
+          output: null,
+          errorCode: null,
+          status,
+          createdAt: '2026-11-30T00:00:00.000Z',
+          finishedAt: status === 'completed' ? '2026-11-30T00:00:01.000Z' : null
+        },
+        events: [],
+        status: status === 'completed' ? 'finished' : 'streaming',
+        error: null
+      } as ReturnType<typeof original.useAgentRun>
+    }
+  }
+})
+
+it('starts prompt writing from the page without a confirmation dialog', async () => {
+  const user = userEvent.setup()
+  renderPage()
+  const input = await screen.findByPlaceholderText('描述角色板的具体需求')
+  const assistantCopy = await screen.findByText('描述希望的角色外观，整理为角色板提示词。')
+  expect(assistantCopy).toBeInTheDocument()
+  expect(assistantCopy).not.toHaveTextContent(/[你我]|？|先|然后|并且|再/)
+  await waitFor(() => expect(input).toBeEnabled())
+  await user.type(input, '全身站姿，双手露出来')
+  await user.click(screen.getByRole('button', { name: '一键生成提示词' }))
+
+  expect(mutationApi.startLive2DBoardPrompt).toHaveBeenCalledWith(
+    'doc_prep',
+    expect.objectContaining({ feedback: '全身站姿，双手露出来' })
+  )
+  expect(await screen.findByText('全身站姿，双手露出来')).toBeInTheDocument()
+  const log = screen.getByRole('log', { name: '提示词对话对话' })
+  const panel = await within(log).findByTestId('agent-run-panel-run_prompt')
+  expect(panel).toBeVisible()
+  expect(
+    within(log).getByText('全身站姿，双手露出来').closest('article')!.compareDocumentPosition(panel) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy()
+  expect(screen.queryByLabelText('正在写提示词')).not.toBeInTheDocument()
 })

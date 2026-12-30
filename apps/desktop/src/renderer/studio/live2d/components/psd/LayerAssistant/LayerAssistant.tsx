@@ -15,6 +15,7 @@ import {
   AgentModelSelect,
   agentMessageAuthorProps,
   projectAgentMessages,
+  showAgentGreeting,
   MessageActions,
   placeRunCandidates,
   useAgentSessions
@@ -716,7 +717,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
             .find((candidate) => candidate.role === 'user')
           return (
             <ChatMessage
-              key={message.id}
+              key={message.renderKey ?? message.id}
               align={message.role === 'user' ? 'end' : 'start'}
               {...agentMessageAuthorProps(message.role, '图层助手')}
               after={replyContent(
@@ -729,7 +730,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
             </ChatMessage>
           )
         })}
-        {displays.length === 0 && assistantLine !== null ? (
+        {showAgentGreeting(chat, displays, runId !== null) && assistantLine !== null ? (
           <ChatMessage align="start" author="图层助手">
             <span data-testid="layer-assistant-line">{assistantLine}</span>
           </ChatMessage>
@@ -739,7 +740,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
             {facialPanel(facialPlacement.unplaced.filter((item) => item.agentRunId === id))}
           </React.Fragment>
         ))}
-        {runId !== null ? (
+        {runId !== null && (chat.currentSession !== undefined || submittedIntent !== null) ? (
           <AgentRunPanel
             runId={runId}
             title="图层助手运行"

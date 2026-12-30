@@ -24,7 +24,8 @@ export {
   agentMessageDisplays,
   dialogueMessageDisplays,
   placeRunCandidates,
-  projectAgentMessages
+  projectAgentMessages,
+  showAgentGreeting
 } from './messages'
 export type {
   AgentMessageDisplay,

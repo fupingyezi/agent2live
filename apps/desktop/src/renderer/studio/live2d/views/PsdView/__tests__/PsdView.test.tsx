@@ -80,13 +80,14 @@ vi.mock('@renderer/shared', async (importOriginal) => {
     useAgentSessions: () => {
       const [sessionId, setSessionId] = react.useState<string | null>(chatApi.sessionId)
       const [draft, setDraft] = react.useState('')
+      const [submitted, setSubmitted] = react.useState<AgentSessionMessage[]>([])
       return {
         sessions: [],
         currentSessionId: sessionId,
         latestRunId: null as string | null,
         currentSession:
           sessionId === null ? undefined : { id: sessionId, runs: chatApi.runIds.map((id) => ({ id })) },
-        messages: chatApi.messages,
+        messages: sessionId === null ? [] : [...chatApi.messages, ...submitted],
         draft,
         setDraft,
         model: null,
@@ -94,8 +95,23 @@ vi.mock('@renderer/shared', async (importOriginal) => {
         providers: [],
         providersLoading: false,
         selectSession: (id: string) => setSessionId(id),
-        startNewSession: () => setSessionId(null),
-        commitSend: (id: string) => {
+        startNewSession: () => {
+          setSubmitted([])
+          setSessionId(null)
+        },
+        commitSend: (id: string, input?: { runId: string; text: string }) => {
+          if (input)
+            setSubmitted((current) => [
+              ...current,
+              {
+                id: `local-input:${input.runId}`,
+                role: 'user',
+                source: 'input',
+                runId: input.runId,
+                text: input.text,
+                at: Date.now()
+              }
+            ])
           setSessionId(id)
           setDraft('')
         },
@@ -2155,4 +2171,23 @@ describe('facial expression conversation history', () => {
       screen.getByTestId('facial-retry-eyes.closed')
     )
   })
+})
+
+it('renders the new user message before the run panel even while the historical session data has not refreshed', async () => {
+  chatApi.messages = [
+    { id: 'previous-input', role: 'user', source: 'input', runId: 'agent-run-1', text: '第一次生成', at: 1 },
+    { id: 'previous-answer', role: 'assistant', runId: 'agent-run-1', text: '第一次已完成', at: 2 }
+  ]
+  mutationApi.startLayerStateRun.mockResolvedValueOnce({ agentRunId: 'run-state-1', sessionId: 'ases_test' })
+  renderPage()
+  await waitForPage()
+  const log = screen.getByRole('log', { name: 'AI 图层助手对话' })
+  expect(within(log).queryByTestId('layer-assistant-line')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('layer-state-action'))
+  const panel = await within(log).findByTestId('agent-run-panel-run-state-1')
+  const bubble = within(log).getByText('生成脸部表情').closest('article')!
+  const oldAnswer = within(log).getByText('第一次已完成').closest('article')!
+  expect(oldAnswer.compareDocumentPosition(bubble) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(bubble.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(log).queryByTestId('layer-assistant-line')).not.toBeInTheDocument()
 })

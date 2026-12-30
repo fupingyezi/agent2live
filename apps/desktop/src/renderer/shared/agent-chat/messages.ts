@@ -19,6 +19,8 @@ export function agentMessageAuthorProps(
 
 export interface AgentMessageDisplay {
   id: string
+  /** 同一轮的首条输入在本地提交和服务端消息之间保持 React 节点身份。 */
+  renderKey?: string
   role: 'user' | 'assistant' | 'system'
   text: string
 }
@@ -34,6 +36,19 @@ export interface AgentMessageProjection {
   answer: string | null
 }
 
+/**
+ * 引导只属于空对话。历史正在加载或运行已经开始时，不插入额外的助手气泡。
+ */
+export function showAgentGreeting(
+  chat: { currentSessionId: string | null; currentSession: unknown },
+  displays: readonly AgentMessageDisplay[],
+  running: boolean
+): boolean {
+  return (
+    displays.length === 0 && !running && (chat.currentSessionId === null || chat.currentSession !== undefined)
+  )
+}
+
 interface AgentMessageEntry extends AgentMessageDisplay {
   runId: string | null
   sourceIndex: number
@@ -42,6 +57,7 @@ interface AgentMessageEntry extends AgentMessageDisplay {
 type MessageTextOf = (message: AgentSessionMessage) => string | null
 
 const NOT_AVAILABLE = '(none)'
+export const LOCAL_AGENT_INPUT_PREFIX = 'local-input:'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -57,8 +73,10 @@ function isDisplayableUserMessage(message: Extract<AgentSessionMessage, { role: 
 
 /** 渲染上下文从任务段提取用户输入；投影后的消息直接就是用户输入正文。 */
 function userIntentText(text: string, intentKey: 'intent' | 'feedback'): string | null {
-  const inline = new RegExp(`^${intentKey}=(.+)$`, 'm').exec(text)?.[1]
-  const section = new RegExp(`^## ${intentKey}\\n([\\s\\S]*?)(?:\\n## |\\n\\n|$)`, 'm').exec(text)?.[1]
+  const inline = new RegExp(
+    `(?:^|\\n)${intentKey}=([\\s\\S]*?)(?=\\n(?:documentId|task|label)=|\\n\\n## |$)`
+  ).exec(text)?.[1]
+  const section = new RegExp(`(?:^|\\n)## ${intentKey}\\n([\\s\\S]*?)(?=\\n## |\\n\\n## |$)`).exec(text)?.[1]
   const matched = inline ?? section
   if (matched !== undefined) {
     const value = matched.trim()
@@ -103,7 +121,9 @@ function taskTextOf(options: AgentMessageDisplayOptions): MessageTextOf {
   return (message) => {
     if (message.role === 'user') {
       if (!isDisplayableUserMessage(message)) return null
-      return userIntentText(message.text, options.intentKey)
+      return message.id.startsWith(LOCAL_AGENT_INPUT_PREFIX)
+        ? stringOf(sanitizeAgentContent(message.text))
+        : userIntentText(message.text, options.intentKey)
     }
     if (message.role === 'assistant') return assistantSummaryText(message.text)
     if (message.role === 'system') return settledText(message)
@@ -115,7 +135,9 @@ function taskTextOf(options: AgentMessageDisplayOptions): MessageTextOf {
 function dialogueTextOf(message: AgentSessionMessage): string | null {
   if (message.role === 'user') {
     if (!isDisplayableUserMessage(message)) return null
-    const value = petChatUserText(message.text)
+    const value = message.id.startsWith(LOCAL_AGENT_INPUT_PREFIX)
+      ? message.text
+      : petChatUserText(message.text)
     if (value === null) return null
     const sanitized = sanitizeAgentContent(value)
     return sanitized.length > 0 ? sanitized : null
@@ -123,6 +145,29 @@ function dialogueTextOf(message: AgentSessionMessage): string | null {
   if (message.role === 'assistant') return agentMessageText(message.text)
   if (message.role === 'system') return settledText(message)
   return null
+}
+
+function firstInputKey(message: AgentSessionMessage, seen: Set<string>): string | undefined {
+  if (message.role !== 'user' || message.source !== 'input' || seen.has(message.runId)) return undefined
+  seen.add(message.runId)
+  return `input:${message.runId}`
+}
+
+function messageEntry(
+  message: Extract<AgentSessionMessage, { role: AgentMessageDisplay['role'] }>,
+  text: string,
+  sourceIndex: number,
+  seenInputRuns: Set<string>
+): AgentMessageEntry {
+  const renderKey = firstInputKey(message, seenInputRuns)
+  return {
+    id: message.id,
+    role: message.role,
+    text,
+    runId: message.runId,
+    sourceIndex,
+    ...(renderKey === undefined ? {} : { renderKey })
+  }
 }
 
 /** 会话消息投影自运行上下文；只保留可读意图或对话正文，原始内容留给运行记录。 */
@@ -133,6 +178,7 @@ function visibleEntries(
 ): AgentMessageEntry[] {
   const entries: AgentMessageEntry[] = []
   const seenIds = new Set<string>()
+  const seenInputRuns = new Set<string>()
   for (const [sourceIndex, message] of messages.entries()) {
     if (message.role !== 'user' && message.role !== 'assistant' && message.role !== 'system') continue
     const text = textOf(message)
@@ -140,7 +186,7 @@ function visibleEntries(
     // 身份来自写入时固化的 messageId；不再按正文或位置推断，避免内容相同被误吞。
     if (seenIds.has(message.id)) continue
     seenIds.add(message.id)
-    entries.push({ id: message.id, role: message.role, text, runId: message.runId, sourceIndex })
+    entries.push(messageEntry(message, text, sourceIndex, seenInputRuns))
   }
   const finalAssistantByRun = new Map<string, number>()
   for (const entry of entries) {
@@ -157,7 +203,14 @@ function visibleEntries(
 }
 
 function toDisplays(entries: readonly AgentMessageEntry[]): AgentMessageDisplay[] {
-  return entries.map(({ id, role, text }): AgentMessageDisplay => ({ id, role, text }))
+  return entries.map(
+    ({ id, role, text, renderKey }): AgentMessageDisplay => ({
+      id,
+      role,
+      text,
+      ...(renderKey === undefined ? {} : { renderKey })
+    })
+  )
 }
 
 /** 对话流只保留用户意图与历史运行的回答；回答按运行归组，便于与运行面板对齐。 */

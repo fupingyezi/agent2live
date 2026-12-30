@@ -95,7 +95,7 @@ const PetChatView: React.FC<PetChatViewProps> = ({ id, state }) => {
             .find((candidate) => candidate.role === 'user')
           return (
             <ChatMessage
-              key={message.id}
+              key={message.renderKey ?? message.id}
               align={message.role === 'user' ? 'end' : 'start'}
               {...(message.role === 'assistant' ? { author: '助手' } : {})}
               {...(message.role === 'system' ? { author: '子任务' } : {})}

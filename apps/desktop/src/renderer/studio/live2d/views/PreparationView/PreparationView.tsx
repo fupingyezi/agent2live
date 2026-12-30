@@ -54,13 +54,14 @@ import {
   AgentChat,
   AgentModelSelect,
   agentMessageAuthorProps,
-  agentMessageDisplays,
+  projectAgentMessages,
+  showAgentGreeting,
   MessageActions,
   useAgentSessions
 } from '@renderer/shared'
 import type { AgentMessageDisplay } from '@renderer/shared'
 import { AGENT_ENTRYPOINTS } from '../../agent-entrypoints'
-import { AgentRunPanel } from '../../components/assistant'
+import { AgentRunPanel, useAssistantRun } from '../../components/assistant'
 import {
   BoardCompareModal,
   BoardGenerationModal,
@@ -292,6 +293,65 @@ function preparationMessageActions(
   )
 }
 
+function preparationChatDock(
+  boardGenerating: boolean,
+  promptFailed: boolean,
+  stale: boolean
+): React.ReactNode {
+  if (!boardGenerating && !promptFailed && !stale) return undefined
+  return (
+    <>
+      {boardGenerating ? <p role="status">正在生成角色板。</p> : null}
+      {promptFailed ? (
+        <Banner tone="danger">
+          <span data-testid="prep-chat-error">请求失败，输入已保留，可重新发送。</span>
+        </Banner>
+      ) : null}
+      {stale ? (
+        <Banner tone="warning" title="提示词提案已过期">
+          重新生成后再接受，旧提案不会写回文档。
+        </Banner>
+      ) : null}
+    </>
+  )
+}
+
+function readyPromptProposal(
+  runs: Live2DEditRunDto[] | undefined,
+  runId?: string | null
+): Live2DEditRunDto | null {
+  return (
+    runs?.find(
+      (run) =>
+        (runId === undefined || run.agentRunId === runId) &&
+        run.status === 'preview_ready' &&
+        PROMPT_PROPOSAL_SCHEMAS.includes(run.proposalSchema)
+    ) ?? null
+  )
+}
+
+/** 首次打开恢复一个待审核提案；后续只自动弹出本轮已完成的提案。 */
+function useAutoPromptProposal(
+  loaded: boolean,
+  pendingId: string | null,
+  currentId: string | null,
+  runId: string | null,
+  runStatus: AgentRunStatus | null,
+  open: (id: string) => void
+): void {
+  const restored = React.useRef(false)
+  const opened = React.useRef(new Set<string>())
+  React.useEffect(() => {
+    if (!loaded) return
+    const restoreId = restored.current ? null : pendingId
+    restored.current = true
+    const proposalId = runStatus === 'completed' ? currentId : runId === null ? restoreId : null
+    if (proposalId === null || opened.current.has(proposalId)) return
+    opened.current.add(proposalId)
+    open(proposalId)
+  }, [currentId, loaded, open, pendingId, runId, runStatus])
+}
+
 export const PreparationView: React.FC<PreparationViewProps> = ({
   versionId,
   onDirtyChange,
@@ -302,14 +362,8 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const params = useParams<{ characterId?: string }>()
   const { notify } = useNotification()
   const [busy, setBusy] = React.useState<string | null>(null)
-  const [activeRuns, setActiveRuns] = React.useState<
-    Array<{ id: string; label: string; sessionId?: string }>
-  >([])
+  const [boardRunId, setBoardRunId] = React.useState<string | null>(null)
   const [boardProgress, setBoardProgress] = React.useState<number | null>(null)
-  const [lastPromptFeedback, setLastPromptFeedback] = React.useState('')
-  const [promptFailed, setPromptFailed] = React.useState(false)
-  const [promptStartedAt, setPromptStartedAt] = React.useState<number | null>(null)
-  const [promptElapsedSeconds, setPromptElapsedSeconds] = React.useState(0)
   const [assetMode, setAssetMode] = React.useState<AssetMode>('source')
   const [selectedReferenceAssetId, setSelectedReferenceAssetId] = React.useState<string | null>(null)
   const [proposalRunId, setProposalRunId] = React.useState<string | null>(null)
@@ -366,13 +420,29 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     scopeId: documentId
   })
 
+  const {
+    runId: promptRunId,
+    runStatus: promptRunStatus,
+    submittedIntent,
+    setRunStatus: setPromptRunStatus,
+    commitRun: commitPromptRun,
+    startNewSession,
+    selectSession
+  } = useAssistantRun(chat)
+  const projection = projectAgentMessages(chat.messages, {
+    intentKey: 'feedback',
+    answerRunId: promptRunId
+  })
+  const displays = projection.displays
+  const retryTarget = displays.filter((message) => message.role === 'user').at(-1)
+  const lastPromptFeedback = submittedIntent ?? retryTarget?.text ?? ''
+  const promptFailed = promptRunStatus === 'failed' || promptRunStatus === 'unknown_outcome'
+
   const preparationDocument = documentQuery.data
   const view = readLive2DPreparationV2(preparationDocument?.state ?? {})
   const sourceAssetId = view.source.assetId ?? sourceArt?.artworkAssetId ?? null
-  const promptProposal =
-    editRunsQuery.data?.find(
-      (run) => run.status === 'preview_ready' && PROMPT_PROPOSAL_SCHEMAS.includes(run.proposalSchema)
-    ) ?? null
+  const currentPromptProposal = readyPromptProposal(editRunsQuery.data, promptRunId)
+  const promptProposal = currentPromptProposal ?? readyPromptProposal(editRunsQuery.data)
   const stalePromptProposal =
     promptProposal === null
       ? (editRunsQuery.data?.find(
@@ -383,8 +453,9 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     editRunsQuery.data?.find(
       (run) => run.status === 'preview_ready' && BOARD_CANDIDATE_SCHEMAS.includes(run.proposalSchema)
     ) ?? null
-  const promptRunning = activeRuns.some((run) => run.label === '角色板提示词')
-  const boardGenerating = activeRuns.some((run) => run.label === '角色板生成')
+  const promptRunning =
+    promptRunId !== null && (promptRunStatus === null || !isTerminalRunStatus(promptRunStatus))
+  const boardGenerating = boardRunId !== null
   const promptStale = live2dPreparationPromptIsStale(view)
   const sourceMissing = sourceAssetId === null
   const interactionLocked = sourceMissing || busy !== null || promptRunning || boardGenerating
@@ -407,7 +478,6 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const promptSections = boardPromptSections(view.boardPrompt)
   const promptStats = boardPromptStats(view.boardPrompt)
   const previewSections = promptSections.slice(0, 2)
-  const promptProposalId = promptProposal?.id ?? null
   const activeProposal =
     editRunsQuery.data?.find(
       (run) => run.id === proposalRunId && PROMPT_PROPOSAL_SCHEMAS.includes(run.proposalSchema)
@@ -433,12 +503,19 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     return () => onActivityChange?.('idle')
   }, [onActivityChange])
 
-  React.useEffect(() => {
-    if (promptProposalId === null) return
-    setProposalRunId(promptProposalId)
+  const openProposal = React.useCallback((id: string) => {
+    setProposalRunId(id)
     setPromptModalOpen(false)
     setPromptEditing(false)
-  }, [promptProposalId])
+  }, [])
+  useAutoPromptProposal(
+    editRunsQuery.isSuccess,
+    promptProposal?.id ?? null,
+    currentPromptProposal?.id ?? null,
+    promptRunId,
+    promptRunStatus,
+    openProposal
+  )
 
   React.useEffect(() => {
     if (view.boardArtAssetId !== null) setAssetMode('board')
@@ -453,19 +530,6 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   const selectReference = (assetId: string): void => {
     setSelectedReferenceAssetId((current) => (current === assetId ? null : assetId))
   }
-
-  React.useEffect(() => {
-    if (!promptRunning || promptStartedAt === null) {
-      setPromptElapsedSeconds(0)
-      return
-    }
-    const update = (): void => {
-      setPromptElapsedSeconds(Math.max(0, Math.floor((Date.now() - promptStartedAt) / 1000)))
-    }
-    update()
-    const timer = window.setInterval(update, 1_000)
-    return () => window.clearInterval(timer)
-  }, [promptRunning, promptStartedAt])
 
   React.useEffect(() => {
     if (promptEditing) editorRef.current?.focus()
@@ -492,23 +556,23 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   }
 
   const startPrompt = (input = chat.draft): void => {
-    if (preparationDocument === undefined) return
+    if (preparationDocument === undefined || interactionLocked) return
+    const submitted = input.trim()
+    if (submitted.length === 0) return
     void runAction('prompt', async () => {
-      const submitted = input.trim()
-      setLastPromptFeedback(submitted)
-      setPromptFailed(false)
       const started = await startLive2DBoardPrompt(preparationDocument.id, {
         feedback: submitted,
         ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
         ...(chat.model === null ? {} : { model: chat.model })
       })
-      chat.commitSend(started.sessionId)
-      setActiveRuns((current) => [
-        ...current,
-        { id: started.agentRunId, label: '角色板提示词', sessionId: started.sessionId }
-      ])
-      setPromptStartedAt(Date.now())
+      commitPromptRun(started, submitted)
     })
+  }
+
+  const generatePrompt = (): void => {
+    startPrompt(
+      chat.draft.trim() || (view.boardPrompt === null ? '生成角色板提示词' : '重新生成角色板提示词')
+    )
   }
 
   const openBoardGeneration = (actions?: BoardExpressionRetryAction[]): void => {
@@ -554,50 +618,53 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   }
 
   const cancelPrompt = (): void => {
-    const run = activeRuns.find((candidate) => candidate.label === '角色板提示词')
-    if (run === undefined) return
+    if (promptRunId === null) return
     void runAction('cancel', async () => {
-      await interruptAgentRun(run.id)
-      await queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(run.id) })
-      setPromptStartedAt(null)
-      setActiveRuns((current) => current.filter((candidate) => candidate.id !== run.id))
+      await interruptAgentRun(promptRunId)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(promptRunId) })
     })
   }
 
   const cancelGeneration = (): void => {
-    const run = activeRuns.find((candidate) => candidate.label === '角色板生成')
-    if (run === undefined) return
+    if (boardRunId === null) return
     void runAction('cancel-generation', async () => {
-      await interruptAgentRun(run.id)
+      await interruptAgentRun(boardRunId)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(boardRunId) })
       setBoardProgress(null)
-      setActiveRuns((current) => current.filter((candidate) => candidate.id !== run.id))
+      setBoardRunId(null)
     })
   }
 
-  const activePromptRun = activeRuns.find((run) => run.label === '角色板提示词') ?? null
-
   const submitPromptSteer = async (text = chat.draft): Promise<boolean> => {
     const trimmed = text.trim()
-    if (activePromptRun === null || trimmed.length === 0) return false
+    if (promptRunId === null || !promptRunning || trimmed.length === 0) return false
     const sent = await runAction('steer', async () => {
-      await steerAgentRun(activePromptRun.id, { text: trimmed })
+      await steerAgentRun(promptRunId, { text: trimmed })
       chat.setDraft('')
       return true
     })
     return sent === true
   }
 
-  const settleRun = (runId: string, status: AgentRunStatus): void => {
+  const refreshChat = chat.refresh
+  const setChatDraft = chat.setDraft
+  const handlePromptStatus = React.useCallback(
+    (status: AgentRunStatus): void => {
+      setPromptRunStatus(status)
+      if (!isTerminalRunStatus(status)) return
+      if ((status === 'failed' || status === 'unknown_outcome') && submittedIntent !== null)
+        setChatDraft(submittedIntent)
+      void refreshChat()
+      void invalidate()
+    },
+    [setPromptRunStatus, submittedIntent, setChatDraft, refreshChat, invalidate]
+  )
+
+  const settleBoardRun = (status: AgentRunStatus): void => {
     if (!isTerminalRunStatus(status)) return
     setBoardProgress(null)
-    const run = activeRuns.find((candidate) => candidate.id === runId)
-    setActiveRuns((current) => current.filter((candidate) => candidate.id !== runId))
-    if (run?.label === '角色板提示词') {
-      setPromptStartedAt(null)
-      setPromptFailed(status === 'failed' || status === 'unknown_outcome')
-      if (status === 'failed' || status === 'unknown_outcome') chat.setDraft(lastPromptFeedback)
-      void chat.refresh()
-    } else if (status !== 'completed' && status !== 'cancelled') {
+    setBoardRunId(null)
+    if (status !== 'completed' && status !== 'cancelled') {
       notify({
         tone: 'danger',
         title: '角色板生成未完成',
@@ -642,7 +709,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   }
 
   const retryExpiredProposal = (): void => {
-    const input = activeProposalFeedback
+    const input = activeProposalFeedback || '重新生成角色板提示词'
     setProposalRunId(null)
     startPrompt(input)
   }
@@ -699,23 +766,13 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
   }
 
   const startNewConversation = (): void => {
-    chat.startNewSession()
-    setLastPromptFeedback('')
-    setPromptFailed(false)
-    setActiveRuns((current) => current.filter((run) => run.label !== '角色板提示词'))
+    setProposalRunId(null)
+    startNewSession()
   }
 
   const selectConversation = (id: string): void => {
-    chat.selectSession(id)
-    setLastPromptFeedback('')
-    setPromptFailed(false)
-    const activeRunId = chat.sessions.find((session) => session.id === id)?.activeRunId ?? null
-    if (activeRunId === null) return
-    setActiveRuns((current) =>
-      current.some((run) => run.id === activeRunId)
-        ? current
-        : [...current, { id: activeRunId, label: '角色板提示词', sessionId: id }]
-    )
+    setProposalRunId(null)
+    selectSession(id)
   }
 
   const busyNow = busy !== null
@@ -782,11 +839,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
       ]
     }
   } else if (promptRunning) {
-    bar = {
-      status: '正在写提示词',
-      meta: `已用时 ${String(promptElapsedSeconds)} 秒`,
-      actions: [{ label: '取消', variant: 'secondary', disabled: busyNow, onClick: cancelPrompt }]
-    }
+    bar = { status: '', meta: null, actions: [] }
   } else if (boardGenerating) {
     bar = {
       status: boardProgress === null ? '正在生成角色板' : `正在生成角色板 ${String(boardProgress)}%`,
@@ -855,18 +908,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
       ]
     }
   } else if (view.boardPrompt === null) {
-    bar = {
-      status: '角色板提示词未生成',
-      meta: '在下方描述角色板',
-      actions: [
-        {
-          label: '写提示词',
-          variant: 'primary',
-          disabled: busyNow || sourceMissing,
-          onClick: () => startPrompt()
-        }
-      ]
-    }
+    bar = { status: '', meta: null, actions: [] }
   } else if (view.boardArtAssetId === null) {
     bar = {
       status: '提示词已应用　角色板未生成',
@@ -940,19 +982,9 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     }
   }
 
-  let promptMeta: string
-  if (view.boardPrompt === null) {
-    promptMeta = promptRunning ? '正在写' : promptFailed ? '生成失败' : '未设定'
-  } else {
-    promptMeta = `${String(promptStats.chars)} 字　${String(promptStats.sections)} 段`
-  }
-
   const canSend = chat.draft.trim().length > 0 && !interactionLocked
-  const promptRunningId = activePromptRun?.id ?? null
-  const displays = agentMessageDisplays(chat.messages, {
-    intentKey: 'feedback',
-    fallbackIntent: lastPromptFeedback
-  })
+  const promptRunningId = promptRunning ? promptRunId : null
+  const promptMeta = `${String(promptStats.chars)} 字　${String(promptStats.sections)} 段`
   const promptCard = (
     <section
       className={styles.promptCard}
@@ -973,9 +1005,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         </Button>
       </div>
       <div className={styles.promptText}>
-        {view.boardPrompt === null ? (
-          <p className={styles.promptPlaceholder}>描述角色板，整理成完整提示词。</p>
-        ) : previewSections.length === 0 ? (
+        {previewSections.length === 0 ? (
           <p className={styles.promptPreview}>{view.boardPrompt}</p>
         ) : (
           previewSections.map((section, index) => (
@@ -1047,14 +1077,17 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
               onSend: submitPromptSteer,
               onStop: cancelPrompt
             }}
-            context={promptCard}
-            dock={
-              stalePromptProposal !== null && activeProposal === null ? (
-                <Banner tone="warning" title="提示词提案已过期">
-                  重新生成后再接受，旧提案不会写回文档。
-                </Banner>
-              ) : null
+            {...(view.boardPrompt === null ? {} : { context: promptCard })}
+            composerReferences={
+              <Button size="sm" variant="secondary" disabled={interactionLocked} onClick={generatePrompt}>
+                一键生成提示词
+              </Button>
             }
+            dock={preparationChatDock(
+              boardGenerating,
+              promptFailed,
+              stalePromptProposal !== null && activeProposal === null
+            )}
             modelSelect={() => (
               <AgentModelSelect
                 providers={chat.providers}
@@ -1073,7 +1106,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 .find((candidate) => candidate.role === 'user')
               return (
                 <ChatMessage
-                  key={message.id}
+                  key={message.renderKey ?? message.id}
                   align={message.role === 'user' ? 'end' : 'start'}
                   {...agentMessageAuthorProps(message.role, '助手')}
                   actions={preparationMessageActions(message, retryTarget, startPrompt)}
@@ -1082,22 +1115,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                 </ChatMessage>
               )
             })}
-            {promptRunning ? (
-              <ChatMessage align="start" author="助手">
-                <span aria-label="正在写提示词">正在写提示词…</span>
-              </ChatMessage>
-            ) : null}
-            {boardGenerating ? (
-              <ChatMessage align="start" author="助手">
-                正在生成角色板。
-              </ChatMessage>
-            ) : null}
-            {promptFailed ? (
-              <ChatMessage align="start" author="助手">
-                <span data-testid="prep-chat-error">请求失败，输入已保留，可重新发送。</span>
-              </ChatMessage>
-            ) : null}
-            {displays.length === 0 && !promptRunning && !boardGenerating && !promptFailed ? (
+            {showAgentGreeting(chat, displays, promptRunId !== null || boardGenerating) ? (
               <ChatMessage align="start" author="助手">
                 {promptStale
                   ? '提示词已更新，可重新生成角色板。'
@@ -1110,39 +1128,43 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
                       : '描述希望的角色外观，整理为角色板提示词。'}
               </ChatMessage>
             ) : null}
-            {activeRuns
-              .filter(
-                (run) =>
-                  run.label === '角色板提示词' &&
-                  (run.sessionId === undefined || run.sessionId === chat.currentSessionId)
-              )
-              .map((run) => (
-                <span key={run.id} className={styles.runMonitor}>
-                  <AgentRunPanel
-                    runId={run.id}
-                    title="生成角色板提示词"
-                    name="助手"
-                    editRun={null}
-                    onRunStatusChange={(status) => settleRun(run.id, status)}
-                  />
-                </span>
-              ))}
+            {promptRunId !== null && (chat.currentSession !== undefined || submittedIntent !== null) ? (
+              <AgentRunPanel
+                key={promptRunId}
+                runId={promptRunId}
+                title="生成角色板提示词"
+                name="助手"
+                answer={projection.answer}
+                answerActions={
+                  retryTarget === undefined || projection.answer === null ? undefined : (
+                    <MessageActions
+                      role="assistant"
+                      text={projection.answer}
+                      onRetry={() => startPrompt(retryTarget.text)}
+                    />
+                  )
+                }
+                onRunStatusChange={handlePromptStatus}
+              />
+            ) : null}
           </AgentChat>
         }
         actionBar={
-          <ActionBar className={styles.actionBar ?? ''}>
-            {bar.actions.map((action) => (
-              <Button
-                key={action.label}
-                variant={action.variant}
-                className={styles.barButton ?? ''}
-                disabled={action.disabled === true}
-                onClick={action.onClick}
-              >
-                {action.label}
-              </Button>
-            ))}
-          </ActionBar>
+          bar.actions.length === 0 ? undefined : (
+            <ActionBar className={styles.actionBar ?? ''}>
+              {bar.actions.map((action) => (
+                <Button
+                  key={action.label}
+                  variant={action.variant}
+                  className={styles.barButton ?? ''}
+                  disabled={action.disabled === true}
+                  onClick={action.onClick}
+                >
+                  {action.label}
+                </Button>
+              ))}
+            </ActionBar>
+          )
         }
       >
         <div className={styles.page} data-testid="preparation-page">
@@ -1282,20 +1304,18 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
               event.target.value = ''
             }}
           />
-          {activeRuns
-            .filter((run) => run.label === '角色板生成')
-            .map((run) => (
-              <span key={run.id} className={styles.runMonitor}>
-                <AgentRunPanel
-                  runId={run.id}
-                  title="生成角色板"
-                  name="助手"
-                  editRun={null}
-                  onRunStatusChange={(status) => settleRun(run.id, status)}
-                  onProgressChange={setBoardProgress}
-                />
-              </span>
-            ))}
+          {boardRunId !== null ? (
+            <span className={styles.boardRunMonitor}>
+              <AgentRunPanel
+                runId={boardRunId}
+                title="生成角色板"
+                name="助手"
+                editRun={null}
+                onRunStatusChange={settleBoardRun}
+                onProgressChange={setBoardProgress}
+              />
+            </span>
+          ) : null}
         </div>
       </WorkbenchLayout>
 
@@ -1354,7 +1374,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
         }}
         onStarted={(agentRunId) => {
           setBoardProgress(null)
-          setActiveRuns((current) => [...current, { id: agentRunId, label: '角色板生成' }])
+          setBoardRunId(agentRunId)
         }}
       />
     </>

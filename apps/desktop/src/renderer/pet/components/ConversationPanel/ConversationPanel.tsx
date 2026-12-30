@@ -36,7 +36,7 @@ const MessageList: React.FC<MessageListProps> = ({ displays, run }) => (
         .find((candidate) => candidate.role === 'user')
       return (
         <ChatMessage
-          key={message.id}
+          key={message.renderKey ?? message.id}
           align={message.role === 'user' ? 'end' : 'start'}
           {...agentMessageAuthorProps(message.role, '助手')}
           actions={

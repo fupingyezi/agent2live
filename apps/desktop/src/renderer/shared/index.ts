@@ -43,6 +43,7 @@ export {
   listProviders,
   patchAgentSession,
   projectAgentMessages,
+  showAgentGreeting,
   queryKeys as agentChatQueryKeys,
   replyTextFromRunEvents,
   sanitizeAgentContent,

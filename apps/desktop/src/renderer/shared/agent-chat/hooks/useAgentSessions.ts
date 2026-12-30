@@ -1,4 +1,5 @@
 import React from 'react'
+import { useSubmittedMessages, type SubmittedAgentInput } from './useSubmittedMessages'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNotification } from '@agent2live/ui-kit'
 import {
@@ -47,7 +48,7 @@ export interface AgentSessionsController {
   providersLoading: boolean
   selectSession(sessionId: string): void
   startNewSession(): void
-  commitSend(sessionId: string): void
+  commitSend(sessionId: string, input?: SubmittedAgentInput): void
   refresh(): Promise<void>
   renameSession(sessionId: string, title: string): Promise<void>
   archiveSession(sessionId: string): Promise<void>
@@ -76,6 +77,19 @@ function isDisplayableSessionMessage(message: AgentSessionMessage): boolean {
     message.role === 'assistant' ||
     (message.role === 'system' && message.kind === 'subagent-settled')
   )
+}
+
+function useConversationMessages(sessionId: string | null) {
+  const sessionQuery = useQuery({
+    queryKey: agentChatKeys.session(sessionId ?? ''),
+    queryFn: ({ signal }) => getAgentSession(sessionId ?? '', signal),
+    enabled: sessionId !== null
+  })
+  const { messages, submit: submitInput } = useSubmittedMessages(
+    sessionId,
+    sessionQuery.data?.messages.filter(isDisplayableSessionMessage) ?? []
+  )
+  return { sessionQuery, messages, submitInput }
 }
 
 /** 会话、草稿与模型共用一套状态；首次发送前不落库，发送后由服务端会话接管。 */
@@ -122,11 +136,7 @@ export function useAgentSessions(scope: AgentSessionScope): AgentSessionsControl
       (query.state.data ?? []).some((session) => session.activeRunId !== null) ? 2000 : false,
     enabled
   })
-  const sessionQuery = useQuery({
-    queryKey: agentChatKeys.session(sessionId ?? ''),
-    queryFn: ({ signal }) => getAgentSession(sessionId ?? '', signal),
-    enabled: sessionId !== null
-  })
+  const { sessionQuery, messages, submitInput } = useConversationMessages(sessionId)
 
   const persistState = React.useCallback(async (): Promise<void> => {
     const id = sessionIdRef.current
@@ -255,7 +265,8 @@ export function useAgentSessions(scope: AgentSessionScope): AgentSessionsControl
   }, [flushDraft, resetLocalConversation])
 
   const commitSend = React.useCallback(
-    (id: string): void => {
+    (id: string, input?: SubmittedAgentInput): void => {
+      submitInput(id, input)
       const isNew = sessionIdRef.current !== id
       sessionIdRef.current = id
       setSessionId(id)
@@ -269,9 +280,10 @@ export function useAgentSessions(scope: AgentSessionScope): AgentSessionsControl
       draftRef.current = ''
       setDraftState('')
       void queryClient.invalidateQueries({ queryKey: sessionsKey })
+      void queryClient.invalidateQueries({ queryKey: agentChatKeys.session(id) })
       schedulePersist()
     },
-    [queryClient, schedulePersist, sessionsKey]
+    [queryClient, schedulePersist, sessionsKey, submitInput]
   )
 
   const refresh = React.useCallback(async (): Promise<void> => {
@@ -346,8 +358,6 @@ export function useAgentSessions(scope: AgentSessionScope): AgentSessionsControl
     },
     [schedulePersist]
   )
-
-  const messages = sessionQuery.data?.messages.filter(isDisplayableSessionMessage) ?? []
 
   return {
     sessions: sessionsQuery.data ?? [],

@@ -20,6 +20,7 @@ import {
   MessageActions,
   placeRunCandidates,
   projectAgentMessages,
+  showAgentGreeting,
   useAgentSessions
 } from '@renderer/shared'
 import type { AgentMessageDisplay } from '@renderer/shared'
@@ -365,6 +366,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   })
   const displays = projection.displays
   const runAnswer = projection.answer
+  const showGreeting = showAgentGreeting(chat, displays, runId !== null || modelUpdating)
   const answerRetryTarget = displays.filter((display) => display.role === 'user').at(-1)
   const answerActions =
     runAnswer === null ? undefined : (
@@ -419,13 +421,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
           onSend: submitSteer,
           onStop: stopRun
         }}
-        dock={
-          reviewWaiting && !reviewFailed ? (
-            <p role="status" className={styles.muted}>
-              正在准备绑定预览，尚未应用。
-            </p>
-          ) : null
-        }
+        dock={rigStatusDock(reviewWaiting && !reviewFailed, modelUpdating, assistantLine)}
         headerStatus={<StatusPill label={statusBadge.label} tone={statusBadge.tone} />}
         composerReferences={chips}
         modelSelect={() => (
@@ -446,7 +442,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             .find((candidate) => candidate.role === 'user')
           return (
             <ChatMessage
-              key={message.id}
+              key={message.renderKey ?? message.id}
               align={message.role === 'user' ? 'end' : 'start'}
               {...agentMessageAuthorProps(message.role, '绑定助手')}
               after={renderCandidateCards(placement.byMessageId.get(message.id))}
@@ -456,15 +452,12 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
             </ChatMessage>
           )
         })}
-        {displays.length === 0 ||
-        modelUpdating ||
-        bindingAssistantText !== null ||
-        latestRootCause !== null ? (
+        {showGreeting ? (
           <ChatMessage align="start" author="绑定助手">
             <span data-testid="rig-assistant-line">{assistantLine}</span>
           </ChatMessage>
         ) : null}
-        {runId !== null ? (
+        {runId !== null && (chat.currentSession !== undefined || submittedIntent !== null) ? (
           <AgentRunPanel
             runId={runId}
             title="绑定助手运行"
@@ -478,6 +471,28 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         {renderCandidateCards(placement.unplaced)}
       </AgentChat>
     </div>
+  )
+}
+
+function rigStatusDock(
+  reviewWaiting: boolean,
+  modelUpdating: boolean,
+  assistantLine: string
+): React.ReactNode {
+  if (!reviewWaiting && !modelUpdating) return undefined
+  return (
+    <>
+      {reviewWaiting ? (
+        <p role="status" className={styles.muted}>
+          正在准备绑定预览，尚未应用。
+        </p>
+      ) : null}
+      {modelUpdating ? (
+        <p role="status" className={styles.muted}>
+          {assistantLine}
+        </p>
+      ) : null}
+    </>
   )
 }
 

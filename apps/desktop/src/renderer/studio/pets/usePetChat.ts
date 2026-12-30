@@ -61,7 +61,7 @@ export function usePetChat(id: string) {
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
         }
         const started = await startPetChatRun(id, input)
-        chat.commitSend(started.sessionId)
+        chat.commitSend(started.sessionId, { runId: started.runId, text })
         setRunId(started.runId)
         await chat.refresh()
       } catch (reason) {
