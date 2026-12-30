@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import type { PetModelImportResult } from '@agent2live/contracts'
-import { createPet, importPetModel, listEligibleModels, petKeys, type PetDto } from '../../api'
+import {
+  createPet,
+  getPetRuntime,
+  importPetModel,
+  listEligibleModels,
+  listPets,
+  petKeys,
+  startPetModelUpdate,
+  type PetDto
+} from '../../api'
+
+export type CreatePetPrimaryAction = 'create' | 'update' | 'created'
 
 export interface CreatePetForm {
   mode: 'live2d' | 'import'
@@ -13,7 +24,8 @@ export interface CreatePetForm {
   setName(name: string): void
   busy: boolean
   error: string | null
-  canCreate: boolean
+  primaryAction: CreatePetPrimaryAction
+  canSubmit: boolean
   modelsQuery: ReturnType<typeof useEligibleModels>
   importFile(file: File): Promise<void>
   submit(): Promise<void>
@@ -54,7 +66,26 @@ function useCreatePetSelection(input: { open: boolean; initialMode: 'live2d' | '
 
   const selectedModel =
     modelsQuery.data?.find((model) => model.modelId === selectedModelId && model.available) ?? null
-  const canCreate = mode === 'live2d' ? selectedModel !== null : imported !== null
+  const petsQuery = useQuery({
+    queryKey: petKeys.list,
+    queryFn: ({ signal }) => listPets(signal),
+    enabled: input.open
+  })
+  const existingPet =
+    mode === 'live2d' && selectedModel !== null
+      ? (petsQuery.data?.find((pet) => pet.characterId === selectedModel.characterId) ?? null)
+      : null
+  const existingPetId = existingPet?.id ?? null
+  const runtimeQuery = useQuery({
+    queryKey: [...petKeys.detail(existingPetId ?? ''), 'preview-runtime'],
+    queryFn: ({ signal }) => getPetRuntime(existingPetId ?? '', signal),
+    enabled: input.open && existingPetId !== null
+  })
+  const primaryAction: CreatePetPrimaryAction =
+    existingPet === null ? 'create' : runtimeQuery.data?.updateAvailable === true ? 'update' : 'created'
+  const canSubmit =
+    primaryAction === 'update' ||
+    (primaryAction === 'create' && (mode === 'live2d' ? selectedModel !== null : imported !== null))
   return {
     mode,
     setMode,
@@ -65,7 +96,9 @@ function useCreatePetSelection(input: { open: boolean; initialMode: 'live2d' | '
     name,
     setName,
     selectedModel,
-    canCreate,
+    existingPet,
+    primaryAction,
+    canSubmit,
     modelsQuery
   }
 }
@@ -89,19 +122,50 @@ function createFromSelection(selection: CreatePetSelection): Promise<PetDto> | n
   })
 }
 
+async function submitExistingPetUpdate(
+  selection: CreatePetSelection,
+  queryClient: QueryClient,
+  onCreated: (pet: PetDto) => void
+): Promise<void> {
+  const pet = selection.existingPet
+  if (pet === null) return
+  const result = await startPetModelUpdate(pet.id)
+  if (result.kind === 'applied') {
+    queryClient.setQueryData(petKeys.detail(pet.id), result.pet)
+  } else {
+    await window.agent2live.openPet({ launchId: result.launchId })
+  }
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: petKeys.list }),
+    queryClient.invalidateQueries({ queryKey: petKeys.detail(pet.id) }),
+    queryClient.invalidateQueries({ queryKey: [...petKeys.detail(pet.id), 'preview-runtime'] })
+  ])
+  onCreated(result.kind === 'applied' ? result.pet : pet)
+}
+
 function useCreatePetActions(selection: CreatePetSelection, onCreated: (pet: PetDto) => void) {
+  const queryClient = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const submit = async (): Promise<void> => {
-    if (!selection.canCreate || busy) return
+    if (!selection.canSubmit || busy) return
     setBusy(true)
     setError(null)
     try {
+      if (selection.primaryAction === 'update') {
+        await submitExistingPetUpdate(selection, queryClient, onCreated)
+        return
+      }
       const request = createFromSelection(selection)
-      if (request !== null) onCreated(await request)
+      if (request !== null) {
+        const pet = await request
+        await queryClient.invalidateQueries({ queryKey: petKeys.list })
+        onCreated(pet)
+      }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '桌宠创建失败，请重试')
+      const fallback = selection.primaryAction === 'update' ? '桌宠更新失败，请重试' : '桌宠创建失败，请重试'
+      setError(reason instanceof Error ? reason.message : fallback)
     } finally {
       setBusy(false)
     }

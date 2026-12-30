@@ -79,6 +79,48 @@ const enabledPet: PetDto = {
   lastStartedAt: '2026-12-13T09:42:00.000Z'
 }
 
+const eligibleModels = [
+  {
+    modelId: 'l2dpv_ready',
+    characterId: 'chr_a',
+    characterName: '紫苑',
+    title: 'Live2D 制作',
+    artVersionNumber: 2,
+    sourceKind: 'binder',
+    releasedAt: '2026-12-13T09:00:00.000Z',
+    previewAssetId: 'ast_ready',
+    available: true
+  },
+  {
+    modelId: 'l2dpv_unavailable',
+    characterId: 'chr_b',
+    characterName: '霜序',
+    title: 'Live2D 制作',
+    artVersionNumber: 1,
+    sourceKind: 'binder',
+    releasedAt: '2026-12-12T09:00:00.000Z',
+    previewAssetId: null,
+    available: false
+  }
+]
+
+function runtimeForPet(pet: PetDto, updateAvailable: boolean) {
+  return {
+    petId: pet.id,
+    artifactId: pet.activeModelId,
+    artifactHash: 'a'.repeat(64),
+    bindingId: 'rtb_a',
+    personaVersionId: 'per_a',
+    personaName: pet.name,
+    personaSummary: null,
+    modelUrl: 'agent2live-model://models/preview/model3.json',
+    window: pet.window,
+    motionMap: {},
+    modelError: null,
+    updateAvailable
+  }
+}
+
 function LocationProbe() {
   const location = useLocation()
   return <output data-testid="location">{`${location.pathname}${location.search}`}</output>
@@ -94,6 +136,17 @@ function renderPage(): void {
         <PetsPage />
         <LocationProbe />
       </MemoryRouter>
+    </QueryClientProvider>
+  )
+}
+
+function renderCreateModal(onCreated = vi.fn()): void {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } }
+  })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <CreatePetModal open initialMode="live2d" onClose={vi.fn()} onCreated={onCreated} />
     </QueryClientProvider>
   )
 }
@@ -264,47 +317,17 @@ describe('pet list', () => {
 describe('pet creation', () => {
   it('disables an unavailable model and submits the selected model line', async () => {
     const user = userEvent.setup()
-    api.listEligibleModels.mockResolvedValue([
-      {
-        modelId: 'l2dpv_ready',
-        characterId: 'chr_a',
-        characterName: '紫苑',
-        title: 'Live2D 制作',
-        artVersionNumber: 2,
-        sourceKind: 'binder',
-        releasedAt: '2026-12-13T09:00:00.000Z',
-        previewAssetId: 'ast_ready',
-        available: true
-      },
-      {
-        modelId: 'l2dpv_unavailable',
-        characterId: 'chr_b',
-        characterName: '霜序',
-        title: 'Live2D 制作',
-        artVersionNumber: 1,
-        sourceKind: 'binder',
-        releasedAt: '2026-12-12T09:00:00.000Z',
-        previewAssetId: null,
-        available: false
-      }
-    ])
+    api.listPets.mockResolvedValue([])
+    api.listEligibleModels.mockResolvedValue(eligibleModels)
     api.createPet.mockResolvedValue({
       ...disabledPet,
       id: 'pet_new',
       name: '紫苑'
     })
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } }
-    })
-    render(
-      <QueryClientProvider client={queryClient}>
-        <CreatePetModal open initialMode="live2d" onClose={vi.fn()} onCreated={vi.fn()} />
-      </QueryClientProvider>
-    )
+    renderCreateModal()
 
     expect(await screen.findByRole('radio', { name: /已完成/ })).toBeEnabled()
     expect(screen.getByRole('radio', { name: /不可用/ })).toBeDisabled()
-    expect(screen.getAllByText(/2026/).length).toBeGreaterThanOrEqual(2)
     expect(screen.getByRole('img', { name: '紫苑' })).toHaveAttribute('src', 'blob:ast_ready')
 
     await user.click(screen.getByRole('radio', { name: /已完成/ }))
@@ -316,6 +339,55 @@ describe('pet creation', () => {
         modelId: 'l2dpv_ready'
       })
     )
+  })
+
+  it('disables the primary button as 已创建 when an existing pet has no update', async () => {
+    const user = userEvent.setup()
+    api.listEligibleModels.mockResolvedValue(eligibleModels)
+    renderCreateModal()
+
+    await user.click(await screen.findByRole('radio', { name: /已完成/ }))
+    expect(await screen.findByRole('button', { name: '已创建' })).toBeDisabled()
+    expect(api.startPetModelUpdate).not.toHaveBeenCalled()
+    expect(api.createPet).not.toHaveBeenCalled()
+  })
+
+  it('shows 更新桌宠 and applies the model update for an existing pet', async () => {
+    const user = userEvent.setup()
+    const onCreated = vi.fn()
+    api.listEligibleModels.mockResolvedValue(eligibleModels)
+    api.getPetRuntime.mockResolvedValue(runtimeForPet(enabledPet, true))
+    api.startPetModelUpdate.mockResolvedValue({
+      kind: 'applied',
+      pet: { ...enabledPet, activeModelId: 'mdl_new', rowVersion: 3 }
+    })
+    renderCreateModal(onCreated)
+
+    await user.click(await screen.findByRole('radio', { name: /已完成/ }))
+    await user.click(await screen.findByRole('button', { name: '更新桌宠' }))
+
+    await waitFor(() => expect(api.startPetModelUpdate).toHaveBeenCalledWith('pet_a'))
+    expect(api.createPet).not.toHaveBeenCalled()
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'pet_a', activeModelId: 'mdl_new' }))
+  })
+
+  it('hands an update launch to the pet window when the existing pet is enabled', async () => {
+    const user = userEvent.setup()
+    const onCreated = vi.fn()
+    api.listEligibleModels.mockResolvedValue(eligibleModels)
+    api.getPetRuntime.mockResolvedValue(runtimeForPet(enabledPet, true))
+    api.startPetModelUpdate.mockResolvedValue({
+      kind: 'launch',
+      launchId: 'lch_update',
+      expiresAt: '2026-12-13T10:10:30.000Z'
+    })
+    renderCreateModal(onCreated)
+
+    await user.click(await screen.findByRole('radio', { name: /已完成/ }))
+    await user.click(await screen.findByRole('button', { name: '更新桌宠' }))
+
+    await waitFor(() => expect(window.agent2live.openPet).toHaveBeenCalledWith({ launchId: 'lch_update' }))
+    expect(onCreated).toHaveBeenCalledWith(enabledPet)
   })
 })
 

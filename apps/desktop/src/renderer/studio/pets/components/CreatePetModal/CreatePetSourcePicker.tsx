@@ -1,6 +1,5 @@
 import React from 'react'
-import { FileDropZone, Banner, Input, RadioGroup, Spinner } from '@agent2live/ui-kit'
-import { formatDateTime } from '@studio/format'
+import { FileDropZone, Banner, Input, RadioGroup, Spinner, TabList, type TabItem } from '@agent2live/ui-kit'
 import { useAssetUrl } from '@studio/hooks'
 import type { PetEligibleModelDto } from '../../api'
 import type { CreatePetForm } from './useCreatePetForm'
@@ -10,9 +9,9 @@ export interface CreatePetSourcePickerProps {
   form: CreatePetForm
 }
 
-const SOURCE_OPTIONS = [
-  { value: 'live2d', label: '从 Live2D 模型创建' },
-  { value: 'import', label: '导入外部模型' }
+const SOURCE_OPTIONS: TabItem[] = [
+  { id: 'live2d', label: '从 Live2D 模型创建' },
+  { id: 'import', label: '导入外部模型' }
 ]
 
 const ModelOption: React.FC<{ model: PetEligibleModelDto }> = ({ model }) => {
@@ -29,10 +28,6 @@ const ModelOption: React.FC<{ model: PetEligibleModelDto }> = ({ model }) => {
         </span>
         <span>
           <strong>{model.characterName}</strong>
-          <small>
-            {model.title} · 立绘 第 {model.artVersionNumber} 版 · 更新于
-            {formatDateTime(model.releasedAt)}
-          </small>
         </span>
       </span>
       <span>{model.available ? '已完成' : '不可用'}</span>
@@ -92,11 +87,12 @@ const ExternalModelPicker: React.FC<CreatePetSourcePickerProps> = ({ form }) => 
 
 export const CreatePetSourcePicker: React.FC<CreatePetSourcePickerProps> = ({ form }) => (
   <>
-    <RadioGroup
-      ariaLabel="桌宠来源"
-      options={SOURCE_OPTIONS}
+    <TabList
+      variant="segmented"
+      items={SOURCE_OPTIONS}
+      label="桌宠来源"
       value={form.mode}
-      onValueChange={(value) => form.setMode(value === 'import' ? 'import' : 'live2d')}
+      onValueChange={(id) => form.setMode(id === 'import' ? 'import' : 'live2d')}
     />
     {form.mode === 'live2d' ? <Live2DModelPicker form={form} /> : <ExternalModelPicker form={form} />}
     {form.error === null ? null : <Banner tone="danger">{form.error}</Banner>}

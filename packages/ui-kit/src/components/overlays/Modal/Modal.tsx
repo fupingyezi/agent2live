@@ -18,6 +18,13 @@ export interface ModalProps {
   closeLabel?: string
   showClose?: boolean
   className?: string
+  bodyClassName?: string
+}
+
+function closeDialog(dialog: HTMLDialogElement | null): void {
+  if (!dialog) return
+  if (typeof dialog.close === 'function' && dialog.open) dialog.close()
+  else dialog.removeAttribute('open')
 }
 
 export const Modal: React.FC<ModalProps> = ({
@@ -30,7 +37,8 @@ export const Modal: React.FC<ModalProps> = ({
   busy = false,
   closeLabel = '关闭',
   showClose = true,
-  className
+  className,
+  bodyClassName
 }) => {
   const titleId = useId()
   const descriptionId = useId()
@@ -85,11 +93,7 @@ export const Modal: React.FC<ModalProps> = ({
       style={presence.phase === 'exit' ? { pointerEvents: 'none' } : undefined}
       onAnimationEnd={(event) => {
         if (event.target !== event.currentTarget || presence.phase !== 'exit') return
-        const dialog = dialogRef.current
-        if (dialog) {
-          if (typeof dialog.close === 'function' && dialog.open) dialog.close()
-          else dialog.removeAttribute('open')
-        }
+        closeDialog(dialogRef.current)
         presence.completeTransition()
         restoreRef.current?.focus()
       }}
@@ -118,7 +122,7 @@ export const Modal: React.FC<ModalProps> = ({
           </Icon>
         ) : null}
       </header>
-      {children ? <div className={styles.modalBody}>{children}</div> : null}
+      {children ? <div className={cx(styles.modalBody, bodyClassName)}>{children}</div> : null}
       {footer ? <footer className={styles.modalFooter}>{footer}</footer> : null}
     </dialog>
   )

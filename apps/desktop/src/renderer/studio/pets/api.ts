@@ -158,10 +158,11 @@ export function startPetLaunch(petId: string): Promise<PetLaunchStartResult> {
   })
 }
 
-export function startPetModelUpdate(petId: string): Promise<PetModelUpdateStartResult> {
-  return api.request<PetModelUpdateStartResult>(`/api/v1/pets/${encodeURIComponent(petId)}/update`, {
-    method: 'POST'
-  })
+export function startPetModelUpdate(petId: string): Promise<WithIsoTimestamps<PetModelUpdateStartResult>> {
+  return api.request<WithIsoTimestamps<PetModelUpdateStartResult>>(
+    `/api/v1/pets/${encodeURIComponent(petId)}/update`,
+    { method: 'POST' }
+  )
 }
 
 export function deactivatePet(id: string, rowVersion: number): Promise<PetDto> {
