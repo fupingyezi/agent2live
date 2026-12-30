@@ -362,7 +362,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
 
   const backToCockpit = (
     <Button asChild>
-      <Link to={`/characters/${encodeURIComponent(id)}`}>返回角色驾驶舱</Link>
+      <Link to={`/characters/${encodeURIComponent(id)}`}>返回角色总览</Link>
     </Button>
   )
 
@@ -478,11 +478,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             className={styles.stageState!}
             title="创建 Live2D 项目"
             description={
-              artProjectQuery.isPending
-                ? '正在确认活动立绘…'
-                : canCreate
-                  ? '基于当前活动立绘创建。'
-                  : '还没有活动立绘。'
+              artProjectQuery.isPending ? '正在确认立绘…' : canCreate ? '基于当前立绘创建' : '还没有生成立绘'
             }
             action={
               canCreate ? (

@@ -55,7 +55,7 @@ export const Live2DProjectTopbar: React.FC<Live2DProjectTopbarProps> = ({
     >
       <Icon
         interactive
-        label="返回角色驾驶舱"
+        label="返回角色总览"
         size={26}
         glyphSize={15}
         strokeWidth={3.2}

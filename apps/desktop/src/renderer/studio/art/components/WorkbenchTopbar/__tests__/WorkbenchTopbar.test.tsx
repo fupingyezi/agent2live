@@ -29,7 +29,7 @@ describe('WorkbenchTopbar', () => {
     expect(within(topbar).getByText('提示词工作台')).toBeInTheDocument()
     expect(within(topbar).getByText('凛')).toBeInTheDocument()
 
-    const back = within(topbar).getByRole('button', { name: '返回角色驾驶舱' })
+    const back = within(topbar).getByRole('button', { name: '返回角色总览' })
     expect(back).toHaveAttribute('data-size', '26')
     expect(back).toHaveAttribute('data-glyph-size', '15')
 

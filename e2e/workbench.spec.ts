@@ -142,7 +142,7 @@ test('renders the v3 prompt workbench and saves block edits as a new version', a
     await dialog.getByLabel('正文').fill('清爽的日系赛璐璐插画，干净线稿，柔和逆光')
     await dialog.getByRole('button', { name: '保存草稿' }).click()
     await expect(dialog).toBeHidden({ timeout: 30_000 })
-    await studio.page.getByRole('button', { name: '提交为新版本' }).click()
+    await studio.page.getByRole('button', { name: '保存为新版本' }).click()
 
     await expect(studio.page.locator('[data-testid="wb3-version-overview"]')).toContainText('第 2 版')
     await expect(studio.page.locator('[data-testid="wb3-prompt-editor"]')).toContainText('柔和逆光')
@@ -178,7 +178,7 @@ test('renames the character and rolls back a prompt version', async () => {
     await blockDialog.getByLabel('正文').fill('清爽的日系赛璐璐插画，干净线稿，第二版')
     await blockDialog.getByRole('button', { name: '保存草稿' }).click()
     await expect(blockDialog).toBeHidden({ timeout: 30_000 })
-    await studio.page.getByRole('button', { name: '提交为新版本' }).click()
+    await studio.page.getByRole('button', { name: '保存为新版本' }).click()
     await expect(studio.page.locator('[data-testid="wb3-version-overview"]')).toContainText('第 2 版')
 
     const overview = studio.page.locator('[data-testid="wb3-version-overview"]')
@@ -291,7 +291,7 @@ test('applies only the selected AI rewrite operation', async () => {
       studio.page.locator('[data-testid="wb3-prompt-block-row"]').filter({ hasText: 'AI 建议' })
     ).toHaveCount(0)
 
-    await studio.page.getByRole('button', { name: '提交为新版本', exact: true }).click()
+    await studio.page.getByRole('button', { name: '保存为新版本', exact: true }).click()
     await expect(studio.page.locator('[data-testid="wb3-version-overview"]')).toContainText('第 2 版', {
       timeout: 30_000
     })
@@ -556,7 +556,7 @@ test('edits and saves the full prompt', async () => {
     await dialog.getByLabel('提示词正文').fill('完整提示词测试句子：银白长发，清爽赛璐璐。')
     await dialog.getByRole('button', { name: '保存草稿', exact: true }).click()
     await expect(dialog).toBeHidden({ timeout: 30_000 })
-    await studio.page.getByRole('button', { name: '提交为新版本' }).click()
+    await studio.page.getByRole('button', { name: '保存为新版本' }).click()
 
     const overview = studio.page.locator('[data-testid="wb3-version-overview"]')
     await expect(overview).toContainText('第 2 版', { timeout: 30_000 })
@@ -604,7 +604,7 @@ test('applies a reverse suggestion from the reference gallery', async () => {
 
     await expect(studio.page.getByRole('dialog')).toHaveCount(0, { timeout: 30_000 })
     await expect(studio.page.locator('[data-testid="wb3-prompt-editor"]')).toContainText('人物身份')
-    const submit = studio.page.getByRole('button', { name: '提交为新版本', exact: true })
+    const submit = studio.page.getByRole('button', { name: '保存为新版本', exact: true })
     await expect(submit).toBeEnabled()
     await submit.click()
     await expect(studio.page.locator('[data-testid="wb3-version-overview"]')).toContainText('第 2 版', {
@@ -809,7 +809,7 @@ test('confirms rollback when a clean draft is ahead of the active version', asyn
     await blockDialog.getByLabel('正文').fill('清爽的日系赛璐璐插画，干净线稿，第二版')
     await blockDialog.getByRole('button', { name: '保存草稿' }).click()
     await expect(blockDialog).toBeHidden({ timeout: 30_000 })
-    await studio.page.getByRole('button', { name: '提交为新版本' }).click()
+    await studio.page.getByRole('button', { name: '保存为新版本' }).click()
     const overview = studio.page.locator('[data-testid="wb3-version-overview"]')
     await expect(overview).toContainText('第 2 版', { timeout: 30_000 })
 

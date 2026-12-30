@@ -1,8 +1,3 @@
-/** 单张生成结果的候选卡。 */
-export { CandidateCard } from './CandidateCard'
-
-export type { CandidateCardProps } from './CandidateCard'
-
 /** 候选结果网格。 */
 export { CandidateGrid } from './CandidateGrid'
 

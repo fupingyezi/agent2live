@@ -81,7 +81,7 @@ export const ArtWorkbenchPage: React.FC<EmptyProps> = () => {
             description="先在角色驾驶舱创建一个项目。"
             action={
               <Button asChild>
-                <Link to={`/characters/${encodeURIComponent(id)}`}>返回角色驾驶舱</Link>
+                <Link to={`/characters/${encodeURIComponent(id)}`}>返回角色总览</Link>
               </Button>
             }
           />

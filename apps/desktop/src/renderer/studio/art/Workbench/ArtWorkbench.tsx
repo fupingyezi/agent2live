@@ -226,7 +226,7 @@ export const ArtWorkbench: React.FC<ArtWorkbenchProps> = ({
     : dirty
       ? '有未保存修改'
       : canCommit
-        ? '草稿待提交为新版本'
+        ? '草稿待保存为新版本'
         : `当前 第 ${selectedPromptVersion?.versionNumber ?? '—'} 版`
 
   return (
@@ -331,11 +331,11 @@ export const ArtWorkbench: React.FC<ArtWorkbenchProps> = ({
           <Button
             variant="secondary"
             busy={versionSubmitting}
-            busyLabel="提交中…"
+            busyLabel="保存中…"
             disabled={readOnly || !canCommit || versionSubmitting || saveBusy}
             onClick={handleSubmitVersion}
           >
-            提交为新版本
+            保存为新版本
           </Button>
         </WorkbenchActionBar>
       ) : null}

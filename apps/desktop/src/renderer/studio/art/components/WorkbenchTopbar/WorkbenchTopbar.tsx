@@ -17,7 +17,7 @@ export const WorkbenchTopbar: React.FC<WorkbenchTopbarProps> = ({ title, subtitl
       <div className={styles['wb3-topbar-heading']!}>
         <Icon
           interactive
-          label="返回角色驾驶舱"
+          label="返回角色总览"
           size={26}
           glyphSize={15}
           strokeWidth={3.2}

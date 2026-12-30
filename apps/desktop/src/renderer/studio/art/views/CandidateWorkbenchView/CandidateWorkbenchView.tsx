@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import type { ArtVersionDto, GenerationDto } from '@studio/api'
 import { useAssetUrl } from '@studio/hooks'
 import { formatDateTime } from '@studio/format'
-import { Button, ConfirmModal, EmptyState, Banner, ProgressBar } from '@agent2live/ui-kit'
+import { Button, Card, ConfirmModal, EmptyState, Banner } from '@agent2live/ui-kit'
 import { StudioLoading } from '@studio/components'
 import { CandidateGrid, GenerationParamsBar } from '../../components/generation'
 import { WorkbenchActionBar } from '../../components/WorkbenchActionBar'
@@ -18,7 +18,7 @@ export interface CandidateWorkbenchViewProps {
   selectedCandidateId: string | null
   savingCandidateId: string | null
   discarding: boolean
-  onSelectCandidate(candidateId: string): void
+  onSelectCandidate(candidateId: string | null): void
   onSaveCandidate(candidateId: string): void
   onViewArtVersion(versionId: string): void
   onSaveSelected(): void
@@ -79,26 +79,12 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
     )
   }
 
-  const running = !['succeeded', 'failed', 'cancelled', 'unknown_outcome'].includes(generation.status)
   const failed = ['failed', 'cancelled', 'unknown_outcome'].includes(generation.status)
-  const discarded =
-    generation.candidates.length > 0 &&
-    generation.candidates.every((candidate) => candidate.status === 'rejected')
   const showable = generation.candidates.filter(
     (candidate) => candidate.status === 'ready' || candidate.status === 'accepted'
   )
   const selected =
     showable.find((candidate) => candidate.id === selectedCandidateId && candidate.status === 'ready') ?? null
-  const seconds =
-    generation.updatedAt && generation.createdAt
-      ? Math.max(
-          0,
-          Math.round(
-            (new Date(generation.updatedAt).getTime() - new Date(generation.createdAt).getTime()) / 1000
-          )
-        )
-      : null
-  const selectedCount = selected ? 1 : 0
 
   return (
     <div className={styles['wb3-candidates-view']!} data-testid="wb3-candidates-view">
@@ -107,7 +93,6 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
         promptVersionNumber={promptVersionNumber}
         providerLabel={providerLabel}
         onBackToPrompt={onBackToPrompt}
-        onRegenerate={onRegenerate}
       />
       <div className={styles['wb3-candidates-scroll']!}>
         {error ? (
@@ -115,22 +100,9 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
             <Banner tone="danger">{error}</Banner>
           </div>
         ) : null}
-        {running ? (
-          <div className={styles['wb3-candidates-progress']!}>
-            <strong>正在生成 {generation.count} 张图</strong>
-            <ProgressBar
-              label="生成进度"
-              {...(generation.progress === null ? {} : { value: generation.progress })}
-            />
-            <div className={styles['wb3-candidate-grid']!}>
-              {Array.from({ length: generation.count }, (_, index) => (
-                <div key={index} className={styles['wb3-candidate-skeleton']!} aria-hidden="true" />
-              ))}
-            </div>
-          </div>
-        ) : failed ? (
+        {failed ? (
           <EmptyState
-            title="这次生成没有完成"
+            title="生成失败"
             description={generation.errorMessage ?? generation.errorCode ?? '请调整模型或参数后重试。'}
             action={
               <Button variant="primary" onClick={onRetry}>
@@ -138,56 +110,49 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
               </Button>
             }
           />
-        ) : discarded ? (
-          <EmptyState
-            title="本批已丢弃"
-            description="本批结果已作废，回到提示词工作台继续调整。"
-            action={
-              <Button variant="primary" onClick={onBackToPrompt}>
-                去提示词工作台
-              </Button>
-            }
-          />
         ) : (
-          <div className={styles['wb3-candidate-compare']!}>
-            <aside className={styles['wb3-candidate-baseline']!} data-testid="wb3-candidate-baseline">
-              <header>
-                <strong>{baseVersion ? '当前立绘（本次基线）' : hasBase ? '本次基线' : '首次立绘'}</strong>
-              </header>
-              <div className={styles['wb3-candidate-baseline-image']!}>
-                {!hasBase ? (
-                  <span>当前没有旧立绘，直接按提示词生成。</span>
-                ) : baseVersion === null ? (
-                  <span>对比图暂不可用，当前立绘不受影响。</span>
-                ) : baseLoading ? (
-                  <span>加载中…</span>
-                ) : baseUrl ? (
-                  <img src={baseUrl} alt="当前立绘" />
-                ) : (
-                  <span>无法加载当前立绘</span>
-                )}
-              </div>
-              <footer>
-                {baseVersion ? (
-                  <>
-                    <strong>第 {baseVersion.versionNumber} 版</strong>
-                    <span>{formatDateTime(baseVersion.createdAt)}</span>
-                  </>
-                ) : hasBase ? (
-                  <span>正在读取对比图</span>
-                ) : (
-                  <span>提示词驱动的新起点</span>
-                )}
-              </footer>
-            </aside>
+          <div className={styles['wb3-candidate-compare']!} data-has-baseline={hasBase ? 'true' : 'false'}>
+            {hasBase ? (
+              <Card
+                className={styles['wb3-candidate-baseline']!}
+                bodyClassName={styles['wb3-candidate-baseline-body']!}
+                data-testid="wb3-candidate-baseline"
+              >
+                <header>
+                  <strong>当前立绘</strong>
+                </header>
+                <div className={styles['wb3-candidate-baseline-image']!}>
+                  {baseVersion === null ? (
+                    <span>对比图暂不可用，当前立绘不受影响。</span>
+                  ) : baseLoading ? (
+                    <span>加载中…</span>
+                  ) : baseUrl ? (
+                    <img src={baseUrl} alt="当前立绘" />
+                  ) : (
+                    <span>无法加载当前立绘</span>
+                  )}
+                </div>
+                <footer>
+                  {baseVersion ? (
+                    <>
+                      <strong>第 {baseVersion.versionNumber} 版</strong>
+                      <span>{formatDateTime(baseVersion.createdAt)}</span>
+                    </>
+                  ) : (
+                    <span>正在读取对比图</span>
+                  )}
+                </footer>
+              </Card>
+            ) : null}
             <CandidateGrid
               candidates={showable}
               requestedCount={generation.count}
               selectedId={selectedCandidateId}
               savingId={savingCandidateId}
-              seconds={seconds}
               layout="strip"
-              onSelect={onSelectCandidate}
+              onSelect={(candidateId) =>
+                onSelectCandidate(candidateId === selectedCandidateId ? null : candidateId)
+              }
               onSave={onSaveCandidate}
               onViewArtVersion={onViewArtVersion}
               onRetrySlot={onRetrySlot}
@@ -197,24 +162,21 @@ export const CandidateWorkbenchView: React.FC<CandidateWorkbenchViewProps> = ({
       </div>
       <WorkbenchActionBar
         status={
-          running
-            ? `生成中 · ${generation.progress ?? 0}%`
-            : failed
-              ? '生成失败'
-              : selectedCount === 0
-                ? '选择一张图 · 选中后替换当前立绘'
-                : `已选 ${selectedCount} 张 · 将替换当前立绘`
+          failed ? '生成失败' : selected ? '已选 1 张 · 将替换当前立绘' : '选择一张图 · 选中后替换当前立绘'
         }
       >
-        <Button variant="secondary" disabled={running || discarding} onClick={() => setConfirmDiscard(true)}>
+        <Button variant="secondary" disabled={discarding} onClick={() => setConfirmDiscard(true)}>
           {discarding ? '丢弃中…' : '丢弃本批'}
+        </Button>
+        <Button variant="secondary" onClick={onRegenerate}>
+          重新生成
         </Button>
         {failed ? (
           <Button variant="primary" onClick={onRetry}>
             重试
           </Button>
         ) : (
-          <Button variant="primary" disabled={!selected || running} onClick={onSaveSelected}>
+          <Button variant="primary" disabled={!selected} onClick={onSaveSelected}>
             存为立绘
           </Button>
         )}

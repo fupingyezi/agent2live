@@ -63,6 +63,12 @@
   color: var(--a2l-color-input-placeholder);
 }
 
+/* 由 clearable 提供自定义清除按钮，避免 Chromium 再绘制原生叉号。 */
+.input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 .affix {
   display: inline-flex;
   flex: 0 0 auto;

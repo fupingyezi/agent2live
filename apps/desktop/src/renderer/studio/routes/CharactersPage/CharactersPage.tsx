@@ -205,7 +205,6 @@ export const CharactersPage: React.FC<EmptyProps> = () => {
                 onValueChange={setSearch}
               />
             </form>
-            <span className={styles['studio-overview-avatar']!} aria-hidden="true" />
           </>
         }
       />

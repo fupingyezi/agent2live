@@ -32,7 +32,7 @@ describe('Live2DProjectTopbar', () => {
 
     const topbar = screen.getByTestId('live2d-project-topbar')
     expect(topbar).toHaveAttribute('data-character-id', 'chr_1')
-    const back = within(topbar).getByRole('button', { name: '返回角色驾驶舱' })
+    const back = within(topbar).getByRole('button', { name: '返回角色总览' })
     expect(back).toBeInTheDocument()
     expect(back).toHaveAttribute('data-size', '26')
     expect(back).toHaveAttribute('data-glyph-size', '15')
@@ -80,7 +80,7 @@ describe('Live2DProjectTopbar', () => {
     expect(screen.queryByRole('menuitem', { name: /版本历史/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: /切换来源立绘/ })).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: '返回角色驾驶舱' }))
+    await user.click(screen.getByRole('button', { name: '返回角色总览' }))
     await user.click(screen.getByTestId('live2d-topbar-overflow'))
     expect(await screen.findByRole('dialog', { name: '更多操作' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: /版本历史/ })).toHaveTextContent('版本历史')
