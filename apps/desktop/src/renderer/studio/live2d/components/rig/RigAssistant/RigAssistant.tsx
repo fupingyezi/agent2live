@@ -24,7 +24,7 @@ import {
 } from '@renderer/shared'
 import type { AgentMessageDisplay } from '@renderer/shared'
 import { AGENT_ENTRYPOINTS } from '../../../agent-entrypoints'
-import { AgentRunPanel, AssistantChip } from '../../assistant'
+import { AgentRunPanel, AssistantChip, useAssistantRun } from '../../assistant'
 import { AssetCanvas } from '../../preparation'
 import { EDIT_RUN_STATUS_LABELS, EDIT_RUN_STATUS_TONES } from '../../../edit-run-presentation'
 import { live2dKeys } from '../../../api/keys'
@@ -194,10 +194,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { notify } = useNotification()
-  const [submittedIntent, setSubmittedIntent] = React.useState<string | null>(null)
   const [targetPartIds, setTargetPartIds] = React.useState<string[]>([])
-  const [runId, setRunId] = React.useState<string | null>(null)
-  const [runStatus, setRunStatus] = React.useState<AgentRunStatus | null>(null)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
   const intentRef = React.useRef<HTMLTextAreaElement | null>(null)
   const chat = useAgentSessions({
@@ -205,6 +202,8 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
     scopeKind: 'live2dDocument',
     scopeId: document.id
   })
+  const { submittedIntent, runId, runStatus, setRunStatus, startNewSession, selectSession, commitRun } =
+    useAssistantRun(chat)
 
   const { candidatesQuery, reviewFailed, reviewIsError, reviewWaiting, reviewRefresh } = useRigCandidates(
     document.id,
@@ -280,10 +279,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
         ...(chat.model === null ? {} : { model: chat.model })
       })
-      chat.commitSend(started.sessionId)
-      setRunId(started.agentRunId)
-      setRunStatus('queued')
-      setSubmittedIntent(intent)
+      commitRun(started, intent)
       await queryClient.invalidateQueries({ queryKey: live2dKeys.rigAgentRuns(document.id) })
     })
   }
@@ -304,26 +300,6 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
       await queryClient.invalidateQueries({ queryKey: queryKeys.agentRun(runId) })
     })
   }
-
-  const startNewSession = (): void => {
-    chat.startNewSession()
-    setRunId(null)
-    setRunStatus(null)
-    setSubmittedIntent(null)
-  }
-
-  const selectSession = (id: string): void => {
-    chat.selectSession(id)
-    const activeRunId = chat.sessions.find((session) => session.id === id)?.activeRunId ?? null
-    setRunId(activeRunId)
-    setRunStatus(null)
-    setSubmittedIntent(null)
-  }
-
-  React.useEffect(() => {
-    if (runId !== null || chat.currentSessionId === null || chat.latestRunId === null) return
-    setRunId(chat.latestRunId)
-  }, [chat.currentSessionId, chat.latestRunId, runId])
 
   const acceptCandidate = (candidate: Live2DEditRunDto, rebuild = false): void => {
     const blockReason = rigCandidateAcceptBlockReason(candidate, document)

@@ -97,7 +97,7 @@ describe('resolveLive2DEntry', () => {
     ).toEqual({ kind: 'missing-version', project: expect.objectContaining({ id: 'l2d_1' }) })
   })
 
-  it('selects the only project whose version matches the art version', () => {
+  it('keeps the original project even when a legacy sibling matches the art version', () => {
     const resolution = resolveLive2DEntry({
       projects: [
         { project: project('l2d_1', 'l2dv_1'), versions: [version('l2dv_1', 'l2d_1', 'art_1', 1)] },
@@ -108,41 +108,8 @@ describe('resolveLive2DEntry', () => {
 
     expect(resolution).toMatchObject({
       kind: 'version',
-      project: { id: 'l2d_2' },
-      version: { id: 'l2dv_2' }
-    })
-  })
-
-  it('asks the user to pick when several projects share the art version', () => {
-    const resolution = resolveLive2DEntry({
-      projects: [
-        { project: project('l2d_1', 'l2dv_1'), versions: [version('l2dv_1', 'l2d_1', 'art_1', 1)] },
-        { project: project('l2d_2', 'l2dv_2'), versions: [version('l2dv_2', 'l2d_2', 'art_1', 1)] }
-      ],
-      artVersionId: 'art_1'
-    })
-
-    expect(resolution.kind).toBe('picker')
-    if (resolution.kind !== 'picker') return
-    expect(resolution.candidates.map((candidate) => candidate.project.id)).toEqual(['l2d_1', 'l2d_2'])
-    expect(resolution.candidates.map((candidate) => candidate.versionId)).toEqual(['l2dv_1', 'l2dv_2'])
-  })
-
-  it('asks the user to pick between projects without a matching art version', () => {
-    const resolution = resolveLive2DEntry({
-      projects: [
-        { project: project('l2d_1', 'l2dv_1'), versions: [version('l2dv_1', 'l2d_1', 'art_1', 1)] },
-        { project: project('l2d_2', 'l2dv_2'), versions: [version('l2dv_2', 'l2d_2', 'art_2', 1)] }
-      ],
-      artVersionId: 'art_9'
-    })
-
-    expect(resolution).toMatchObject({
-      kind: 'picker',
-      candidates: [
-        { project: { id: 'l2d_1' }, versionId: 'l2dv_1' },
-        { project: { id: 'l2d_2' }, versionId: 'l2dv_2' }
-      ]
+      project: { id: 'l2d_1' },
+      version: { id: 'l2dv_1' }
     })
   })
 })

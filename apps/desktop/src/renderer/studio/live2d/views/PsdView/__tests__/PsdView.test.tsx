@@ -2113,3 +2113,46 @@ describe('PsdView facial expression workbench', () => {
     })
   })
 })
+
+describe('facial expression conversation history', () => {
+  it('keeps rejected expressions in the originating reply and clears them for a fresh generation', async () => {
+    chatApi.messages = [{ id: 'answer', role: 'assistant', text: '旧表情结果', at: 2, runId: 'agent-run-1' }]
+    layerCandidates = [stateCandidate({ id: 'cand-state', status: 'rejected' })]
+    queryApi.listFacialExpressionResults.mockResolvedValue([
+      facialResult({ agentRunId: 'another-session', label: '其他会话表情' }),
+      facialResult({ id: 'old', candidateId: 'cand-state', label: '闭眼' })
+    ])
+    renderPage()
+    await waitForPage()
+    const panel = await screen.findByTestId('facial-expression-panel')
+    expect(screen.getByText('旧表情结果').closest('article')).toContainElement(panel)
+    expect(panel).toHaveTextContent('已拒绝')
+    expect(screen.queryByText('其他会话表情')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '新对话' }))
+    expect(screen.queryByTestId('facial-expression-panel')).not.toBeInTheDocument()
+    chatApi.runIds = ['run-state-1']
+    fireEvent.click(screen.getByTestId('layer-state-action'))
+    await waitFor(() => expect(mutationApi.startLayerStateRun).toHaveBeenCalled())
+    expect(screen.queryByTestId('facial-expression-panel')).not.toBeInTheDocument()
+  })
+
+  it('never borrows a matching expression candidate from another run in the same chat', async () => {
+    chatApi.runIds = ['agent-run-1', 'agent-run-2']
+    layerCandidates = [stateCandidate({ agentRunId: 'agent-run-2' })]
+    queryApi.listFacialExpressionResults.mockResolvedValue([
+      facialResult({ candidateId: null, status: 'failed', retryable: true }),
+      facialResult({ id: 'fr-new', agentRunId: 'agent-run-2' })
+    ])
+    chatApi.messages = [
+      { id: 'first', role: 'assistant', text: '第一次生成', at: 1, runId: 'agent-run-1' },
+      { id: 'second', role: 'assistant', text: '第二次生成', at: 2, runId: 'agent-run-2' }
+    ]
+    renderPage()
+    await waitForPage()
+    const preview = await screen.findByTestId('facial-preview-eyes.closed')
+    expect(screen.getByText('第二次生成').closest('article')).toContainElement(preview)
+    expect(screen.getByText('第一次生成').closest('article')).toContainElement(
+      screen.getByTestId('facial-retry-eyes.closed')
+    )
+  })
+})

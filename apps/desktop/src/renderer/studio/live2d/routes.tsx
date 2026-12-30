@@ -1,6 +1,6 @@
 import React from 'react'
 import { Link, Navigate, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Boxes, ChevronLeft } from 'lucide-react'
 import { Button, EmptyState, Icon, Banner, useNotification, type EmptyProps } from '@agent2live/ui-kit'
 import { getArtProject, getCharacter, listArtVersions, queryKeys, type ArtVersionDto } from '@studio/api'
@@ -144,12 +144,11 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     enabled: entryActive
   })
 
-  const entryVersionQueries = useQueries({
-    queries: (entryProjectsQuery.data ?? []).map((project) => ({
-      queryKey: live2dKeys.versions(project.id),
-      queryFn: ({ signal }: { signal: AbortSignal }) => listLive2DVersions(project.id, signal),
-      enabled: entryActive
-    }))
+  const entryProject = entryProjectsQuery.data?.[0]
+  const entryVersions = useQuery({
+    queryKey: live2dKeys.versions(entryProject?.id ?? ''),
+    queryFn: ({ signal }) => listLive2DVersions(entryProject!.id, signal),
+    enabled: entryActive && !!entryProject
   })
 
   const artProjectQuery = useQuery({
@@ -175,18 +174,12 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
     enabled: Boolean(activeVersionId)
   })
 
-  const entrySnapshots = (entryProjectsQuery.data ?? []).map((project, index) => ({
-    project,
-    versions: entryVersionQueries[index]?.data ?? []
-  }))
-  const entryVersionError = entryVersionQueries.find((query) => query.isError)?.error ?? null
+  const entryVersionError = entryProject ? entryVersions.error : null
   const entryLoading =
     entryActive &&
-    (entryProjectsQuery.isPending ||
-      artProjectQuery.isPending ||
-      entryVersionQueries.some((query) => query.isPending))
+    (entryProjectsQuery.isPending || artProjectQuery.isPending || (!!entryProject && entryVersions.isPending))
   const entryResolution = resolveLive2DEntry({
-    projects: entrySnapshots,
+    projects: entryProject ? [{ project: entryProject, versions: entryVersions.data ?? [] }] : [],
     artVersionId: view.artVersionId
   })
 
@@ -393,7 +386,7 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
             error={entryProjectsQuery.error ?? entryVersionError}
             onRetry={() => {
               void entryProjectsQuery.refetch()
-              for (const query of entryVersionQueries) void query.refetch()
+              if (entryProject) void entryVersions.refetch()
             }}
           />
         )
@@ -410,39 +403,6 @@ export const Live2DRoutes: React.FC<EmptyProps> = () => {
               stage: view.stage
             })}
           />
-        )
-      }
-
-      if (entryResolution.kind === 'picker') {
-        return shellState(
-          { 'data-testid': 'live2d-entry-picker' },
-          <>
-            <EmptyState
-              icon={<Boxes size={20} />}
-              className={styles.stageState!}
-              title="选择 Live2D 项目"
-              description="这个美术项目下有多个 Live2D 项目。"
-            />
-            <ul className={styles.pickerList}>
-              {entryResolution.candidates.map((candidate) => (
-                <li key={candidate.project.id}>
-                  <Button asChild variant="secondary">
-                    <Link
-                      to={live2dHref({
-                        characterId: id,
-                        projectId: candidate.project.id,
-                        versionId: candidate.versionId,
-                        stage: view.stage
-                      })}
-                    >
-                      {candidate.project.title}
-                      {candidate.versionId === null ? '（还没有版本）' : ''}
-                    </Link>
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </>
         )
       }
 

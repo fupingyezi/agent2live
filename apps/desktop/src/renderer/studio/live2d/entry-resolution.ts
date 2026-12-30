@@ -6,14 +6,8 @@ export interface Live2DEntrySnapshot {
   versions: Live2DProjectVersionDto[]
 }
 
-export interface Live2DEntryCandidate {
-  project: Live2DProjectDto
-  versionId: string | null
-}
-
 export type Live2DEntryResolution =
   | { kind: 'version'; project: Live2DProjectDto; version: Live2DProjectVersionDto }
-  | { kind: 'picker'; candidates: Live2DEntryCandidate[] }
   | { kind: 'create-project' }
   | { kind: 'missing-version'; project: Live2DProjectDto }
 
@@ -40,45 +34,11 @@ export function preferredEntryVersion(
   return sorted[0] ?? null
 }
 
-/**
- * 单个美术项目可能对应多个 Live2D 项目；有唯一来源匹配时直接进入，
- * 多项目冲突交给用户选择，没有任何项目时才提供显式创建入口。
- */
 export function resolveLive2DEntry(input: {
   projects: readonly Live2DEntrySnapshot[]
   artVersionId: string | null
 }): Live2DEntryResolution {
   const { projects, artVersionId } = input
-  if (projects.length === 0) return { kind: 'create-project' }
-
-  if (artVersionId !== null) {
-    const matching = projects.flatMap((snapshot) => {
-      const version = snapshot.versions.find((candidate) => candidate.sourceArtVersionId === artVersionId)
-      return version ? [{ project: snapshot.project, versionId: version.id }] : []
-    })
-    if (matching.length === 1) {
-      const candidate = matching[0]
-      const snapshot = candidate
-        ? projects.find((item) => item.project.id === candidate.project.id)
-        : undefined
-      const version = snapshot
-        ? preferredEntryVersion(snapshot.project, snapshot.versions, artVersionId)
-        : null
-      if (snapshot && version) return { kind: 'version', project: snapshot.project, version }
-    }
-    if (matching.length > 1) return { kind: 'picker', candidates: matching }
-  }
-
-  if (projects.length > 1) {
-    return {
-      kind: 'picker',
-      candidates: projects.map((snapshot) => ({
-        project: snapshot.project,
-        versionId: preferredEntryVersion(snapshot.project, snapshot.versions, artVersionId)?.id ?? null
-      }))
-    }
-  }
-
   const [snapshot] = projects
   if (!snapshot) return { kind: 'create-project' }
   const version = preferredEntryVersion(snapshot.project, snapshot.versions, artVersionId)

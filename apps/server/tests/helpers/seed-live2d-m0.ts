@@ -116,7 +116,10 @@ function insertSeedDocuments(
   }
 }
 
-export async function seedLive2DM0(ctx: TestApp): Promise<Live2DM0Seed> {
+export async function seedLive2DM0(
+  ctx: TestApp,
+  owner: 'primary' | 'secondary' = 'primary'
+): Promise<Live2DM0Seed> {
   const character = ctx.services.characters.create({ title: 'Live2D 测试角色' }, SEED_CONTEXT)
   const primary = ctx.services.projects.create(character.id, { title: '主立绘项目' }, SEED_CONTEXT)
   const secondary = ctx.services.projects.create(character.id, { title: '副立绘项目' }, SEED_CONTEXT)
@@ -184,6 +187,7 @@ export async function seedLive2DM0(ctx: TestApp): Promise<Live2DM0Seed> {
     layers: newId('live2dDocument'),
     rig: newId('live2dDocument')
   }
+  const sourceId = owner === 'primary' ? primarySecond.id : secondaryArt.id
   const seed = ctx.db.transaction(() => {
     ctx.db
       .prepare(
@@ -191,7 +195,7 @@ export async function seedLive2DM0(ctx: TestApp): Promise<Live2DM0Seed> {
          (id, art_project_id, title, active_version_id, created_at, updated_at, row_version)
          values (?, ?, 'Live2D 制作', null, ?, ?, 1)`
       )
-      .run(live2dProjectId, primary.id, now, now)
+      .run(live2dProjectId, owner === 'primary' ? primary.id : secondary.id, now, now)
     ctx.db
       .prepare(
         `insert into live2d_project_versions
@@ -199,7 +203,7 @@ export async function seedLive2DM0(ctx: TestApp): Promise<Live2DM0Seed> {
           created_at, updated_at, row_version)
          values (?, ?, null, ?, 1, 'preparation', ?, ?, 1)`
       )
-      .run(live2dProjectVersionId, live2dProjectId, primarySecond.id, now, now)
+      .run(live2dProjectVersionId, live2dProjectId, sourceId, now, now)
     insertSeedDocuments(ctx, live2dProjectVersionId, documentIds, now)
     ctx.db
       .prepare(

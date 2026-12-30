@@ -133,15 +133,13 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
     },
     enabled: primaryProject !== null && live2dTabActive
   })
-  const live2dProjects = live2dProjectsQuery.data ?? []
-  const live2dVersionQueries = useQueries({
-    queries: live2dProjects.map((project) => ({
-      queryKey: live2dKeys.versions(project.id),
-      queryFn: ({ signal }: { signal: AbortSignal }) => listLive2DVersions(project.id, signal),
-      enabled: live2dTabActive
-    }))
+  const live2dProject = live2dProjectsQuery.data?.[0]
+  const live2dVersionQuery = useQuery({
+    queryKey: live2dKeys.versions(live2dProject?.id ?? 'none'),
+    queryFn: ({ signal }) => listLive2DVersions(live2dProject!.id, signal),
+    enabled: live2dTabActive && !!live2dProject
   })
-  const live2dVersions = live2dVersionQueries.flatMap((query) => query.data ?? [])
+  const live2dVersions = live2dVersionQuery.data ?? []
   const live2dBuildQueries = useQueries({
     queries: live2dVersions.map((version) => ({
       queryKey: live2dKeys.builds(version.id),
@@ -161,21 +159,19 @@ export const CharacterCockpitPage: React.FC<EmptyProps> = () => {
   const live2dLoading =
     live2dTabActive &&
     (live2dProjectsQuery.isPending ||
-      live2dVersionQueries.some((query) => query.isPending) ||
+      (!!live2dProject && live2dVersionQuery.isPending) ||
       live2dBuildQueries.some((query) => query.isPending) ||
       (completedBuild !== null && previewQuery.isPending))
   const live2dError = live2dTabActive
     ? (live2dProjectsQuery.error ??
-      live2dVersionQueries.find((query) => query.isError)?.error ??
+      live2dVersionQuery.error ??
       live2dBuildQueries.find((query) => query.isError)?.error ??
       previewQuery.error ??
       null)
     : null
   const retryLive2d = (): void => {
     if (live2dProjectsQuery.isError) void live2dProjectsQuery.refetch()
-    for (const query of live2dVersionQueries) {
-      if (query.isError) void query.refetch()
-    }
+    if (live2dVersionQuery.isError) void live2dVersionQuery.refetch()
     for (const query of live2dBuildQueries) {
       if (query.isError) void query.refetch()
     }

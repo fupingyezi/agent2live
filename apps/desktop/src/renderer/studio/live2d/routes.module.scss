@@ -70,16 +70,6 @@
   );
 }
 
-.pickerList {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--a2l-space-2);
-  margin: var(--a2l-space-5) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
 // 渐变画布上的状态不再带卡片底与虚线边框，与角色台占位一样只有图标和文字。
 .stageState {
   background: transparent;

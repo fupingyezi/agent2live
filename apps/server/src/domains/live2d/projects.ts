@@ -153,7 +153,7 @@ export class Live2DProjectService {
       throw new AppError('RESOURCE_DELETED', { resource: 'artProject' })
     }
     const rows = this.deps.db
-      .prepare('select * from live2d_projects where art_project_id = ? order by created_at, id')
+      .prepare('select * from live2d_projects where art_project_id = ? order by created_at, id limit 1')
       .all(artProjectId) as ProjectRow[]
     return rows.map((row) => toProjectDto(row))
   }
@@ -191,6 +191,8 @@ export class Live2DProjectService {
   createProject(artProjectId: string, input: CreateLive2DProjectInput, ids: RequestIds): Live2DProjectDto {
     return withEvents(this.deps.db, this.deps.events, (events) => {
       const source = this.requireArtProjectSource(artProjectId)
+      const [existing] = this.listProjects(artProjectId)
+      if (existing) return existing
       const now = this.deps.clock.now()
       const projectId = newId('live2dProject')
       const versionId = newId('live2dProjectVersion')

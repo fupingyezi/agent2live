@@ -28,7 +28,6 @@ export type {
 /** 美术项目入口到 Live2D 项目的解析：唯一匹配直接进入，冲突交给用户选择。 */
 export { preferredEntryVersion, resolveLive2DEntry, resolveLive2DVersionContext } from './entry-resolution'
 export type {
-  Live2DEntryCandidate,
   Live2DEntryResolution,
   Live2DEntrySnapshot,
   Live2DVersionContextResolution

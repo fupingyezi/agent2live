@@ -5,3 +5,4 @@ export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } 
 /** 输入区上方的上下文胶囊。 */
 export { AssistantChip } from './AssistantChip'
 export type { AssistantChipProps } from './AssistantChip'
+export { useAssistantRun } from './useAssistantRun'

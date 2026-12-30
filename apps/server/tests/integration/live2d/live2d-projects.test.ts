@@ -57,9 +57,11 @@ function thrownError(run: () => unknown): AppError {
   throw new Error('expected the call to throw')
 }
 
-async function fixture(): Promise<{ ctx: TestApp; seed: Live2DM0Seed }> {
+async function fixture(
+  owner: 'primary' | 'secondary' = 'primary'
+): Promise<{ ctx: TestApp; seed: Live2DM0Seed }> {
   const ctx = await createTestApp()
-  const seed = await seedLive2DM0(ctx)
+  const seed = await seedLive2DM0(ctx, owner)
   return { ctx, seed }
 }
 
@@ -135,7 +137,7 @@ function live2dEvents(ctx: TestApp) {
 
 describe('live2d projects', () => {
   it('creates version 1 with three empty documents from the active ArtVersion', async () => {
-    const { ctx, seed } = await fixture()
+    const { ctx, seed } = await fixture('secondary')
     try {
       const project = ctx.services.live2dProjects.createProject(
         seed.primaryProjectId,
@@ -369,7 +371,7 @@ describe('live2d projects', () => {
       )
       expect(stale.code).toBe('ROW_VERSION_CONFLICT')
 
-      const other = ctx.services.live2dProjects.createProject(seed.primaryProjectId, {}, IDS)
+      const other = ctx.services.live2dProjects.createProject(seed.secondaryProjectId, {}, IDS)
       const mismatch = thrownError(() =>
         ctx.services.live2dProjects.openVersion(
           seed.live2dProjectId,
@@ -463,7 +465,7 @@ describe('live2d projects', () => {
   })
 
   it('keeps revisions and events unchanged for no-op open and stage writes', async () => {
-    const { ctx, seed } = await fixture()
+    const { ctx, seed } = await fixture('secondary')
     try {
       const project = ctx.services.live2dProjects.createProject(
         seed.primaryProjectId,
@@ -495,7 +497,7 @@ describe('live2d projects', () => {
   })
 
   it('records ID-and-count audit metadata for every write command', async () => {
-    const { ctx, seed } = await fixture()
+    const { ctx, seed } = await fixture('secondary')
     try {
       const project = ctx.services.live2dProjects.createProject(
         seed.primaryProjectId,
@@ -596,7 +598,7 @@ describe('live2d projects', () => {
   })
 
   it('records ID-only Live2D events scoped to the owning project', async () => {
-    const { ctx, seed } = await fixture()
+    const { ctx, seed } = await fixture('secondary')
     try {
       const project = ctx.services.live2dProjects.createProject(
         seed.primaryProjectId,
@@ -670,7 +672,7 @@ describe('live2d projects', () => {
 
 describe('live2d project routes', () => {
   it('creates, reads and lists projects with ETag, Location and idempotency', async () => {
-    const { ctx, seed } = await fixture()
+    const { ctx, seed } = await fixture('secondary')
     try {
       const payload = { title: 'HTTP 工作台' }
       const headers = { ...ctx.auth, 'idempotency-key': 'live2d-create-0001' }
@@ -931,4 +933,26 @@ describe('live2d project routes', () => {
       await ctx.close()
     }
   })
+})
+
+it('reuses the same Live2D project without adding versions on repeated creation', async () => {
+  const { ctx, seed } = await fixture()
+  try {
+    const service = ctx.services.live2dProjects
+    const project = service.createProject(seed.primaryProjectId, {}, IDS)
+    expect(project.id).toBe(seed.live2dProjectId)
+    expect(service.listVersions(project.id)).toHaveLength(1)
+    expect(live2dEvents(ctx)).toHaveLength(0)
+    expect(() =>
+      ctx.db
+        .prepare(
+          `insert into live2d_projects
+      (id,art_project_id,title,created_at,updated_at,row_version)
+      select ?,art_project_id,title,created_at,updated_at,1 from live2d_projects where id = ?`
+        )
+        .run(newId('live2dProject'), project.id)
+    ).toThrow('art project already has a Live2D project')
+  } finally {
+    await ctx.close()
+  }
 })

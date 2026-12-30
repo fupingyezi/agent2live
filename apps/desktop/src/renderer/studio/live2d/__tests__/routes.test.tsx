@@ -259,7 +259,7 @@ describe('Live2DRoutes entry resolution', () => {
     })
   })
 
-  it('asks the user to choose when several projects match the art version', async () => {
+  it('opens only the original Live2D project for legacy duplicates', async () => {
     const second: Live2DProjectDto = { ...project, id: 'l2d_2', activeVersionId: 'l2dv_2' }
     queryApi.listLive2DProjects.mockResolvedValue([project, second])
     queryApi.listLive2DVersions.mockImplementation(async (projectId: string) =>
@@ -267,7 +267,9 @@ describe('Live2DRoutes entry resolution', () => {
     )
     renderRoute('/characters/chr_1/live2d?artProject=artp_1&artVersion=art_1')
 
-    expect(await screen.findByTestId('live2d-entry-picker')).toBeInTheDocument()
-    expect(screen.getAllByRole('link')).toHaveLength(2)
+    await waitFor(() =>
+      expect(screen.getByTestId('live2d-shell')).toHaveAttribute('data-version-id', 'l2dv_1')
+    )
+    expect(queryApi.listLive2DVersions.mock.calls.some(([id]) => id === 'l2d_2')).toBe(false)
   })
 })
