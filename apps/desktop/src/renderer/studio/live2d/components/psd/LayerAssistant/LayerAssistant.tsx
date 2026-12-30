@@ -1,6 +1,6 @@
 import React from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { Button, ChatMessage, Banner, useNotification } from '@agent2live/ui-kit'
 import {
   isTerminalRunStatus,
@@ -25,7 +25,6 @@ import { AGENT_ENTRYPOINTS } from '../../../agent-entrypoints'
 import { AgentRunPanel, AssistantChip, useAssistantRun } from '../../assistant'
 import { live2dKeys } from '../../../api/keys'
 import { startLayerAgentRun, startLayerStateRun } from '../../../api/mutations'
-import { listFacialExpressionResults, listLayerAgentRuns } from '../../../api/queries'
 import type { Live2DDocumentDto, Live2DEditRunDto, Live2DFacialExpressionResultDto } from '../../../api/types'
 import type { PsdSelection } from '../../../views/PsdView/psd-store'
 import {
@@ -39,7 +38,8 @@ import {
   type LayerCandidateReview,
   type PsdCutPathDraft
 } from '../../../views/PsdView/psd-view'
-import { FacialExpressionPanel, FacialPartsEditor } from '../FacialExpressionsPanel'
+import { FacialReviewModal, facialReviewEntry } from './FacialReviewModal'
+import { useLayerAssistantResults } from './useLayerAssistantResults'
 import {
   candidateEvidenceSummary,
   candidatePreviewTitle,
@@ -73,11 +73,6 @@ interface LayerCandidateCardProps {
   onPreview(candidate: Live2DEditRunDto): void
   onAccept(candidateId: string): void
   onReject(candidateId: string): void
-}
-
-/** 已处理或失败的候选不再占用对话流。 */
-function isSettledCandidate(candidate: Live2DEditRunDto): boolean {
-  return candidate.status === 'accepted' || candidate.status === 'rejected' || candidate.status === 'failed'
 }
 
 /** 仅保留影响接受的状态提示；内部质量校验与越界细节不进入候选卡。 */
@@ -336,30 +331,6 @@ function layerMessageActions(
   )
 }
 
-function useFacialResults(document: Live2DDocumentDto, runStatus: AgentRunStatus | null) {
-  return useQuery({
-    queryKey: live2dKeys.facialExpressionResults(document.id),
-    queryFn: ({ signal }) => listFacialExpressionResults(document.id, signal),
-    refetchInterval: runStatus !== null && !isTerminalRunStatus(runStatus) ? 2000 : false
-  })
-}
-
-/** 候选读取失败只通过全局通知提示一次，不在对话底栏插入会改变高度的提示条。 */
-function useCandidatesErrorNotice(isError: boolean): void {
-  const { notify } = useNotification()
-  const reportedRef = React.useRef(false)
-
-  React.useEffect(() => {
-    if (!isError) {
-      reportedRef.current = false
-      return
-    }
-    if (reportedRef.current) return
-    reportedRef.current = true
-    notify({ tone: 'danger', title: '改动读取失败', message: '请稍后重试。' })
-  }, [isError, notify])
-}
-
 export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   document,
   state,
@@ -392,27 +363,14 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   const { submittedIntent, runId, runStatus, setRunStatus, startNewSession, selectSession, commitRun } =
     useAssistantRun(chat, onClearCutPath)
 
-  const candidatesQuery = useQuery({
-    queryKey: live2dKeys.layerAgentRuns(document.id),
-    queryFn: ({ signal }) => listLayerAgentRuns(document.id, signal),
-    refetchInterval: runStatus !== null && !isTerminalRunStatus(runStatus) ? 2000 : false
+  const results = useLayerAssistantResults({
+    document,
+    chat,
+    runId,
+    runStatus,
+    submittedRunId: submittedIntent === null ? null : runId
   })
-  useCandidatesErrorNotice(candidatesQuery.isError)
-
-  const allCandidates = candidatesQuery.data ?? []
-  const facialResultsQuery = useFacialResults(document, runStatus)
-  const sessionRunIds = React.useMemo(
-    () => new Set((chat.currentSession?.runs ?? []).map((run) => run.id)),
-    [chat.currentSession]
-  )
-  // 结果卡只属于产生它的当前会话；切换会话或已处理的候选不再占用对话流。
-  const candidates = React.useMemo(
-    () =>
-      allCandidates.filter(
-        (candidate) => sessionRunIds.has(candidate.agentRunId) && !isSettledCandidate(candidate)
-      ),
-    [allCandidates, sessionRunIds]
-  )
+  const { candidates } = results
   const selectedCandidate =
     candidates.find((candidate) => candidate.id === selectedCandidateId) ?? candidates[0] ?? null
 
@@ -497,6 +455,8 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         ...(chat.currentSessionId === null ? {} : { sessionId: chat.currentSessionId }),
         ...(chat.model === null ? {} : { model: chat.model })
       })
+      results.markFacialRun(started.agentRunId)
+      closeFacialReview()
       commitRun(started, intent)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: live2dKeys.layerAgentRuns(document.id) }),
@@ -580,50 +540,27 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         {...(answerRetryTarget === undefined ? {} : { onRetry: () => start(answerRetryTarget.text) })}
       />
     )
-  const placement = React.useMemo(
-    () => placeRunCandidates(chat.messages, displays, candidates, runId, candidateRunId),
-    [chat.messages, displays, candidates, runId]
-  )
-  const facialResults = (facialResultsQuery.data ?? []).filter(
-    (item) =>
-      chat.currentSessionId !== null && (sessionRunIds.has(item.agentRunId) || item.agentRunId === runId)
+  const placement = placeRunCandidates(
+    chat.messages,
+    displays,
+    results.inlineCandidates,
+    runId,
+    candidateRunId
   )
   const facialPlacement = placeRunCandidates(
     chat.messages,
     displays,
-    facialResults,
+    results.facialResults,
     runId,
     (item) => item.agentRunId
   )
-  const editorRunId = facialPlacement.currentRun[0]?.agentRunId ?? facialResults[0]?.agentRunId
-  const facialPanel = (items: readonly Live2DFacialExpressionResultDto[] | undefined): React.ReactNode => {
-    if (!items?.length) return undefined
-    const results = [...items].sort((left, right) => left.order - right.order)
-    return (
-      <div className={styles.facialPanels}>
-        <FacialExpressionPanel
-          document={document}
-          state={state}
-          results={results}
-          candidates={allCandidates.filter((candidate) => candidate.agentRunId === results[0]?.agentRunId)}
-          busy={busy || busyAction !== null}
-          dirty={dirty}
-          onPreviewCandidate={preview}
-          onAcceptCandidate={onAcceptCandidate}
-          onRejectCandidate={onRejectCandidate}
-          onRetryAction={retryFacialAction}
-        />
-        {results[0]?.agentRunId === editorRunId && (
-          <FacialPartsEditor
-            documentId={document.id}
-            state={state}
-            busy={busy || busyAction !== null}
-            {...(onPreviewLayers === undefined ? {} : { onPreviewLayers })}
-          />
-        )}
-      </div>
-    )
+  const closeFacialReview = (): void => {
+    results.closeReview()
+    setPreviewOpen(false)
+    setPreviewCandidate(null)
   }
+  const facialEntry = (items: readonly Live2DFacialExpressionResultDto[] | undefined): React.ReactNode =>
+    facialReviewEntry(items, results.allCandidates, runActive ? runId : null, results.openReview)
   const cards = (items: readonly Live2DEditRunDto[] | undefined): React.ReactNode =>
     layerCandidateCards({
       items,
@@ -641,7 +578,7 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
   ): React.ReactNode =>
     results?.length ? (
       <>
-        {facialPanel(results)}
+        {facialEntry(results)}
         {cards(edits)}
       </>
     ) : (
@@ -660,8 +597,14 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         placeholder="描述修改内容"
         submitLabel={runActive ? '发送引导' : '开始 AI 优化'}
         onDraftChange={chat.setDraft}
-        onNew={startNewSession}
-        onSelect={selectSession}
+        onNew={() => {
+          closeFacialReview()
+          startNewSession()
+        }}
+        onSelect={(id) => {
+          closeFacialReview()
+          selectSession(id)
+        }}
         onSubmit={() => {
           if (runActive) void submitSteer()
           else start()
@@ -737,11 +680,12 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         ) : null}
         {Array.from(new Set(facialPlacement.unplaced.map((item) => item.agentRunId)), (id) => (
           <React.Fragment key={id}>
-            {facialPanel(facialPlacement.unplaced.filter((item) => item.agentRunId === id))}
+            {facialEntry(facialPlacement.unplaced.filter((item) => item.agentRunId === id))}
           </React.Fragment>
         ))}
         {runId !== null && (chat.currentSession !== undefined || submittedIntent !== null) ? (
           <AgentRunPanel
+            key={runId}
             runId={runId}
             title="图层助手运行"
             name="图层助手"
@@ -753,6 +697,22 @@ export const LayerAssistant: React.FC<LayerAssistantProps> = ({
         ) : null}
         {cards(placement.unplaced)}
       </AgentChat>
+      <FacialReviewModal
+        open={!previewOpen && results.reviewResults.length > 0}
+        document={document}
+        state={state}
+        results={results.reviewResults}
+        candidates={results.reviewCandidates}
+        showEditor={results.showEditor}
+        busy={busy || busyAction !== null || runActive}
+        dirty={dirty}
+        onPreviewCandidate={preview}
+        onAcceptCandidate={onAcceptCandidate}
+        onRejectCandidate={onRejectCandidate}
+        onRetryAction={retryFacialAction}
+        onClose={closeFacialReview}
+        {...(onPreviewLayers === undefined ? {} : { onPreviewLayers })}
+      />
       <LayerCandidatePreviewModal
         open={previewOpen}
         candidate={previewCandidate}

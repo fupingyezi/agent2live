@@ -459,6 +459,7 @@ export const RigAssistant: React.FC<RigAssistantProps> = ({
         ) : null}
         {runId !== null && (chat.currentSession !== undefined || submittedIntent !== null) ? (
           <AgentRunPanel
+            key={runId}
             runId={runId}
             title="绑定助手运行"
             name="绑定助手"

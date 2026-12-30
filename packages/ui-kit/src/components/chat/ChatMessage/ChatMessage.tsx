@@ -36,6 +36,6 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
     {leading}
     <p className={styles.bubble}>{children}</p>
     {after === undefined ? null : after}
-    {actions === undefined ? null : <div className={styles.actions}>{actions}</div>}
+    {actions == null ? null : <div className={styles.actions}>{actions}</div>}
   </article>
 )

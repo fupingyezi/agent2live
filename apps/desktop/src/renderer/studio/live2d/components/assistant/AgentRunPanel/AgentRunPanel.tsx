@@ -4,6 +4,7 @@ import { ArrowRight, HelpCircle, ListChecks, ShieldAlert, TriangleAlert } from '
 import {
   Button,
   ChatAssistantMark,
+  ChatInteractionDock,
   ChatNoticeCard,
   ChatResultCard,
   ChatRunTrace,
@@ -381,14 +382,7 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
     enabled: approvalWaiting,
     refetchInterval: runStatus === 'waiting_child' ? 2_000 : false
   })
-  const pendingApproval = pendingApprovalQuery.data ?? null
-  const pendingApprovals: AgentRunPanelApproval[] = !approvalWaiting
-    ? []
-    : approvals.length > 0
-      ? approvals
-      : pendingApproval
-        ? [approvalPanelEntry(pendingApproval)]
-        : []
+  const pendingApprovals = inlineApprovals(approvalWaiting, approvals, pendingApprovalQuery.data ?? null)
 
   const runAction = async (action: string, operation: () => Promise<unknown>): Promise<void> => {
     setBusyAction(action)
@@ -479,91 +473,93 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
         </div>
       )}
 
-      {pendingApprovals.length > 0 ? (
-        <div className={styles.cards}>
-          {inlineApprovals(pendingApprovals).map((approval) => (
+      <ChatInteractionDock>
+        {pendingApprovals.length > 0 ? (
+          <div className={styles.cards}>
+            {pendingApprovals.map((approval) => (
+              <ChatNoticeCard
+                key={approval.id}
+                tone="warning"
+                icon={<ShieldAlert size={16} />}
+                title="需要许可"
+                meta="仅本次调用有效"
+                actions={
+                  <>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={busyAction !== null}
+                      onClick={() => decide(approval.id, 'approved')}
+                    >
+                      允许
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      disabled={busyAction !== null}
+                      onClick={() => decide(approval.id, 'denied')}
+                    >
+                      拒绝
+                    </Button>
+                  </>
+                }
+              >
+                允许「{approval.toolId}」在本任务内执行。
+              </ChatNoticeCard>
+            ))}
+          </div>
+        ) : null}
+
+        {runStatus === 'waiting_user' && questions.length > 0 ? (
+          <div className={styles.cards}>
             <ChatNoticeCard
-              key={approval.id}
-              tone="warning"
-              icon={<ShieldAlert size={16} />}
-              title="需要许可"
-              meta="仅本次调用有效"
+              tone="accent"
+              icon={<HelpCircle size={16} />}
+              title="需要确认"
+              meta="等待回答"
+              note="选择一项，或直接输入"
               actions={
-                <>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={busyAction !== null}
-                    onClick={() => decide(approval.id, 'approved')}
-                  >
-                    允许
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="quiet"
-                    disabled={busyAction !== null}
-                    onClick={() => decide(approval.id, 'denied')}
-                  >
-                    拒绝
-                  </Button>
-                </>
+                <Button size="sm" variant="primary" disabled={busyAction !== null} onClick={submitAnswers}>
+                  提交回答
+                </Button>
               }
             >
-              允许「{approval.toolId}」在本任务内执行。
-            </ChatNoticeCard>
-          ))}
-        </div>
-      ) : null}
-
-      {runStatus === 'waiting_user' && questions.length > 0 ? (
-        <div className={styles.cards}>
-          <ChatNoticeCard
-            tone="accent"
-            icon={<HelpCircle size={16} />}
-            title="需要确认"
-            meta="等待回答"
-            note="选择一项，或直接输入"
-            actions={
-              <Button size="sm" variant="primary" disabled={busyAction !== null} onClick={submitAnswers}>
-                提交回答
-              </Button>
-            }
-          >
-            {questions.map((question) => {
-              const value = answers[question.id] ?? defaultAnswer(question)
-              if (question.options !== undefined && question.options.length > 0) {
-                return (
-                  <div key={question.id} className={styles.question}>
-                    <p className={styles.questionText}>{question.prompt}</p>
-                    <div className={styles.options}>
-                      {question.options.map((option) => (
-                        <Toggle
-                          key={option}
-                          pressed={value === option}
-                          className={styles.option!}
-                          onPressedChange={() =>
-                            setAnswers((current) => ({ ...current, [question.id]: option }))
-                          }
-                        >
-                          {option}
-                        </Toggle>
-                      ))}
+              {questions.map((question) => {
+                const value = answers[question.id] ?? defaultAnswer(question)
+                if (question.options !== undefined && question.options.length > 0) {
+                  return (
+                    <div key={question.id} className={styles.question}>
+                      <p className={styles.questionText}>{question.prompt}</p>
+                      <div className={styles.options}>
+                        {question.options.map((option) => (
+                          <Toggle
+                            key={option}
+                            pressed={value === option}
+                            className={styles.option!}
+                            onPressedChange={() =>
+                              setAnswers((current) => ({ ...current, [question.id]: option }))
+                            }
+                          >
+                            {option}
+                          </Toggle>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )
+                }
+                return (
+                  <Field key={question.id} label={question.prompt}>
+                    <TextField
+                      value={value}
+                      onValueChange={(next) => setAnswers((current) => ({ ...current, [question.id]: next }))}
+                    />
+                  </Field>
                 )
-              }
-              return (
-                <Field key={question.id} label={question.prompt}>
-                  <TextField
-                    value={value}
-                    onValueChange={(next) => setAnswers((current) => ({ ...current, [question.id]: next }))}
-                  />
-                </Field>
-              )
-            })}
-          </ChatNoticeCard>
-        </div>
-      ) : null}
+              })}
+            </ChatNoticeCard>
+          </div>
+        ) : null}
+      </ChatInteractionDock>
 
       {stopStatus === null ? null : (
         <div className={styles.cards}>
@@ -621,6 +617,12 @@ export const AgentRunPanel: React.FC<AgentRunPanelProps> = ({
   )
 }
 
-function inlineApprovals(items: AgentRunPanelApproval[]) {
-  return items.filter((a) => a.surface !== 'review')
+function inlineApprovals(
+  waiting: boolean,
+  approvals: AgentRunPanelApproval[],
+  pending: AgentApprovalDto | null
+): AgentRunPanelApproval[] {
+  if (!waiting) return []
+  const items = approvals.length > 0 ? approvals : pending === null ? [] : [approvalPanelEntry(pending)]
+  return items.filter((item) => item.surface !== 'review')
 }

@@ -40,15 +40,19 @@
 
 .actions {
   display: flex;
+  min-height: 24px;
   flex-wrap: wrap;
   align-items: center;
   gap: 2px;
+}
+
+.message[data-align='end'] .actions {
   opacity: 0;
   pointer-events: none;
 }
 
-.message:hover .actions,
-.message:focus-within .actions {
+.message[data-align='end']:hover .actions,
+.message[data-align='end']:has(:focus-visible) .actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -59,9 +63,8 @@
   }
 }
 
-@media (pointer: coarse) {
-  .actions {
-    min-height: 24px;
+@media (hover: none) and (pointer: coarse) {
+  .message[data-align='end'] .actions {
     opacity: 1;
     pointer-events: auto;
   }

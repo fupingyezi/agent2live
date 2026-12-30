@@ -773,6 +773,7 @@ export const PsdView: React.FC<PsdViewProps> = ({ characterId, projectId, versio
       }
       inspector={
         <LayerAssistant
+          key={readyDocument.id}
           document={readyDocument}
           state={state}
           selectedLayerIds={selectedLayerIds}

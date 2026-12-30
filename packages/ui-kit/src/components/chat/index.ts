@@ -2,6 +2,10 @@
 export { ChatPanel } from './ChatPanel'
 export type { ChatPanelProps } from './ChatPanel'
 
+/** 将当前待处理交互固定在对话输入区上方。 */
+export { ChatInteractionDock } from './ChatPanel'
+export type { ChatInteractionDockProps } from './ChatPanel'
+
 /** 对话中统一使用的 AI 星星标识。 */
 export { ChatAssistantMark } from './ChatAssistantMark'
 export type { ChatAssistantMarkProps } from './ChatAssistantMark'

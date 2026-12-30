@@ -4,7 +4,7 @@ import styles from './ChatMessageActions.module.scss'
 
 export interface ChatMessageAction {
   label: string
-  icon?: React.ReactNode
+  icon: React.ReactNode
   onSelect?(): void
 }
 
@@ -24,18 +24,19 @@ export const ChatMessageActions: React.FC<ChatMessageActionsProps> = ({
 }) => (
   <div className={cx(styles.row, className)} data-align={align}>
     <div className={styles.toolbar} role="toolbar" aria-label={label} data-chat-message-actions>
-      {actions.map((action, index) => (
-        <React.Fragment key={action.label}>
-          {index === 0 ? null : <span className={styles.separator} aria-hidden="true" />}
-          <button type="button" className={styles.action} onClick={action.onSelect}>
-            {action.icon === undefined ? null : (
-              <span className={styles.icon} aria-hidden="true">
-                {action.icon}
-              </span>
-            )}
-            <span>{action.label}</span>
-          </button>
-        </React.Fragment>
+      {actions.map((action) => (
+        <button
+          key={action.label}
+          type="button"
+          className={styles.action}
+          aria-label={action.label}
+          title={action.label}
+          onClick={action.onSelect}
+        >
+          <span className={styles.icon} aria-hidden="true">
+            {action.icon}
+          </span>
+        </button>
       ))}
     </div>
   </div>

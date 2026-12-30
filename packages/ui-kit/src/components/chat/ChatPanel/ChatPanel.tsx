@@ -1,4 +1,5 @@
 import React from 'react'
+import { renderPortalInto } from '../../../internal/portal'
 import { cx } from '../../../internal/polymorphic'
 import styles from './ChatPanel.module.scss'
 
@@ -17,6 +18,19 @@ export interface ChatPanelProps {
   className?: string
 }
 
+const ChatInteractionDockContext = React.createContext<HTMLDivElement | null | undefined>(undefined)
+
+export interface ChatInteractionDockProps {
+  children: React.ReactNode
+}
+
+/** 运行内的待处理交互直接投影到所属对话的输入区；独立运行面板保留原位。 */
+export const ChatInteractionDock: React.FC<ChatInteractionDockProps> = ({ children }) => {
+  const target = React.useContext(ChatInteractionDockContext)
+  if (target === undefined) return <>{children}</>
+  return target === null ? null : renderPortalInto(children, target)
+}
+
 /** 固定卡头与输入区的可滚动对话面板。 */
 export const ChatPanel: React.FC<ChatPanelProps> = ({
   title,
@@ -32,6 +46,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
   label,
   className
 }) => {
+  const [interactionDock, setInteractionDock] = React.useState<HTMLDivElement | null>(null)
   const accessibleLabel = label ?? (typeof title === 'string' ? title : '对话')
   return (
     <section className={cx(styles.panel, className)} aria-label={accessibleLabel}>
@@ -55,13 +70,16 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
         data-chat-flow
         {...(mode === 'thread' ? { role: 'log', 'aria-label': `${accessibleLabel}对话` } : {})}
       >
-        {mode === 'history' ? (history ?? children) : children}
+        <ChatInteractionDockContext.Provider value={interactionDock}>
+          {mode === 'history' ? (history ?? children) : children}
+        </ChatInteractionDockContext.Provider>
       </div>
       {dock === undefined ? null : (
         <div className={styles.dock} data-chat-dock>
           {dock}
         </div>
       )}
+      <div className={styles.interactionDock} data-chat-interaction-dock ref={setInteractionDock} />
       {composer}
     </section>
   )

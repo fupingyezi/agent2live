@@ -73,7 +73,7 @@
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--a2l-space-4);
   min-height: 0;
   padding: var(--a2l-space-3) 14px;
   overflow-x: clip;
@@ -86,12 +86,27 @@
   padding: 0;
 }
 
-.dock {
+.dock,
+.interactionDock {
   display: flex;
   min-width: 0;
   padding: 0 14px;
   flex-direction: column;
   gap: 10px;
+}
+
+.interactionDock {
+  flex: 0 1 auto;
+  max-height: 45%;
+  overflow-y: auto;
+}
+
+.interactionDock:empty {
+  display: none;
+}
+
+.dock + .interactionDock:not(:empty) {
+  margin-block-start: var(--a2l-space-2);
 }
 
 .flow::-webkit-scrollbar {

@@ -228,9 +228,6 @@ export const FacialExpressionPanel: React.FC<FacialExpressionPanelProps> = ({
     state.items.find((item) => item.id === layerId)?.name ?? candidateLayerNames.get(layerId) ?? layerId
   return (
     <section className={styles.facialPanel} data-testid="facial-expression-panel" aria-label="脸部表情结果">
-      <header className={styles.candidateHeader}>
-        <h3 className={styles.subTitle}>脸部表情</h3>
-      </header>
       {results.map((item) => {
         const candidate = candidateFor(item)
         const status = statusOf(item, candidate)

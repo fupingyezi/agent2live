@@ -760,6 +760,13 @@
   gap: var(--a2l-space-1);
 }
 
+.facialReviewEntry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--a2l-space-1);
+}
+
 .candidateStatusLine {
   margin: 0;
   color: var(--a2l-color-text-muted);

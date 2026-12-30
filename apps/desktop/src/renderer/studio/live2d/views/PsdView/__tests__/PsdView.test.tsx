@@ -4,11 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import {
   FACIAL_PART_GROUP_IDS,
   type AgentSessionMessage,
+  type AgentRunStatus,
   type LayerOperation,
   type Live2DLayerDocumentItem
 } from '@agent2live/contracts'
@@ -69,7 +70,9 @@ vi.mock('@studio/hooks', () => ({
 const chatApi = vi.hoisted(() => ({
   sessionId: 'ases_test' as string | null,
   runIds: ['agent-run-1'] as string[],
-  messages: [] as AgentSessionMessage[]
+  messages: [] as AgentSessionMessage[],
+  runStatus: null as AgentRunStatus | null,
+  latestRunId: null as string | null
 }))
 
 vi.mock('@renderer/shared', async (importOriginal) => {
@@ -84,7 +87,7 @@ vi.mock('@renderer/shared', async (importOriginal) => {
       return {
         sessions: [],
         currentSessionId: sessionId,
-        latestRunId: null as string | null,
+        latestRunId: chatApi.latestRunId,
         currentSession:
           sessionId === null ? undefined : { id: sessionId, runs: chatApi.runIds.map((id) => ({ id })) },
         messages: sessionId === null ? [] : [...chatApi.messages, ...submitted],
@@ -131,20 +134,26 @@ vi.mock('../../../components/assistant/AgentRunPanel', async () => {
       runId,
       title,
       answer,
-      answerContent
+      answerContent,
+      onRunStatusChange
     }: {
       runId: string
       title?: string
       answer?: string | null
       answerContent?: React.ReactNode
-    }) =>
-      react.createElement(
+      onRunStatusChange?: (status: AgentRunStatus) => void
+    }) => {
+      react.useEffect(() => {
+        if (chatApi.runStatus !== null) onRunStatusChange?.(chatApi.runStatus)
+      }, [runId, chatApi.runStatus])
+      return react.createElement(
         'section',
         { 'data-testid': `agent-run-panel-${runId}` },
         title ?? 'Agent 运行',
         answer ?? null,
         answerContent ?? null
       )
+    }
   }
 })
 
@@ -464,7 +473,7 @@ beforeEach(() => {
   layerStates = []
   chatApi.sessionId = 'ases_test'
   chatApi.runIds = ['agent-run-1']
-  chatApi.messages = []
+  Object.assign(chatApi, { messages: [], runStatus: null, latestRunId: null })
 
   queryApi.listLive2DDocuments.mockReset().mockResolvedValue([layersDocument()])
   queryApi.getLive2DDocument.mockReset().mockImplementation(async () => layersDocument())
@@ -538,6 +547,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  focusManager.setFocused(undefined)
   cleanup()
 })
 
@@ -1990,6 +2000,21 @@ describe('PsdView layer state overlay', () => {
   })
 })
 
+async function openFacialReview(runId = 'agent-run-1'): Promise<HTMLElement> {
+  const entry = await screen.findByTestId(`facial-review-${runId}`)
+  expect(screen.queryByTestId('facial-expression-panel')).not.toBeInTheDocument()
+  fireEvent.click(entry)
+  const panel = await screen.findByTestId('facial-expression-panel')
+  expect(screen.getByRole('dialog', { name: '脸部表情审核' })).toContainElement(panel)
+  return panel
+}
+
+function closeFacialReview(): void {
+  fireEvent.click(
+    within(screen.getByRole('dialog', { name: '脸部表情审核' })).getByRole('button', { name: '关闭' })
+  )
+}
+
 describe('PsdView facial expression workbench', () => {
   it('shows per-item results with layers, face zoom, next step and action controls', async () => {
     const user = userEvent.setup()
@@ -2038,8 +2063,8 @@ describe('PsdView facial expression workbench', () => {
     ])
     renderPage()
     await waitForPage()
-    const panel = await screen.findByTestId('facial-expression-panel')
-    expect(panel).toBeInTheDocument()
+    await openFacialReview()
+    expect(screen.queryByTestId('layer-candidate-cand-state')).not.toBeInTheDocument()
     const closed = within(screen.getByTestId('facial-result-eyes.closed'))
     expect(closed.getByTestId('facial-status-eyes.closed')).toHaveTextContent('待确认')
     expect(closed.getByTestId('facial-material-eyes.closed')).toHaveTextContent('素材：本次生成')
@@ -2062,7 +2087,7 @@ describe('PsdView facial expression workbench', () => {
     const closeButtons = screen.getAllByRole('button', { name: '关闭' })
     fireEvent.click(closeButtons[closeButtons.length - 1]!)
 
-    await user.click(closed.getByTestId('facial-accept-eyes.closed'))
+    await user.click(await screen.findByTestId('facial-accept-eyes.closed'))
     await waitFor(() => {
       expect(mutationApi.acceptEditRun).toHaveBeenCalledWith('doc-layers', 'cand-state', 4)
     })
@@ -2093,7 +2118,7 @@ describe('PsdView facial expression workbench', () => {
     ])
     renderPage()
     await waitForPage()
-    await screen.findByTestId('facial-expression-panel')
+    await openFacialReview()
     const editor = within(await screen.findByTestId('facial-parts-editor'))
     expect(editor.getByText('脸部部件分组')).toBeInTheDocument()
 
@@ -2130,19 +2155,139 @@ describe('PsdView facial expression workbench', () => {
   })
 })
 
+it('refreshes accepted and rejected statuses in the same review and preserves them after reopening', async () => {
+  layerCandidates = [
+    stateCandidate({ id: 'cand-state' }),
+    stateCandidate({ id: 'cand-mouth', resultId: 'mouth.open' })
+  ]
+  queryApi.listFacialExpressionResults.mockResolvedValue([
+    facialResult(),
+    facialResult({ id: 'mouth', candidateId: 'cand-mouth', actionKey: 'mouth.open', label: '张嘴', order: 2 })
+  ])
+  mutationApi.acceptEditRun.mockImplementationOnce(async () => {
+    layerCandidates = layerCandidates.map((item) =>
+      item.id === 'cand-state' ? { ...item, status: 'accepted' } : item
+    )
+    return layersDocument()
+  })
+  mutationApi.rejectEditRun.mockImplementationOnce(async () => {
+    const rejected = stateCandidate({ id: 'cand-mouth', resultId: 'mouth.open', status: 'rejected' })
+    layerCandidates = [layerCandidates[0]!, rejected]
+    return rejected
+  })
+  renderPage()
+  await waitForPage()
+  await openFacialReview()
+  fireEvent.click(screen.getByTestId('facial-accept-eyes.closed'))
+  await waitFor(() => expect(screen.getByTestId('facial-status-eyes.closed')).toHaveTextContent('已接受'))
+  await waitFor(() => expect(screen.getByTestId('facial-reject-mouth.open')).toBeEnabled())
+  fireEvent.click(screen.getByTestId('facial-reject-mouth.open'))
+  await waitFor(() => expect(screen.getByTestId('facial-status-mouth.open')).toHaveTextContent('已拒绝'))
+  expect(mutationApi.rejectEditRun).toHaveBeenCalledWith('doc-layers', 'cand-mouth')
+  closeFacialReview()
+  const panel = await openFacialReview()
+  expect(panel).toHaveTextContent('已接受')
+  expect(panel).toHaveTextContent('已拒绝')
+  expect(within(panel).queryByRole('button', { name: '接受' })).not.toBeInTheDocument()
+  expect(within(panel).queryByRole('button', { name: '拒绝' })).not.toBeInTheDocument()
+})
+
+it('does not auto-open a restored completed run, even when it has pending review candidates', async () => {
+  chatApi.latestRunId = 'agent-run-1'
+  chatApi.runStatus = 'completed'
+  layerCandidates = [stateCandidate()]
+  queryApi.listFacialExpressionResults.mockResolvedValue([facialResult()])
+  renderPage()
+  await waitForPage()
+  const entry = await screen.findByTestId('facial-review-agent-run-1')
+  expect(screen.getByTestId('agent-run-panel-agent-run-1')).toContainElement(entry)
+  expect(screen.queryByRole('dialog', { name: '脸部表情审核' })).not.toBeInTheDocument()
+  fireEvent.click(entry)
+  expect(await screen.findByRole('dialog', { name: '脸部表情审核' })).toContainElement(
+    screen.getByTestId('facial-accept-eyes.closed')
+  )
+})
+
+it('waits for expression settlement and candidate persistence after the agent reports completion', async () => {
+  const runId = 'run-state-1'
+  focusManager.setFocused(true)
+  queryApi.listFacialExpressionResults.mockResolvedValue([
+    facialResult({ agentRunId: runId, status: 'running', candidateId: null })
+  ])
+  chatApi.runStatus = 'completed'
+  renderPage()
+  await waitForPage()
+  fireEvent.click(screen.getByTestId('layer-state-action'))
+  await screen.findByTestId(`facial-review-${runId}`)
+  expect(screen.queryByRole('dialog', { name: '脸部表情审核' })).not.toBeInTheDocument()
+
+  queryApi.listFacialExpressionResults.mockResolvedValue([facialResult({ agentRunId: runId })])
+  const reads = queryApi.listLayerAgentRuns.mock.calls.length
+  await waitFor(() => expect(queryApi.listLayerAgentRuns.mock.calls.length).toBeGreaterThan(reads), {
+    timeout: 5000
+  })
+  expect(screen.queryByRole('dialog', { name: '脸部表情审核' })).not.toBeInTheDocument()
+  layerCandidates = [stateCandidate({ agentRunId: runId })]
+  const dialog = await screen.findByRole('dialog', { name: '脸部表情审核' }, { timeout: 4000 })
+  expect(within(dialog).getByTestId('facial-accept-eyes.closed')).toBeEnabled()
+}, 10000)
+
+it('automatically opens only a newly completed facial run and never reopens it after dismissal', async () => {
+  chatApi.runIds = ['agent-run-1', 'run-state-1']
+  queryApi.listFacialExpressionResults.mockResolvedValue([
+    facialResult({ id: 'old', label: '旧闭眼', candidateId: null, status: 'present' })
+  ])
+  renderPage()
+  await waitForPage()
+  expect(await screen.findByTestId('facial-review-agent-run-1')).toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '脸部表情审核' })).not.toBeInTheDocument()
+
+  chatApi.runStatus = 'completed'
+  layerCandidates = [stateCandidate({ agentRunId: 'run-state-1' })]
+  queryApi.listFacialExpressionResults.mockResolvedValue([
+    facialResult({ id: 'old', label: '旧闭眼', candidateId: null, status: 'present' }),
+    facialResult({ id: 'new', agentRunId: 'run-state-1', label: '本轮闭眼' })
+  ])
+  fireEvent.click(screen.getByTestId('layer-state-action'))
+  const dialog = await screen.findByRole('dialog', { name: '脸部表情审核' })
+  expect(dialog).toHaveTextContent('本轮闭眼')
+  expect(dialog).not.toHaveTextContent('旧闭眼')
+  expect(
+    within(screen.getByRole('log', { name: 'AI 图层助手对话' })).queryByTestId('facial-expression-panel')
+  ).not.toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }))
+  expect(screen.queryByRole('dialog', { name: '脸部表情审核' })).not.toBeInTheDocument()
+  fireEvent.click(await screen.findByTestId('facial-review-run-state-1'))
+  expect(await screen.findByRole('dialog', { name: '脸部表情审核' })).toHaveTextContent('本轮闭眼')
+})
+
 describe('facial expression conversation history', () => {
   it('keeps rejected expressions in the originating reply and clears them for a fresh generation', async () => {
     chatApi.messages = [{ id: 'answer', role: 'assistant', text: '旧表情结果', at: 2, runId: 'agent-run-1' }]
-    layerCandidates = [stateCandidate({ id: 'cand-state', status: 'rejected' })]
+    layerCandidates = [
+      stateCandidate({ id: 'cand-state', status: 'rejected' }),
+      stateCandidate({ id: 'cand-accepted', status: 'accepted', resultId: 'mouth.open' })
+    ]
     queryApi.listFacialExpressionResults.mockResolvedValue([
       facialResult({ agentRunId: 'another-session', label: '其他会话表情' }),
-      facialResult({ id: 'old', candidateId: 'cand-state', label: '闭眼' })
+      facialResult({ id: 'old', candidateId: 'cand-state', label: '闭眼' }),
+      facialResult({
+        id: 'accepted',
+        candidateId: 'cand-accepted',
+        actionKey: 'mouth.open',
+        label: '张嘴',
+        order: 2
+      })
     ])
     renderPage()
     await waitForPage()
+    const entry = await screen.findByTestId('facial-review-agent-run-1')
+    expect(screen.getByText('旧表情结果').closest('article')).toContainElement(entry)
+    expect(screen.queryByTestId('facial-expression-panel')).not.toBeInTheDocument()
+    fireEvent.click(entry)
     const panel = await screen.findByTestId('facial-expression-panel')
-    expect(screen.getByText('旧表情结果').closest('article')).toContainElement(panel)
     expect(panel).toHaveTextContent('已拒绝')
+    expect(panel).toHaveTextContent('已接受')
     expect(screen.queryByText('其他会话表情')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '新对话' }))
     expect(screen.queryByTestId('facial-expression-panel')).not.toBeInTheDocument()
@@ -2165,11 +2310,17 @@ describe('facial expression conversation history', () => {
     ]
     renderPage()
     await waitForPage()
-    const preview = await screen.findByTestId('facial-preview-eyes.closed')
-    expect(screen.getByText('第二次生成').closest('article')).toContainElement(preview)
-    expect(screen.getByText('第一次生成').closest('article')).toContainElement(
-      screen.getByTestId('facial-retry-eyes.closed')
-    )
+    const first = await screen.findByTestId('facial-review-agent-run-1')
+    const second = await screen.findByTestId('facial-review-agent-run-2')
+    expect(screen.getByText('第一次生成').closest('article')).toContainElement(first)
+    expect(screen.getByText('第二次生成').closest('article')).toContainElement(second)
+    fireEvent.click(first)
+    expect(await screen.findByTestId('facial-retry-eyes.closed')).toBeInTheDocument()
+    expect(screen.queryByTestId('facial-preview-eyes.closed')).not.toBeInTheDocument()
+    closeFacialReview()
+    fireEvent.click(second)
+    expect(await screen.findByTestId('facial-preview-eyes.closed')).toBeInTheDocument()
+    expect(screen.queryByTestId('facial-retry-eyes.closed')).not.toBeInTheDocument()
   })
 })
 

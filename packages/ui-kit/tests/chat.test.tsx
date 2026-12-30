@@ -9,6 +9,7 @@ import {
   ChatAssistantMark,
   ChatComposer,
   ChatHistory,
+  ChatInteractionDock,
   ChatMessage,
   ChatMessageActions,
   ChatNoticeCard,
@@ -23,6 +24,16 @@ const moduleUrl = import.meta.url
 
 const messageCss = readFileSync(
   new URL('../src/components/chat/ChatMessage/ChatMessage.module.scss', moduleUrl),
+  'utf8'
+)
+
+const messageActionsCss = readFileSync(
+  new URL('../src/components/chat/ChatMessageActions/ChatMessageActions.module.scss', moduleUrl),
+  'utf8'
+)
+
+const chatPanelCss = readFileSync(
+  new URL('../src/components/chat/ChatPanel/ChatPanel.module.scss', moduleUrl),
   'utf8'
 )
 
@@ -141,12 +152,11 @@ describe('ChatMessage', () => {
     expect(screen.queryByText('图')).not.toBeInTheDocument()
   })
 
-  it('keeps message actions inside the message and reveals them on hover or focus', () => {
+  it('reserves space for user actions and reveals them on hover or keyboard focus', () => {
     render(
       <ChatMessage
-        align="start"
-        author="图层助手"
-        actions={<ChatMessageActions align="start" actions={[{ label: '复制' }]} />}
+        align="end"
+        actions={<ChatMessageActions align="end" actions={[{ label: '复制', icon: <span>⧉</span> }]} />}
       >
         眼睛高光提亮一档。
       </ChatMessage>
@@ -154,9 +164,11 @@ describe('ChatMessage', () => {
 
     const message = screen.getByText('眼睛高光提亮一档。').closest('article')
     expect(message).toContainElement(screen.getByRole('toolbar', { name: '消息操作' }))
-    expect(messageCss).toMatch(/\.actions\s*\{[^}]*opacity: 0/s)
-    expect(messageCss).toMatch(/\.message:hover \.actions/s)
-    expect(messageCss).toMatch(/\.message:focus-within \.actions/s)
+    expect(messageCss).toMatch(/\.message\[data-align='end'\] \.actions\s*\{[^}]*opacity: 0/s)
+    expect(messageCss).toMatch(/\.message\[data-align='end'\]:hover \.actions/s)
+    expect(messageCss).toMatch(/\.message\[data-align='end'\]:has\(:focus-visible\) \.actions/s)
+    expect(messageCss).toMatch(/\.actions\s*\{[^}]*min-height: 24px/s)
+    expect(chatPanelCss).toMatch(/\.flow\s*\{[^}]*gap: var\(--a2l-space-4\)/s)
   })
 
   it('renders after-content outside the bubble and before the action toolbar', () => {
@@ -165,7 +177,7 @@ describe('ChatMessage', () => {
         align="start"
         author="图层助手"
         after={<div data-testid="message-result">结果卡片</div>}
-        actions={<ChatMessageActions align="start" actions={[{ label: '复制' }]} />}
+        actions={<ChatMessageActions align="start" actions={[{ label: '复制', icon: <span>⧉</span> }]} />}
       >
         已生成图层改动，请在下方审查。
       </ChatMessage>
@@ -287,7 +299,7 @@ describe('ChatHistory', () => {
 })
 
 describe('ChatMessageActions', () => {
-  it('renders compact labelled message actions', async () => {
+  it('renders icon-only message actions with accessible labels', async () => {
     const onSelect = vi.fn()
     render(
       <ChatMessageActions
@@ -305,7 +317,13 @@ describe('ChatMessageActions', () => {
       'data-align',
       'start'
     )
-    await userEvent.click(screen.getByRole('button', { name: '复制' }))
+    const copy = screen.getByRole('button', { name: '复制' })
+    expect(copy).toHaveAttribute('title', '复制')
+    expect(copy).not.toHaveTextContent('复制')
+    expect(screen.queryByText('编辑后重发')).not.toBeInTheDocument()
+    expect(messageActionsCss).not.toMatch(/\.toolbar\s*\{[^}]*background:/s)
+    expect(messageActionsCss).not.toMatch(/\.action:hover\s*\{[^}]*background:/s)
+    await userEvent.click(copy)
     expect(onSelect).toHaveBeenCalledOnce()
   })
 })
@@ -758,4 +776,41 @@ describe('ChatComposer', () => {
     expect(anchor).not.toBeNull()
     expect(anchor!.current).toBe(box)
   })
+})
+
+it('scopes pending interactions to their own chat and removes them when switching to history', () => {
+  const { rerender } = render(
+    <>
+      <ChatPanel title="图层助手" history={<span>历史记录</span>}>
+        <ChatInteractionDock>
+          <button type="button">允许图层生成</button>
+        </ChatInteractionDock>
+      </ChatPanel>
+      <ChatPanel title="绑定助手">
+        <ChatInteractionDock>
+          <button type="button">允许绑定</button>
+        </ChatInteractionDock>
+      </ChatPanel>
+    </>
+  )
+  const layer = screen.getByRole('region', { name: '图层助手' })
+  const rig = screen.getByRole('region', { name: '绑定助手' })
+  expect(layer).toContainElement(screen.getByRole('button', { name: '允许图层生成' }))
+  expect(rig).toContainElement(screen.getByRole('button', { name: '允许绑定' }))
+  rerender(
+    <>
+      <ChatPanel title="图层助手" mode="history" history={<span>历史记录</span>}>
+        <ChatInteractionDock>
+          <button type="button">允许图层生成</button>
+        </ChatInteractionDock>
+      </ChatPanel>
+      <ChatPanel title="绑定助手">
+        <ChatInteractionDock>
+          <button type="button">允许绑定</button>
+        </ChatInteractionDock>
+      </ChatPanel>
+    </>
+  )
+  expect(screen.queryByRole('button', { name: '允许图层生成' })).not.toBeInTheDocument()
+  expect(rig).toContainElement(screen.getByRole('button', { name: '允许绑定' }))
 })

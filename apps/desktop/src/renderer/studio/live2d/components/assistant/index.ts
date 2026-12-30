@@ -6,3 +6,6 @@ export type { AgentRunPanelApproval, AgentRunPanelEditRun, AgentRunPanelProps } 
 export { AssistantChip } from './AssistantChip'
 export type { AssistantChipProps } from './AssistantChip'
 export { useAssistantRun } from './useAssistantRun'
+
+/** 按运行完成状态自动打开一次审核结果。 */
+export { useAutoRunResult } from './useAutoRunResult'

@@ -61,7 +61,7 @@ import {
 } from '@renderer/shared'
 import type { AgentMessageDisplay } from '@renderer/shared'
 import { AGENT_ENTRYPOINTS } from '../../agent-entrypoints'
-import { AgentRunPanel, useAssistantRun } from '../../components/assistant'
+import { AgentRunPanel, useAssistantRun, useAutoRunResult } from '../../components/assistant'
 import {
   BoardCompareModal,
   BoardGenerationModal,
@@ -330,28 +330,6 @@ function readyPromptProposal(
   )
 }
 
-/** 首次打开恢复一个待审核提案；后续只自动弹出本轮已完成的提案。 */
-function useAutoPromptProposal(
-  loaded: boolean,
-  pendingId: string | null,
-  currentId: string | null,
-  runId: string | null,
-  runStatus: AgentRunStatus | null,
-  open: (id: string) => void
-): void {
-  const restored = React.useRef(false)
-  const opened = React.useRef(new Set<string>())
-  React.useEffect(() => {
-    if (!loaded) return
-    const restoreId = restored.current ? null : pendingId
-    restored.current = true
-    const proposalId = runStatus === 'completed' ? currentId : runId === null ? restoreId : null
-    if (proposalId === null || opened.current.has(proposalId)) return
-    opened.current.add(proposalId)
-    open(proposalId)
-  }, [currentId, loaded, open, pendingId, runId, runStatus])
-}
-
 export const PreparationView: React.FC<PreparationViewProps> = ({
   versionId,
   onDirtyChange,
@@ -508,7 +486,7 @@ export const PreparationView: React.FC<PreparationViewProps> = ({
     setPromptModalOpen(false)
     setPromptEditing(false)
   }, [])
-  useAutoPromptProposal(
+  useAutoRunResult(
     editRunsQuery.isSuccess,
     promptProposal?.id ?? null,
     currentPromptProposal?.id ?? null,

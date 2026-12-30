@@ -5,7 +5,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { NotificationProvider } from '@agent2live/ui-kit'
+import { ChatComposer, ChatPanel, NotificationProvider } from '@agent2live/ui-kit'
 import type { AgentRunDto, AgentRunStreamItem } from '@studio/api'
 
 const hookState = vi.hoisted(() => ({
@@ -145,6 +145,30 @@ function renderPanel(props: Partial<React.ComponentProps<typeof AgentRunPanel>> 
     <NotificationProvider>
       <QueryClientProvider client={client}>
         <AgentRunPanel runId="run_1" title="审计运行" {...props} />
+      </QueryClientProvider>
+    </NotificationProvider>
+  )
+}
+
+function renderChatPanel(props: Partial<React.ComponentProps<typeof AgentRunPanel>> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <NotificationProvider>
+      <QueryClientProvider client={client}>
+        <ChatPanel
+          title="图层助手"
+          composer={
+            <ChatComposer
+              label="消息"
+              submitLabel="发送"
+              value=""
+              onValueChange={() => undefined}
+              onSubmit={() => undefined}
+            />
+          }
+        >
+          <AgentRunPanel runId="run_1" {...props} />
+        </ChatPanel>
       </QueryClientProvider>
     </NotificationProvider>
   )
@@ -627,5 +651,35 @@ describe('AgentRunPanel', function stoppedAndFailedRuns() {
 
     expect(screen.getByRole('heading', { name: '运行失败' })).toBeInTheDocument()
     expect(screen.getByText('失败（AGENT_TOOL_FAILED），可重新发起。')).toBeInTheDocument()
+  })
+})
+
+describe('AgentRunPanel chat interactions', () => {
+  it('places pending approval above the composer and outside the conversation log', async () => {
+    setHook({ run: makeRun({ status: 'waiting_approval' }) })
+    renderChatPanel({ approvals: [{ id: 'approval_1', toolId: 'image.generate' }] })
+    const allow = await screen.findByRole('button', { name: '允许' })
+    expect(screen.getByRole('log')).not.toContainElement(allow)
+    const dock = allow.closest('[data-chat-interaction-dock]')
+    expect(dock).not.toBeNull()
+    expect(
+      dock!.compareDocumentPosition(screen.getByRole('textbox', { name: '消息' })) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
+    await userEvent.click(allow)
+    expect(agentApi.decideAgentApproval).toHaveBeenCalledWith('approval_1', { decision: 'approved' })
+  })
+
+  it('places questions in the composer dock and keeps the original answer endpoint', async () => {
+    setHook({ run: makeRun({ status: 'waiting_user' }), events: [askUserEvent()] })
+    renderChatPanel()
+    const submit = await screen.findByRole('button', { name: '提交回答' })
+    expect(screen.getByRole('log')).not.toContainElement(submit)
+    expect(submit.closest('[data-chat-interaction-dock]')).not.toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: '半身' }))
+    await userEvent.click(submit)
+    expect(agentApi.answerAgentRun).toHaveBeenCalledWith('run_1', {
+      answers: [{ questionId: 'question_pose', value: '半身' }]
+    })
   })
 })

@@ -309,6 +309,9 @@ type AgentInteraction =
 待审批项，提问由 `agent.ask_user` 的持久事件投影。后续落地 interaction 读模型后，`AgentRunPanel`
 只读取 timeline interactions，不再自行扫描 event。
 
+对话中的待审批和运行中提问统一渲染在输入区上方的交互停靠区，不进入可滚动消息流；
+独立运行面板没有对话输入区时保留原位。声明使用专用审查界面的审批继续由该界面处理。
+
 ## 11. Renderer 映射
 
 Renderer 只根据 operation kind 和 content block 选择组件：
